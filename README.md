@@ -9,10 +9,9 @@
 
 <h1 align="center">libtmux for Lean</h1>
 
-This repository holds the [Lake package](lakefile.toml) for the Lean 4 port of
-libtmux. The package is a scaffold. It has no importable module or tmux client
-API yet.
+The [Lake package](lakefile.toml) `libtmux` builds an empty [`Tmux`](Tmux.lean)
+module. You can import it in Lean 4. The package has no tmux client API yet.
 
-See [Contributing](.github/CONTRIBUTING.md) to set up Lean and check the
-manifest. The [asset inventory](assets/source.json) records the shared logo
-revision and checksums for the icons and sharing cards.
+See [Contributing](.github/CONTRIBUTING.md) to build and check the package.
+The [asset inventory](assets/source.json) records the shared logo revision
+and checksums for the icons and sharing cards.

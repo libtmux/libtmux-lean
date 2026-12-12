@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  metadata:
-    name: Lean package metadata
+  package:
+    name: Lean package
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -43,3 +43,11 @@ jobs:
         run: |
           lake --wfail update
           git diff --exit-code -- lake-manifest.json lean-toolchain
+
+      - name: Build and lint the library
+        run: |
+          lake --wfail build
+          lake --wfail lint
+
+      - name: Check the public import
+        run: printf 'import Tmux\n' | lake env lean -DwarningAsError=true --stdin

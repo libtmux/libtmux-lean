@@ -1,0 +1,45 @@
+name: Scaffold
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  metadata:
+    name: Lean package metadata
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check toolchain pins and agent instructions
+        run: |
+          version=$(awk '$1 == "lean" { print $2 }' .tool-versions)
+          test -n "$version"
+          test "$(cat lean-toolchain)" = "leanprover/lean4:v$version"
+          test -L CLAUDE.md
+          test "$(readlink CLAUDE.md)" = AGENTS.md
+          test -f CLAUDE.md
+
+      - name: Set up Lean and Lake
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          auto-config: false
+          use-github-cache: false
+          use-mathlib-cache: false
+
+      - name: Check the Lake manifest
+        run: |
+          lake --wfail update
+          git diff --exit-code -- lake-manifest.json lean-toolchain

@@ -54,6 +54,23 @@ the manifest. Review the diff before committing it. See the
 [Lake reference](https://lean-lang.org/doc/reference/latest/Build-Tools-and-Distribution/Lake/)
 for package configuration and dependency resolution.
 
+## What CI checks
+
+The [scaffold workflow](workflows/scaffold.yml) compares both version pins,
+checks the relative `CLAUDE.md` link and regenerates the manifest on Linux.
+It uses [Lean Action][action] for toolchain setup. There are no dependencies
+to cache and no build or test targets to run.
+
+The [Batteries package][batteries] and [Aesop workflow][aesop] show how
+Lean projects declare test drivers in TOML and run Lake with `--wfail`.
+The [Import Graph workflow][graph] also runs a package-specific check after
+Lean Action sets up the toolchain.
+
+[action]: https://github.com/leanprover/lean-action/tree/ba3fdfe5c4476c925da13bf11a005ddb47e47aee
+[batteries]: https://github.com/leanprover-community/batteries/blob/7ff8340f517efe4a0ffb8c43926d8e464bfe982b/lakefile.toml
+[aesop]: https://github.com/leanprover-community/aesop/blob/b6c08e4ab3d2e53692e6ff1d59c05756b30633a7/.github/workflows/build.yml
+[graph]: https://github.com/leanprover-community/import-graph/blob/8ed31b1765ebc5b43f2076e6c166c578db04cc12/.github/workflows/build.yml
+
 ## Isolate tmux
 
 For changes that exercise tmux, clear `TMUX` and `TMUX_PANE`. Give each run

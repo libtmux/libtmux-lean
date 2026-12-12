@@ -19,6 +19,24 @@ See [Contributing](CONTRIBUTING.md) for setup and checks.
   a module. Reserve inline comments for constraints the types leave implicit,
   such as tmux protocol ordering and resource lifetimes.
 
+## Write package READMEs
+
+Keep the root and published package READMEs short. Use the logo where
+applicable, a title, badges and a one-sentence summary. Link CI and the
+license when available. Add registry and libtmux.org badges only after the
+destinations serve this package.
+
+Use task headings. For each example, link the API name to its reference
+and explain its job. Show the source CI executes, starting with imports,
+then the result and a guide link. Have the example create and remove its
+private tmux server through the library. Cover queries, plans, batches and
+control mode when the package offers them.
+
+Keep paragraphs to three lines. State minimum versions and link published
+packages to their source, reference, registry and changelog where available.
+Close with omissions and support status. Keep proposed features, toolchain
+patches, build details and CI matrices in contributor or design documents.
+
 ## Describe the change
 
 Use a short imperative subject with a scope and type, such as

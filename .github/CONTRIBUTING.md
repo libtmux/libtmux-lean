@@ -105,10 +105,26 @@ Lean Action sets up the toolchain.
 
 ## Isolate tmux
 
-For changes that exercise tmux, clear `TMUX` and `TMUX_PANE`. Give each run
-a private temporary directory and its own socket selected with `tmux -S`.
-Bound waits and clean up on failure as well as success. Stop only the server
-the run started and check that it exited.
+For live tests and executable examples, select the tmux binary with
+`LIBTMUX_TEST_TMUX`. Treat an empty or whitespace-only value as unset.
+Local tests then resolve `tmux` on `PATH`. A job that requires a specific
+release must verify the selected binary and the daemon it reaches. Keep
+the test selector out of library code.
+
+Except when testing ambient discovery, clear `TMUX`, `TMUX_PANE`,
+`LIBTMUX_SOCKET`, `LIBTMUX_SOCKET_PATH` and any legacy selector such as
+`LIBTMUX_SOCKET_NAME` for both the test process and its tmux children.
+
+Use a fresh directory with mode `0700` and pass a private socket path
+with `-S`. If a test needs default or named sockets, set `TMUX_TMPDIR` and
+`LIBTMUX_TEST_SANDBOX` to that directory. Before starting or stopping
+the server, check that both values are nonempty and match the directory
+the fixture owns. Explicit `-S` fixtures can omit this pair.
+
+Bound waits and clean up on success, failure and cancellation. Stop only
+the server the fixture started, wait for exit and remove the private
+directory. When a supervisor supplies the server, leave its daemon,
+socket and run data to the supervisor.
 
 ## Submit a change
 

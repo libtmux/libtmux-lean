@@ -1,0 +1,43 @@
+# Lake and Lean build output
+/.lake/
+*.olean
+*.ilean
+*.olean.private
+*.olean.server
+*.trace
+
+# Generated files
+/build/
+/dist/
+/coverage/
+/docs/_build/
+*.log
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Local environment
+.env
+.env.*
+!.env.example
+/.direnv/
+/.envrc.local
+/mise.local.toml
+/.mise.local.toml
+/.cache/
+
+# Local worktrees and scratch space
+/.worktrees/
+/worktrees/
+/scratch/
+/tmp/
+
+# Local agent settings
+CLAUDE.local.md
+.claude/settings.local.json

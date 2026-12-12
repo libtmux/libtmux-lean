@@ -1,9 +1,11 @@
 {
   "repositories": {
-    "origin": "libtmux/libtmux-lean"
+    "origin": "libtmux/libtmux-lean",
+    "tony": "tony/libtmux-lean"
   },
   "visibility": {
-    "origin": "public"
+    "origin": "private",
+    "tony": "private"
   },
   "publishing": {
     "remote": "origin",

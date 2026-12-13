@@ -33,7 +33,7 @@ $ cd downstream
 ```
 
 Append this dependency to the [`lakefile.toml`][package] in `downstream`.
-Use this revision while the package is under review.
+The four programs below use the public API at this revision.
 
 ```toml
 [[require]]
@@ -279,6 +279,7 @@ or ordered pane bytes.
 
 ## Support
 
+- Find new features and fixes in the [changelog](CHANGELOG.md).
 - See the [compatibility guide](docs/compatibility.md) before borrowing
   a server. Its socket must support a hard link into a private directory.
 - This [MIT-licensed](LICENSE) package is under development. Use an exact

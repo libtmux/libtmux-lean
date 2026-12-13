@@ -87,6 +87,17 @@ README's dependency before changing the pin. Close with the support
 status and exclusions. List only packages a reader can obtain today.
 Link to the registry and published reference once they are available.
 
+## Write a changelog entry
+
+In the [changelog](../CHANGELOG.md), put new entries under `Unreleased`.
+Name the task or failure a caller will recognize. Describe the result,
+any version boundary and how to try it. Link to a guide or runnable example
+and end the entry with the pull request number in parentheses.
+
+Use the [documentation check](../scripts/README.md#check-the-documentation)
+to follow local links. Open external destinations separately. Leave dates
+and version numbers for the release.
+
 ## Check the meaning of saved queries
 
 In the [saved query guide](../docs/queries.md#exchange-version-1-requests),
@@ -118,8 +129,11 @@ A syntactically valid change can reverse the meaning of a predicate.
 
 ## Document Lean code
 
-Introduce each module with `/-! ... -/` after its imports. Explain what the
-reader can obtain there. Put `/-- ... -/` before each declaration, including
+Introduce each module with `/-! ... -/` after its imports and before the
+first declaration or example. Explain what the reader can obtain there.
+Keep section comments beside the code they explain.
+
+Put `/-- ... -/` before each declaration, including
 private helpers, script entry points, test functions, constructors and
 fields. State the behavior that the type leaves implicit.
 

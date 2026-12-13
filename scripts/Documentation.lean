@@ -1,4 +1,4 @@
-/-! Synchronize complete examples, check script coverage and follow local guide links.
+/-! Synchronize examples, check script coverage and follow guide and changelog links.
 Run from the repository root. Only an explicit {lit}`--write` updates the marked fences. -/
 
 open System
@@ -146,7 +146,7 @@ def main (args : List String) : IO Unit := do
   unless args == [] || args == ["--write"] do throw (IO.userError "usage: [--write]")
   selfTest
   let examples ← loadExamples
-  let mut pages : Array FilePath := #["README.md", "AGENTS.md", "scripts/README.md"]
+  let mut pages : Array FilePath := #["README.md", "CHANGELOG.md", "AGENTS.md", "scripts/README.md"]
   for dir in ["docs", ".github"] do
     pages := pages ++ (← FilePath.walkDir dir).filter (·.extension == some "md")
   let mut used := #[]

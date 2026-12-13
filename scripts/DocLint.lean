@@ -44,6 +44,7 @@ private def inspectFile (env : Environment) (name text : String) : IO (Nat × Ar
   if messages.hasErrors then throw (IO.userError s!"unable to parse imports in {name}")
   let mut state := start
   let mut moduleDoc := false
+  let mut beforeDecl := true
   let mut count := 0
   let mut problems := #[]
   repeat
@@ -53,9 +54,11 @@ private def inspectFile (env : Environment) (name text : String) : IO (Nat × Ar
       throw (IO.userError s!"unable to parse {name}")
     if isTerminalCommand cmd then break
     state := next
-    if cmd.isOfKind ``Command.moduleDoc && !emptyDoc cmd then moduleDoc := true
+    if beforeDecl && cmd.isOfKind ``Command.moduleDoc && !emptyDoc cmd then moduleDoc := true
     for node in cmd.topDown do
-      if node.isOfKind ``Command.declaration && !node[1].isOfKind ``Command.«example» then
+      if node.isOfKind ``Command.declaration then
+        beforeDecl := false
+        if node[1].isOfKind ``Command.«example» then continue
         count := count + 1
         problems := problems ++ missing ctx node
   if !moduleDoc then problems := problems.push s!"{name} missing module documentation"
@@ -88,6 +91,9 @@ private def selfTest (env : Environment) : IO Unit := do
   let fixtures := [
     ("def test := \"/-- fake -/\"", 2),
     ("/-!  -/\n/--  -/\nprivate def test := 1", 2),
+    ("/-- A value. -/\nprivate def test := 1\n/-! Later section. -/", 1),
+    ("example : True := trivial\n/-! Later section. -/", 1),
+    ("/-! Intro. -/\n/-- A value. -/\ndef test := 1\n/-! Later section. -/", 0),
     ("/-! Shapes. -/\n/-- A shape. -/\nstructure X where\n  private mk ::\n  n : Nat", 2),
     ("/-! Values. -/\n/-- A choice. -/\ninductive X where\n  | yes\n  /-- No. -/\n  | no", 1),
     ("/-! Helpers. -/\nmutual\n  private def f := 1\n  /-- Number. -/\n  def g := 2\nend", 1),

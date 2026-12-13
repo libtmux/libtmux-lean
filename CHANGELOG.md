@@ -39,6 +39,15 @@ restoring the window. Inspect floating panes on tmux 3.7 and request modal
 focus on 3.8. The [layout example](Examples/Layout.lean) changes a split
 direction and restores it on a private server. (#6)
 
+### Documentation
+
+#### Check the guides and their examples
+
+Compare a program's output with the result printed in the guide.
+The [writing guide](.github/WRITING.md) explains how to update the code
+and expected output together. The [script manual](scripts/README.md)
+lists the commands and the files and processes they create. (#7)
+
 ### Tests
 
 #### Run the package checks with Lean

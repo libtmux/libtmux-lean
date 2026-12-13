@@ -1,9 +1,9 @@
 # Select panes and save a request
 
-Use [`snapshot.panes.filter`](../Tmux/Model.lean) for a Lean function.
-Reuse the selection as
-often as needed. Neither filtering nor iterating launches tmux. The first
-row is the first occurrence in listing order.
+Call [`Selection.filter`](../Tmux/Model.lean) on `snapshot.panes` to
+select panes with a Lean function. Filtering and iteration reuse the same
+observations without launching tmux. The first row is the first matching
+pane in listing order.
 
 Use `rows.one` when you need exactly one pane. It returns `.error .empty`
 for no rows and `.error (.many n)` for more than one. With `one?`, absence
@@ -58,9 +58,9 @@ After both reads and cleanup, the program prints the new title.
 wide
 ```
 
-The first [`fetch`](../Tmux/Connection.lean) returns one pane. The caller passes
-`rows.snapshot` and the pane ID to `paneRef`, then changes the title. The second
-`fetch` reads the new value.
+The first [`Query.fetch`](../Tmux/Connection.lean) returns one pane. The
+caller passes `rows.snapshot` and the pane ID to `paneRef`, then changes
+the title. The second fetch reads the new value.
 
 A cardinality error leaves the title alone. On a stale target, read a fresh
 snapshot and decide which pane to address. When a write has an uncertain
@@ -68,16 +68,22 @@ outcome, inspect the server before deciding whether to act again.
 
 ## Interpret a request locally
 
-[`Query.evaluate` and `Selection.matching`](../Tmux/Query/Predicate.lean)
-need a complete observation.
+[`Query.evaluate`](../Tmux/Query/Predicate.lean) and
+[`Selection.matching`](../Tmux/Query/Predicate.lean) need a complete
+observation.
 A projection from `Connection.project` returns an array and cannot stand
 in for a snapshot with empty relationships.
 
-- `sessions` compares name prefixes in distinct sessions containing a pane.
-- `links` tests window activity at each placement in a session.
-- `clients` compares the names of attached clients in those sessions.
+- [`PanePred.sessions`](../Tmux/Query/Predicate.lean) compares name
+  prefixes in distinct sessions containing a pane.
+- [`PanePred.links`](../Tmux/Query/Predicate.lean) tests window activity
+  at each placement in a session.
+- [`PanePred.clients`](../Tmux/Query/Predicate.lean) compares the names
+  of attached clients in those sessions.
 
-For an empty relation, `some` is false and `every` and `none` are true.
+For an empty relation, [`Quantifier.some`](../Tmux/Query/Predicate.lean)
+is false. Both [`Quantifier.every`](../Tmux/Query/Predicate.lean) and
+[`Quantifier.none`](../Tmux/Query/Predicate.lean) are true.
 `Snapshot.sessionFor?` gives `none` for a detached client. A test that
 requires a parent fails on absence. Negating that test includes absence.
 
@@ -89,9 +95,9 @@ locally after the graph passes its checks. The reads span an interval.
 
 ## Exchange version 1 requests
 
-[`Query.encode` and `Query.decode`](../Tmux/Query.lean) use a Lean-specific
-JSON format.
-The following document selects widths at least 100.
+[`Query.encode`](../Tmux/Query.lean) and
+[`Query.decode`](../Tmux/Query.lean) use a Lean-specific JSON format.
+This request selects panes at least 100 cells wide.
 
 ```json
 {"v":1,"model":"pane","pred":["natAtLeast","width",100]}
@@ -116,6 +122,9 @@ predicate tree to 255 nodes in 32 levels. `Query.decode` reports the path
 of an invalid value. A typed fetch checks these limits before launching
 a client. Keep closures, endpoints, commands and live references local.
 
-[`Tmux.Proofs`](../Tmux/Proofs/Query.lean) proves that cancelling double
-negations preserves each predicate's result and the full selection over the same
-observation. It makes no claim about liveness or future queries.
+Import [`Tmux.Proofs`](../Tmux/Proofs.lean) for two normalization laws.
+[`PanePred.eval_normalize`](../Tmux/Proofs/Query.lean) proves that
+cancelling double negations preserves the result for each pane.
+[`Selection.matching_normalize`](../Tmux/Proofs/Query.lean) proves that
+the full selection stays the same on that observation. Neither theorem
+establishes future liveness.

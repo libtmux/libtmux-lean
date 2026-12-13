@@ -77,7 +77,11 @@ selected by the documentation build.
 
 - Link the first use of a public name to its reference. Until a reference
   is published, link to the defining Lean file. Use the declaration's
-  actual namespace, including a final `?` or `!`.
+  actual namespace, including a final `?` or `!`. Give each name its own
+  link. For example, [`ScopeReport.result`](../Tmux/Internal/Engine.lean)
+  and [`Control.Report.result`](../Tmux/Control/Channel.lean) have
+  different owners and failure modes. Follow each link in the rendered
+  guide and check the signature against the example.
 - Link each recipe to the next decision. A reader who loses a reply needs
   the section on recovering the result.
 - Use relative paths to tracked files and explicit heading fragments in

@@ -54,8 +54,11 @@ After teardown, the program prints the ID returned by the split.
 Echo observed in %1
 ```
 
-Use [`Percent.checked` or `Cells.checked`](../Tmux/Command.lean) for sizes read
-at runtime. tmux decides whether a valid size fits. `Program.shell` runs
+For sizes read at runtime, use [`Percent.checked`](../Tmux/Command.lean)
+or [`Cells.checked`](../Tmux/Command.lean). tmux decides whether a valid
+size fits.
+
+`Program.shell` runs
 explicit shell source. `Program.program` passes an executable and arguments
 directly. Supply at least one argument because tmux interprets a lone word as
 shell source. `Program.default` uses the server's default.

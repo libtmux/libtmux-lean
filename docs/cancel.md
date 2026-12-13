@@ -77,10 +77,16 @@ the server has accepted its command.
 ## Account for cleanup
 
 [`withPrivateServerReport`](../Tmux/Internal/Engine.lean) waits for
-teardown after the callback. Keep `report.body` if you need the value
-even on a cleanup failure. `report.cleanup` lists the independent
-diagnostics. `report.result` returns an error whenever cleanup failed.
-Inspect those diagnostics locally before sharing them.
+teardown after the callback. The returned
+[`ScopeReport`](../Tmux/Internal/Engine.lean) separates the two outcomes.
+
+- [`ScopeReport.body`](../Tmux/Internal/Engine.lean) keeps the result of
+  setup and the callback, even when cleanup fails.
+- [`ScopeReport.cleanup`](../Tmux/Internal/Engine.lean) lists the cleanup
+  failures. Inspect these diagnostics locally before sharing them.
+- [`ScopeReport.result`](../Tmux/Internal/Engine.lean) returns the body
+  result on a clean exit. Otherwise it reports the cleanup error and
+  preserves any earlier failure.
 
 The same rule applies to [`pasteTextReport`](../Tmux/Buffers.lean).
 A successful paste can outlive a failed deletion of the temporary named

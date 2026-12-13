@@ -33,8 +33,8 @@ $ lake new downstream exe
 $ cd downstream
 ```
 
-Append this dependency to `lakefile.toml`. It pins a tested revision of
-the library while development continues.
+Append this dependency to the [`lakefile.toml`][package] in `downstream`.
+It pins a tested revision of the library while development continues.
 
 ```toml
 [[require]]
@@ -43,8 +43,9 @@ git = "https://github.com/libtmux/libtmux-lean.git"
 rev = "9b91c6d20471f72d99e8a028f59bd9ffcd269249"
 ```
 
-Resolve the revision. Commit `lean-toolchain` and `lake-manifest.json`
-alongside your project so another checkout can reproduce the build.
+Run the following command to resolve the revision. Commit your project's
+[`lean-toolchain`][toolchain] and [`lake-manifest.json`][manifest] so
+another checkout can reproduce the build.
 
 ```console
 $ lake --wfail update
@@ -113,7 +114,7 @@ and handle the error after the pane disappears.
 [Save and fetch a query](docs/queries.md) with
 [`Query.panes`](Tmux/Query/Predicate.lean). Import
 [`Tmux.Proofs`](Tmux/Proofs.lean) for the
-[normalization theorem](Tmux/Proofs/Query.lean). You can also
+[`Selection.matching_normalize`](Tmux/Proofs/Query.lean) theorem. You can also
 [prove a selection is a singleton](docs/proofs.md) and check how a
 title with an embedded newline survives decoding.
 
@@ -144,3 +145,7 @@ polls the screen on older supported releases.
 - Arbitrary FORMAT parsing and remote filtering are outside this package.
   See [Contributing](.github/CONTRIBUTING.md) to run the checks or make
   a change.
+
+[package]: https://lean-lang.org/doc/reference/4.36.0/Build-Tools-and-Distribution/Lake/#--tech-term-package-configuration
+[toolchain]: https://lean-lang.org/doc/reference/4.36.0/Build-Tools-and-Distribution/Managing-Toolchains-with-Elan/#--tech-term-toolchain-file
+[manifest]: https://lean-lang.org/doc/reference/4.36.0/Build-Tools-and-Distribution/Lake/#--tech-term-manifest

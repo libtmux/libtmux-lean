@@ -114,11 +114,13 @@ launch no clients. Use `toArray.map` to project ordinary Lean values.
 
 | Method | No rows | One row | Several rows |
 | --- | --- | --- | --- |
-| `first?` | `none` | First row | First row |
-| `one` | `.error .empty` | `.ok row` | `.error (.many n)` |
-| `one?` | `.ok none` | `.ok (some row)` | `.error` with the count |
+| [`Selection.first?`](../Tmux/Model.lean) | `none` | First row | First row |
+| [`Selection.one`](../Tmux/Model.lean) | `.error .empty` | `.ok row` | `.error (.many n)` |
+| [`Selection.one?`](../Tmux/Model.lean) | `.ok none` | `.ok (some row)` | `.error` with the count |
 
-On empty input, `any` returns false and both `all` and `none` return true.
+On empty input, [`Selection.any`](../Tmux/Model.lean) returns false.
+Both [`Selection.all`](../Tmux/Model.lean) and
+[`Selection.none`](../Tmux/Model.lean) return true.
 Use `filter` for a Lean function. Use [`matching`](queries.md) for a typed
 expression you can save. Sort the projected array if your application needs
 a different ordering.
@@ -155,8 +157,13 @@ readable. A server at the same address can reuse an ID.
 
 With [`withConnection`](../Tmux/Internal/Engine.lean), supply the socket of
 a running server. The owner keeps the daemon. With `withPrivateServer`, the
-library starts a foreground daemon and collects it on return. In either
-case, the `Report` variants retain the callback result and cleanup issues.
+library starts a foreground daemon and collects it on return.
+
+To keep the callback result even when cleanup fails, use
+[`withConnectionReport`](../Tmux/Internal/Engine.lean) or
+[`withPrivateServerReport`](../Tmux/Internal/Engine.lean). Both return a
+[`ScopeReport`](../Tmux/Internal/Engine.lean). Learn how to
+[check the two outcomes](cancel.md#account-for-cleanup).
 
 A single [request budget](../Tmux/Process.lean) covers queueing, qualification,
 subprocess IO and retries. The client drains bounded stdout and stderr

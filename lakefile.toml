@@ -3,3 +3,11 @@ version = "0.0.0"
 description = "tmux client library for Lean 4 (package scaffold)"
 keywords = ["tmux", "terminal", "terminal-automation"]
 homepage = "https://github.com/libtmux/libtmux-lean"
+defaultTargets = ["Tmux"]
+builtinLint = true
+
+[leanOptions]
+linter.missingDocs = true
+
+[[lean_lib]]
+name = "Tmux"

@@ -1,8 +1,8 @@
 # Contributing
 
-The Lean port has package metadata and artwork. There is no client module,
-build target or test driver yet. Checking the package requires only Lean and
-its bundled build tool, Lake.
+Build the `libtmux` package with Lean and its bundled build tool, Lake.
+The default target is the empty `Tmux` library. The package has no client
+operations or test driver yet. These checks do not require tmux.
 
 ## Set up Lean
 
@@ -29,9 +29,8 @@ $ mise exec lean -- lake env lean --version
 
 ## Check the package
 
-Run Lake from the repository root. This reads [`lakefile.toml`](../lakefile.toml)
-and regenerates [`lake-manifest.json`](../lake-manifest.json). Treat warnings
-as errors.
+Run the following checks from the repository root. Regenerate the committed
+[manifest](../lake-manifest.json) from the [Lake configuration](../lakefile.toml).
 
 ```console
 $ lake --wfail update
@@ -43,6 +42,26 @@ An unchanged package should produce an identical manifest.
 $ git diff --exit-code -- lake-manifest.json lean-toolchain
 ```
 
+Build the default library target. Warnings fail the build, including
+missing documentation on public declarations.
+
+```console
+$ lake --wfail build
+```
+
+Run Lake's built-in lint checks. An empty module has no declarations for
+environment linters to inspect.
+
+```console
+$ lake --wfail lint
+```
+
+Check that a separate Lean process can import the compiled module.
+
+```console
+$ printf 'import Tmux\n' | lake env lean -DwarningAsError=true --stdin
+```
+
 Check the patch for whitespace errors.
 
 ```console
@@ -51,15 +70,28 @@ $ git diff --check
 
 When changing the Lean release, update both toolchain pins and regenerate
 the manifest. Review the diff before committing it. See the
-[Lake reference](https://lean-lang.org/doc/reference/latest/Build-Tools-and-Distribution/Lake/)
+[Lake reference for the pinned release][lake]
 for package configuration and dependency resolution.
+
+[lake]: https://lean-lang.org/doc/reference/4.36.0/Build-Tools-and-Distribution/Lake/
+
+## Package layout
+
+The package follows Lake's `lib` template. To compare the starter files,
+use `lake init libtmux lib` in an empty directory or `lake new libtmux lib.toml`
+to create a new directory. Both generate the same library layout.
+
+Use `libtmux` for the dependency name and `Tmux` for the target and root
+module. Lake would infer `Libtmux` from the package name. Its default `std`
+template would also create an executable. Keep this package library-only
+and add a test driver with the first executable tests.
 
 ## What CI checks
 
 The [scaffold workflow](workflows/scaffold.yml) compares both version pins,
 checks the relative `CLAUDE.md` link and regenerates the manifest on Linux.
-It uses [Lean Action][action] for toolchain setup. There are no dependencies
-to cache and no build or test targets to run.
+It uses [Lean Action][action] for toolchain setup, then builds, lints and
+checks the public import.
 
 The [Batteries package][batteries] and [Aesop workflow][aesop] show how
 Lean projects declare test drivers in TOML and run Lake with `--wfail`.
@@ -73,10 +105,26 @@ Lean Action sets up the toolchain.
 
 ## Isolate tmux
 
-For changes that exercise tmux, clear `TMUX` and `TMUX_PANE`. Give each run
-a private temporary directory and its own socket selected with `tmux -S`.
-Bound waits and clean up on failure as well as success. Stop only the server
-the run started and check that it exited.
+For live tests and executable examples, select the tmux binary with
+`LIBTMUX_TEST_TMUX`. Treat an empty or whitespace-only value as unset.
+Local tests then resolve `tmux` on `PATH`. A job that requires a specific
+release must verify the selected binary and the daemon it reaches. Keep
+the test selector out of library code.
+
+Except when testing ambient discovery, clear `TMUX`, `TMUX_PANE`,
+`LIBTMUX_SOCKET`, `LIBTMUX_SOCKET_PATH` and any legacy selector such as
+`LIBTMUX_SOCKET_NAME` for both the test process and its tmux children.
+
+Use a fresh directory with mode `0700` and pass a private socket path
+with `-S`. If a test needs default or named sockets, set `TMUX_TMPDIR` and
+`LIBTMUX_TEST_SANDBOX` to that directory. Before starting or stopping
+the server, check that both values are nonempty and match the directory
+the fixture owns. Explicit `-S` fixtures can omit this pair.
+
+Bound waits and clean up on success, failure and cancellation. Stop only
+the server the fixture started, wait for exit and remove the private
+directory. When a supervisor supplies the server, leave its daemon,
+socket and run data to the supervisor.
 
 ## Submit a change
 

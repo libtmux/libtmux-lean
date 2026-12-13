@@ -62,7 +62,7 @@ jobs:
           if [[ "$RELEASE" == 3.3a ]]; then
             lean --run scripts/BuildTmux.lean 3.8a "$RUNNER_TEMP/client"
           fi
-          lake --wfail build tmuxTests
+          lake --wfail build tmuxTests Tmux.Proofs
       - name: Run isolated live checks
         run: |
           export LIBTMUX_TEST_TMUX="$RUNNER_TEMP/server/tmux"

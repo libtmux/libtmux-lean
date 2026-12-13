@@ -77,7 +77,9 @@ and handle the error after the pane disappears.
 
 [Save and fetch a query](docs/queries.md) with
 [`Query.panes`](Tmux/Query/Predicate.lean). Import `Tmux.Proofs` for the
-[normalization theorem](Tmux/Proofs/Query.lean).
+[normalization theorem](Tmux/Proofs/Query.lean). You can also
+[prove a selection is a singleton](docs/proofs.md) and check how a
+title with an embedded newline survives decoding.
 
 ## Run a sequence of commands
 

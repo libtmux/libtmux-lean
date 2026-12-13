@@ -81,6 +81,33 @@ then review the diff and rerun the example on a private server.
 $ lean --run scripts/Documentation.lean --write
 ```
 
+## Export the Lean reference
+
+From a clean public checkout on Lean 4.36.0, run
+[Reference.lean](Reference.lean). It requires Git and GNU `sha256sum`.
+The script builds the library and runs its guide and capability checks.
+[Export.lean](../docbuild/Export.lean) then asks the compiler for names,
+signatures, documentation, import paths and source locations.
+
+```console
+$ lean --run scripts/Reference.lean
+```
+
+The result is `.lake/lean-api.json` in the library checkout. Compare
+it with an independent second extraction before handing it to the
+[site renderer](../docs/libtmux.org.md). This checks the exact bytes.
+
+```console
+$ lean --run scripts/Reference.lean --check
+```
+
+The last argument can point to a separate clean library checkout. Use
+`LIBTMUX_DOCS_SOURCE_SHA` and `LIBTMUX_DOCS_LEAN_EXPORTER_SHA` to require
+the exact source and exporter revisions. The script verifies both commits
+before and after the build. A mismatch or a missing public name stops
+the export. Resolve the discrepancy in the relevant checkout and rerun
+without `--check`. Never edit the JSON to make it match the site.
+
 ## Regenerate support claims
 
 [Capabilities.lean](Capabilities.lean) reads the

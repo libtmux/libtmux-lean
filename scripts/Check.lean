@@ -110,6 +110,8 @@ def main : IO Unit := do
   checkClaims
   run "lake" #["env", "lean", "--stdin", "-DwarningAsError=true"]
     (some "import Tmux\n#check Tmux.Connection\n")
+  for file in ← sources "docbuild" do
+    lake (#["env", "lean"] ++ checked ++ #[file])
   for file in ← sources "Examples" do
     lake (#["env", "lean"] ++ checked ++ #[file])
   for file in ← sources "scripts" do

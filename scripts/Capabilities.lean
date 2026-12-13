@@ -7,7 +7,8 @@ open Lean Tmux
 open Tmux.Internal
 
 private def capabilities : List Capability := [
-  .deleteNamed, .renameBuffer, .mirroredLayout, .trimCapture, .lineFlags, .keyFormat, .paneBorder]
+  .deleteNamed, .renameBuffer, .rejectMissingChecksum, .mirroredLayout, .jsonLayout,
+  .trimCapture, .lineFlags, .keyFormat, .paneBorder]
 
 private def defects : List Defect := [.jobOutput, .breakName, .splitPercent, .separators]
 

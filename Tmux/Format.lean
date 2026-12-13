@@ -121,6 +121,14 @@ def panes : Schema .panes PaneOccurrence :=
     link <*> paneId <*> paneTitle <*> paneWidth <*> number "pane_height" <*>
     paneActive <*> boolean "pane_dead"
 
+/-- The stored layout paired with the window that supplied it. -/
+def windowLayout : Schema .panes (WindowId × String) :=
+  Prod.mk <$> target .window "window_id" <*> field "window_layout" "layout text" some
+
+/-- Modal state is an independent flag, available from 3.8. -/
+def paneModal : Schema .panes (PaneId × Bool) :=
+  Prod.mk <$> paneId <*> boolean "pane_modal_flag"
+
 /-- Client evidence with genuine absence for an unattached session. -/
 def clients : Schema .clients AttachedClient :=
   AttachedClient.mk <$> field "client_name" "UTF-8" some <*> number "client_pid" <*>

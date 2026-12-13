@@ -13,6 +13,10 @@ inductive Capability where
   | deleteNamed
   /-- Exact named buffer rename. -/
   | renameBuffer
+  /-- Safe native rejection of a layout without a checksum. -/
+  | rejectMissingChecksum
+  /-- Apply a version 2 JSON layout. -/
+  | jsonLayout
   /-- Mirrored main layouts. -/
   | mirroredLayout
   /-- Omit unused cells in a capture. -/
@@ -60,6 +64,13 @@ def capability : Capability → Version × Claim
   | .renameBuffer => (.stable 4, ⟨"buffer-rename", "Rename a buffer",
       "Rename an existing buffer by its exact name.",
       ["Tmux.Connection.renameBuffer"], [("set-buffer", ["-b", "-n"])]⟩)
+  | .rejectMissingChecksum => (.stable 4,
+      ⟨"layout-without-checksum", "Missing layout checksum",
+        "Recognize a missing checksum as invalid without sending it to an unsafe parser.",
+        ["Tmux.Connection.applyLayout"], [("select-layout", [])]⟩)
+  | .jsonLayout => (.stable 8, ⟨"layout-json", "Version 2 layouts",
+      "Restore a window from a validated JSON layout.",
+      ["Tmux.Connection.applyLayout"], [("select-layout", [])]⟩)
   | .mirroredLayout => (.stable 5, ⟨"layout-mirrored-main", "Mirrored main layouts",
       "Place the main pane on the right or at the bottom.",
       ["Tmux.Connection.selectLayout"], [("select-layout", [])]⟩)

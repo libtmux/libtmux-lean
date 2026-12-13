@@ -12,6 +12,8 @@ private def cases : List (String × Except Error Unit) := [
   ("floor", literal (.stable 3) #["new", "-d"]),
   ("buffer-delete-named", literal .minimum #["delete-b", "-bmissing"]),
   ("buffer-rename", literal .minimum #["setb", "-bmissing", "-n", "next"]),
+  ("layout-without-checksum", literal .minimum #["selectl", "-t@0", "80x24,0,0,0"]),
+  ("layout-json", literal ⟨3, 7, .stable (some 'c')⟩ #["selectl", "-t@0", "{}"]),
   ("layout-mirrored-main", literal (.stable 4) #["selectl", "-t@0", "main-horizontal-mirrored"]),
   ("capture-trim-blank-cells", literal .minimum #["capturep", "-pNt%0", "-T"]),
   ("capture-line-flags", literal (.stable 6) #["capture-p", "-pFt%0"]),

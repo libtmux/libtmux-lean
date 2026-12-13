@@ -161,6 +161,17 @@ structure SplitOptions where
   command : Program := .default
 deriving Repr
 
+namespace Command
+
+/-- Build a floating pane and request its native ID directly. A modal pane takes focus. -/
+def floating (parent : PaneId) (modal : Bool) (program : Program) :
+    Except Error (Command PaneId) := do
+  let args := #["new-pane", if modal then "-O" else "-d", "-P", "-F", "#{pane_id}",
+    "-t", parent.render, "--"]
+  return ⟨args ++ (← program.words), true, created .pane⟩
+
+end Command
+
 /-- Settings for a new window. -/
 structure WindowOptions where
   /-- Omit for native naming. -/

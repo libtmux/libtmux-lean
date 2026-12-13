@@ -40,7 +40,7 @@ the library while development continues.
 [[require]]
 name = "libtmux"
 git = "https://github.com/libtmux/libtmux-lean.git"
-rev = "af87286e5970da2d454b4cd9e6609cee54d28131"
+rev = "9b91c6d20471f72d99e8a028f59bd9ffcd269249"
 ```
 
 Resolve the revision. Commit `lean-toolchain` and `lake-manifest.json`
@@ -52,7 +52,8 @@ $ lake --wfail update
 
 ## Count active panes
 
-Replace `Main.lean` with [this program](Examples/First.lean).
+Use the [example for `Main.lean`](Examples/First.lean) in place of the
+starter program.
 [`withPrivateServer`](Tmux/Internal/Engine.lean) starts one private daemon
 and runs `cat` in its initial pane. The library stops that daemon when the
 callback returns or fails. Existing sessions stay separate.
@@ -110,7 +111,8 @@ sessions share its window. Verify that a new read sees the title change
 and handle the error after the pane disappears.
 
 [Save and fetch a query](docs/queries.md) with
-[`Query.panes`](Tmux/Query/Predicate.lean). Import `Tmux.Proofs` for the
+[`Query.panes`](Tmux/Query/Predicate.lean). Import
+[`Tmux.Proofs`](Tmux/Proofs.lean) for the
 [normalization theorem](Tmux/Proofs/Query.lean). You can also
 [prove a selection is a singleton](docs/proofs.md) and check how a
 title with an embedded newline survives decoding.
@@ -137,7 +139,8 @@ polls the screen on older supported releases.
 - See the [compatibility guide](docs/compatibility.md) before borrowing
   a server. Its socket must support a hard link into a private directory.
 - This [MIT-licensed](LICENSE) package is under development. Use an exact
-  Git revision. Registry releases and a hosted reference are pending.
+  Git revision. You can [build the reference](docs/libtmux.org.md)
+  locally while hosting and registry publication are pending.
 - Arbitrary FORMAT parsing and remote filtering are outside this package.
   See [Contributing](.github/CONTRIBUTING.md) to run the checks or make
   a change.

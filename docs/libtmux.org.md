@@ -1,78 +1,95 @@
-# Publish the Lean reference on libtmux.org
+# Build the Lean reference for libtmux.org
 
-The proposed home is `/en/lean/latest/`, with the API under `reference/`.
-The [library](../Tmux.lean), [examples](../Examples) and
-[MIT license](../LICENSE) are in this repository. Publication requires a
-separate decision.
+Use the [Lean documentation workflow](../.github/workflows/docs.yml)
+to build the guides, examples and API for a single Git revision. A pull
+request produces a downloadable tree. It has no publishing permissions.
+Readers can [install the library from Git](../README.md#install-from-git)
+while hosting and registry publication are pending.
 
-## Prepare the library
+## Check a local change
 
-The Lean repository owns its public declarations, guides, examples and
-[capability claims](compatibility.md#qualify-the-library). Start with a
-pushed Git revision. The
-[installation check](../scripts/README.md#check-a-consumer) creates a fresh Lake
-project and runs the installed examples.
+Start with a clean checkout on Linux. Follow the
+[Lean setup](../.github/CONTRIBUTING.md#set-up-lean) and run the
+[offline checks](../scripts/README.md#check-the-package-offline).
+Verify [the linked-window program](architecture.md#select-one-pane) in
+a [new Lake project](../scripts/README.md#check-a-consumer) on the oldest
+and newest [tested daemons](compatibility.md#qualify-the-library).
 
-1. Start with the [linked-window example](architecture.md#select-one-pane).
-   Test the displayed source, its output and failure cleanup. Follow the
-   [writing guide](../.github/WRITING.md) for checked Lean references.
-2. Extract public names, declaration kinds, signatures, docstrings, imports
-   and source ranges from the compiled Lean modules. Preserve implicit
-   arguments, Unicode, constructors and theorems. Keep private helpers and
-   generated implementation details out of the reference.
-3. Pin documentation tools in a separate Lake project. Keep consumer builds
-   independent of [doc-gen4][docgen] and [Verso][verso]. Record the exporter
-   version separately from the library revision that defines each symbol.
-4. Generate the API data, examples and `capabilities.json` from the same
-   clean checkout. Reject stale inputs. Resolve every claimed API and error
-   against the reference, even when the manifest passes schema validation.
+Use [the exporter](../scripts/README.md#export-the-lean-reference) to
+check the library and extract `.lake/lean-api.json`. A second extraction
+must match the first byte for byte. A failure leaves the selected
+revision unverified. Fix stale documentation or a mismatched checkout
+before regenerating the artifact.
 
-## Register Lean in the shared site
+The [shared setup][setup] uses separate checkouts for two inputs.
 
-Follow the [port guide][port-guide] in `libtmux/docs`. Keep registration
-and rendering changes in that repository.
+| Input | What it controls |
+| --- | --- |
+| Library | The Lake dependency, declarations, source links, guides, examples and [operation gates](../capabilities.json) |
+| Exporter | The [compiler query](../docbuild/Export.lean) and [artifact writer](../scripts/Reference.lean) |
 
-- Register `lean` in [`ports.ts`][ports] with package `libtmux`, import `Tmux`,
-  repository `libtmux/libtmux-lean`, branch `master` and the versioned Astro
-  model renderer. Exclude unpublished products.
-- Add a Lake manifest reader to `scripts/lib/manifest-packages.mjs`. Add
-  library and source entries in `site/src/lib/port-inventory.ts`. Verify
-  source installation before marking the source available. Seed the
-  [registry data][registry] with the unpublished state. Omit registry
-  links until they work.
-- Test the install widget in a fresh Lake project. Its revision substitution
-  supplies the quotes, so the template uses `rev = {revision}`. Check the
-  resulting TOML and resolved dependency for trunk, tag and preview builds.
-- Extend [`PortSlug`][model] and add a Lean adapter. Connect extraction to
-  `scripts/gen-api-model.mjs`, navigation, guide staging and search. Check
-  that rerunning generation produces identical output.
-- Test distinct anchors for `one` and `one?`. The [generic slug function][slug]
-  drops the question mark. Preserve a final `?` as `-question` and `!` as
-  `-bang` before applying the existing collision fallback. Verify each link
-  resolves to the intended declaration and its source at the selected commit.
+The revisions can coincide. An exporter update alone must leave the
+reader's dependency unchanged. The [site adapter][adapter] checks the
+compiler output before [the builder][build] renders a page. The package
+has no runtime dependency on the site or its tooling.
 
-## Verify a preview before publishing
+## Inspect what readers get
 
-Build the reference and guides against a single selected library revision.
-Inspect the rendered examples, source links, search, version switcher,
-canonical URLs and mobile layout. Check internal references and missing
-types. Fail the build if the guide, symbol index and compatibility page
-disagree about the library revision.
+Follow the [site commands][commands] to render one version locally.
+Open `/en/lean/latest/` for a trunk build. Run the full site audit
+before relying on search or links to another port.
 
-After the shared workflows support Lean, pin the build and deployment calls
-in this repository to the same reviewed `libtmux/docs` commit. Keep preview
-builds separate from authorized publication. Publish only the selected
-`lean/<version>` prefix. Seed the site's version index and verify the
-resulting URLs before adding a README badge.
+1. Copy the Lake requirement from the getting-started guide. The
+   `rev` value has one pair of quotes. Compare the resolved commit in
+   `lake-manifest.json` with the revision in the source links.
+2. Copy all three files from the homepage to an empty directory and
+   follow the displayed commands. Expect `3 appearances, 2 panes, 1 title change, stale target refused`.
+   The [program](../Examples/Linked.lean) owns the private server and
+   stops it on exit.
+3. Open `reference/tmux-selection-one/` and
+   `reference/tmux-selection-one-question/`. Compare the two return
+   types, then follow the declaration links to
+   [the source](../Tmux/Model.lean). Check the same names in search
+   and the Markdown views.
+4. Check the [guide to proofs](proofs.md), [cancellation](cancel.md)
+   and [control mode](control.md) on a narrow screen. Inspect the
+   signature wrapping, copy buttons and version switcher.
 
-Use `latest` for trunk. Give each release tag an immutable version tree.
-Point the default to the newest stable release once one exists. Keep
-prereleases and pull request previews out of the stable default.
+The [page tests][pages] compare the copied files, HTML anchors, Markdown
+source ranges and public inventory against the selected library. The
+workflow uploads `docs-lean-<version>` and a separate
+`docs-lean-<version>-publication` descriptor. Download both from the
+same run and compare the revision and artifact digest before review.
 
-[port-guide]: https://github.com/libtmux/docs/blob/d4ed64dd6756bfd9c0018e674e702e38ca05a09b/notes/adding-a-port.md
-[ports]: https://github.com/libtmux/docs/blob/d4ed64dd6756bfd9c0018e674e702e38ca05a09b/site/src/lib/ports.ts
-[registry]: https://github.com/libtmux/docs/blob/d4ed64dd6756bfd9c0018e674e702e38ca05a09b/scripts/gen-registry.mjs#L480-L506
-[model]: https://github.com/libtmux/docs/blob/d4ed64dd6756bfd9c0018e674e702e38ca05a09b/packages/api-model/src/model.ts
-[slug]: https://github.com/libtmux/docs/blob/d4ed64dd6756bfd9c0018e674e702e38ca05a09b/packages/api-model/src/prose.ts#L77-L84
-[docgen]: https://github.com/leanprover/doc-gen4/tree/b3ed25bf7905565f793c47f2a13737d742d96f14
-[verso]: https://github.com/leanprover/verso/tree/6674cf83c82a2c260bf5827d44e58f26568f7cbe
+## Update the shared workflow pin
+
+Review one public `libtmux/docs` commit containing the Lean adapter.
+Pin [the build][build] and [the publisher][publisher] to its full SHA
+in the [caller](../.github/workflows/docs.yml). Update the shared
+links below at the same time. [Check.lean](../scripts/Check.lean)
+fails on a branch name, mismatched pins or stale links.
+
+## Publication is a separate decision
+
+Pull requests and ordinary pushes cannot publish. The manual workflow
+defaults to building only. Keep `publish` off while reviewing a tree.
+An authorized publication requires a manual dispatch from `master`,
+a successful build, the `docs` environment and a role scoped to the
+selected `lean/<version>` tree. Only that job requests an identity token.
+
+Follow the [version policy][versions]. Use `latest` for trunk. The
+newest stable release becomes canonical once it exists. Preserve an
+immutable tree for each tag. A prerelease may supply `next`, which
+must resolve to its immutable tag. A backport keeps its own version.
+
+After an approved publication, check `manifest/lean.json`, the merged
+version selector, canonical URLs, search and source links. Verify the
+public destination before adding a site badge or registry link.
+
+[setup]: https://github.com/libtmux/docs/blob/1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8/.github/CONTRIBUTING.md#rebuild-the-lean-reference-and-the-lake-example
+[commands]: https://github.com/libtmux/docs/blob/1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8/scripts/README.md#lean-library-builds
+[adapter]: https://github.com/libtmux/docs/blob/1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8/packages/api-model/src/languages/lean.ts
+[pages]: https://github.com/libtmux/docs/blob/1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8/site/test/lean-pages.test.ts
+[build]: https://github.com/libtmux/docs/blob/1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8/.github/workflows/port-docs.yml
+[publisher]: https://github.com/libtmux/docs/blob/1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8/.github/workflows/reusable-deploy.yml
+[versions]: https://github.com/libtmux/docs/blob/1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8/scripts/publish-plan.mjs

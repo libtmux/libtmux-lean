@@ -1,6 +1,7 @@
 module
 
 public import Tmux.Protocol
+public import Tmux.Support
 
 /-! A field's token and decoder travel together. The type index excludes other listing contexts. -/
 
@@ -27,6 +28,8 @@ structure Schema (source : Source) (α : Type) where
   private mk ::
   /-- Required native field names in wire order. -/
   fields : Array String
+  /-- Checks field availability before tmux can turn an unknown field into an empty string. -/
+  private available : Version → Except Error Unit
   /-- Read one row at the given column, using the row number for diagnostics. -/
   private read : Nat → Array Protocol.Cell → Nat → Except Error α
 
@@ -34,14 +37,15 @@ variable {k : Source} {α β : Type}
 
 /-- Transform decoded rows without changing the requested fields. -/
 def mapped (f : α → β) (s : Schema k α) : Schema k β :=
-  ⟨s.fields, fun i row j => f <$> s.read i row j⟩
+  ⟨s.fields, s.available, fun i row j => f <$> s.read i row j⟩
 
 /-- Combine two decoders in the same native context. -/
 def combine (f : Schema k (α → β)) (next : Unit → Schema k α) : Schema k β :=
-    let arg := next ()
-    ⟨f.fields ++ arg.fields, fun i row j => do
-      let fn ← f.read i row j
-      return fn (← arg.read i row (j + f.fields.size))⟩
+  let arg := next ()
+  let check := fun v => f.available v *> arg.available v
+  ⟨f.fields ++ arg.fields, check, fun i row j => do
+    let fn ← f.read i row j
+    return fn (← arg.read i row (j + f.fields.size))⟩
 
 /-- Project each decoded row without changing the native FORMAT. -/
 instance : Functor (Schema k) where
@@ -50,6 +54,11 @@ instance : Functor (Schema k) where
 /-- Concatenate compatible FORMAT fields and advance by the first decoder's exact column count. -/
 instance : Seq (Schema k) where
   seq := combine
+
+/-- Checks every required field on the qualified daemon, including nested projections. -/
+def Schema.validate (s : Schema k α) (version : Version) : Except Error Unit := do
+  version.qualify
+  s.available version
 
 /-- Render a byte-counted FORMAT for repeatable metadata. -/
 def Schema.render (s : Schema k α) : String :=
@@ -74,9 +83,9 @@ def Schema.command (s : Schema k α) : Array String :=
   args ++ #["-F", s.render]
 
 /-- Tie a native field name to its accepted values and report the payload offset on failure. -/
-private def field (token expected : String) (parse : String → Option α) :
-    Schema k α :=
-  ⟨#[token], fun row cells i => do
+private def field (token expected : String) (parse : String → Option α)
+    (available : Version → Except Error Unit := fun _ => .ok ()) : Schema k α :=
+  ⟨#[token], available, fun row cells i => do
     let some cell := cells[i]? | throw (.protocol "schema underflow")
     let failure := Error.decode { field := token, offset := cell.offset, expected, row }
     let some text := String.fromUTF8? cell.bytes | throw failure
@@ -84,12 +93,13 @@ private def field (token expected : String) (parse : String → Option α) :
     return value⟩
 
 /-- Reject empty values and spellings other than tmux's exact flag digits. -/
-private def boolean (token : String) : Schema k Bool :=
-  field token "0 or 1" fun s =>
+private def boolean (token : String)
+    (available : Version → Except Error Unit := fun _ => .ok ()) : Schema k Bool :=
+  field token "0 or 1" (fun s =>
     match s with
     | "1" => some true
     | "0" => some false
-    | _ => none
+    | _ => none) available
 
 /-- Keep unavailable numeric fields distinct from an observed zero. -/
 private def number (token : String) : Schema k Nat :=
@@ -138,7 +148,7 @@ def windowLayout : Schema .panes (WindowId × String) :=
 
 /-- Modal state is an independent flag, available from 3.8. -/
 def paneModal : Schema .panes (PaneId × Bool) :=
-  Prod.mk <$> paneId <*> boolean "pane_modal_flag"
+  Prod.mk <$> paneId <*> boolean "pane_modal_flag" Internal.requireModal
 
 /-- Client evidence with genuine absence for an unattached session. -/
 def clients : Schema .clients AttachedClient :=

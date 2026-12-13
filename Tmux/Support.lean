@@ -109,6 +109,10 @@ def workaround : Defect → List Version × Claim
         [("new-session", ["-n", "-s"]), ("new-window", ["-n"]),
          ("rename-window", []), ("rename-session", [])]⟩)
 
+/-- A modal pane and its FORMAT flag first appear together in tmux 3.8. -/
+def requireModal (v : Version) : Except Error Unit := do
+  unless v.atLeast (.stable 8) do throw (.unsupported "modal panes" (toString v))
+
 /-- Disallow an operation on the exact releases where it misbehaves. -/
 def avoid (v : Version) (defect : Defect) : Except Error Unit := do
   let (affected, entry) := workaround defect

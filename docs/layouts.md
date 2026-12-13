@@ -71,7 +71,13 @@ panes. `Layout.floating` is ordered from the top of the stack down.
   distinct from its ID. A control client can receive a different encoding.
 
 `newFloatingPane` requires 3.7. Passing `modal := true` requires 3.8.
-Read `isModal` separately. Earlier daemons report an unsupported operation.
+Read `isModal` separately. For a table of IDs and modal flags use
+[`Format.paneModal`](../Tmux/Format.lean) with
+[`Connection.project`](../Tmux/Connection.lean). It reads every pane
+appearance, including repeated links. Earlier daemons yield
+`Error.unsupported` before a client starts, including when a caller maps
+the schema or combines it with another field.
+
 Floating panes may overlap, and their coordinates can be negative.
 
 ## Handle changes between reads

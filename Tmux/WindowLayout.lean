@@ -72,9 +72,8 @@ def isModal (c : Connection) (target : PaneRef) (options : RequestOptions := {})
     TmuxIO Bool := do
   let b ← budget options
   checkRef c target
-  unless c.daemon.version.atLeast (.stable 8) do
-    throw (.unsupported "modal panes" (toString c.daemon.version))
   let schema := Format.paneModal
+  TmuxIO.ofExcept (schema.validate c.daemon.version)
   let filter := "#{==:#{pane_id}," ++ target.id.render ++ "}"
   let args := #["list-panes", "-t", target.id.render, "-f", filter, "-F", schema.render]
   let bytes ← execute c b #[args] false (some target.id.render)

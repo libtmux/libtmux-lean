@@ -61,6 +61,13 @@ Reading `Format.paneModal` on a daemon older than tmux 3.8 now returns
 `Error.unsupported` before starting a client. A combined projection
 gets the same error even when its other fields are available. (#8)
 
+#### Prevent an empty write from pasting old text
+
+`setBuffer` and `pasteText` now return `Error.invalid` for empty text
+before starting a client. A native empty write can leave the previous
+buffer available for the next paste. To clear a name, use
+[`deleteBuffer` on tmux 3.4 or newer](docs/commands.md#choose-the-scope). (#20)
+
 ### Documentation
 
 #### Check the guides and their examples

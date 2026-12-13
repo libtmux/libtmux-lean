@@ -20,7 +20,9 @@ private def writeBuffer (name content : String) :=
 private def paste (id : PaneId) (name : String) (deleteAfter : Bool) :=
   #["paste-buffer", "-t", id.render, "-b", name] ++ (if deleteAfter then #["-d"] else #[])
 
-/-- Store a named text buffer. A matching existing name is overwritten. -/
+/-- Store nonempty text in a named buffer, overwriting any previous contents.
+An empty string raises {name}`Error.invalid` before dispatch. To remove a buffer on
+tmux 3.4 or newer, use {lit}`deleteBuffer`. -/
 def setBuffer (c : Connection) (name content : String) (options : RequestOptions := {}) :
     TmuxIO Unit := do
   let b ← budget options
@@ -81,7 +83,8 @@ private def staged (c : Connection) (b : Budget) (target : PaneRef) (content : S
     let _ ← IO.wait task
 
 /-- Paste a temporary text buffer. Preserve the paste result and any separate
-cleanup failure. The name uses a random suffix. Requires safe deletion on 3.4+. -/
+cleanup failure. Empty text raises {name}`Error.invalid` before staging. The name uses
+a random suffix. Requires safe deletion on 3.4+. -/
 def pasteTextReport (c : Connection) (target : PaneRef) (content : String)
     (options : RequestOptions := {}) : BaseIO (ScopeReport Unit) := do
   let b ← budget options
@@ -89,7 +92,8 @@ def pasteTextReport (c : Connection) (target : PaneRef) (content : String)
   let body ← (serialized c b (staged c b target content cleanup)).toBaseIO
   return ⟨body, ← cleanup.get⟩
 
-/-- Paste through a temporary named buffer, with bounded cleanup after dispatch. -/
+/-- Paste nonempty text through a temporary named buffer, with bounded cleanup after dispatch.
+See {name}`pasteTextReport` for separate body and cleanup results. -/
 def pasteText (c : Connection) (target : PaneRef) (content : String)
     (options : RequestOptions := {}) : TmuxIO Unit := do
   TmuxIO.ofExcept (← c.pasteTextReport target content options).result

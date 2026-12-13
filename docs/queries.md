@@ -8,7 +8,7 @@ pane in listing order.
 Use `rows.one` when you need exactly one pane. It returns `.error .empty`
 for no rows and `.error (.many n)` for more than one. With `one?`, absence
 becomes `.ok none` and ambiguity remains an error. See the
-[cardinality table](architecture.md#choose-a-cardinality-rule) for all cases.
+[cardinality rules](architecture.md#choose-a-cardinality-rule) for all cases.
 
 ## Fetch and act
 
@@ -104,17 +104,24 @@ This request selects panes at least 100 cells wide.
 ```
 
 The three keys are required in any order. Duplicate or extra members fail.
-Each predicate is an array starting with a case-sensitive operator token.
+Each predicate is an array. Start with the case-sensitive operator name,
+then supply its arguments in order.
 
-| Operator | Second element | Third element |
-| --- | --- | --- |
-| `textEq` or `textPrefix` | `title` | Unicode string |
-| `natAtLeast` | `width` or `height` | Integer from 0 through 4294967295 |
-| `boolIs` | `active` or `dead` | Boolean |
-| `sessions` or `clients` | `some`, `every` or `none` | Name prefix |
-| `links` | `some`, `every` or `none` | Boolean activity |
-| `both` or `either` | Predicate | Predicate |
-| `negate` | Predicate | Omit |
+- **Title.** [`PanePred.textEq`](../Tmux/Query/Predicate.lean) and
+  [`PanePred.textPrefix`](../Tmux/Query/Predicate.lean) take `"title"` and
+  a Unicode string. Use `["textPrefix","title","dev"]` for a prefix.
+- **Size.** [`PanePred.natAtLeast`](../Tmux/Query/Predicate.lean) takes
+  `"width"` or `"height"` and an integer from 0 through 4294967295.
+- **State.** [`PanePred.boolIs`](../Tmux/Query/Predicate.lean) takes
+  `"active"` or `"dead"` and a Boolean, as in `["boolIs","dead",false]`.
+- **Relationships.** The operators `"sessions"`, `"clients"` and `"links"`
+  take `"some"`, `"every"` or `"none"`, then a name prefix for sessions
+  and clients or an activity flag for links.
+  For example, `["links","some",true]` requires an active placement.
+- **Composition.** [`PanePred.both`](../Tmux/Query/Predicate.lean) and
+  [`PanePred.either`](../Tmux/Query/Predicate.lean) take two predicate
+  arrays. [`PanePred.negate`](../Tmux/Query/Predicate.lean) takes one.
+  For example, `["negate",["boolIs","dead",true]]` excludes dead panes.
 
 String comparisons use exact Lean strings. Bound the encoded UTF-8
 document to 65536 bytes, each decoded literal to 4096 bytes and each

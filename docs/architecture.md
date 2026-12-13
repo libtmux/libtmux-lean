@@ -112,11 +112,15 @@ A [`Selection`](../Tmux/Model.lean) holds an ordered array and the snapshot
 that supplied it. Filtering, counting, iterating and checking uniqueness
 launch no clients. Use `toArray.map` to project ordinary Lean values.
 
-| Method | No rows | One row | Several rows |
-| --- | --- | --- | --- |
-| [`Selection.first?`](../Tmux/Model.lean) | `none` | First row | First row |
-| [`Selection.one`](../Tmux/Model.lean) | `.error .empty` | `.ok row` | `.error (.many n)` |
-| [`Selection.one?`](../Tmux/Model.lean) | `.ok none` | `.ok (some row)` | `.error` with the count |
+- **Use the first match.** [`Selection.first?`](../Tmux/Model.lean)
+  returns `none` for an empty selection and `some row` for the first match.
+  It makes no uniqueness claim.
+- **Require one match.** [`Selection.one`](../Tmux/Model.lean) returns
+  `.ok row` for a singleton. It reports `.error .empty` for no matches
+  and `.error (.many n)` for two or more, where `n` is the match count.
+- **Allow absence.** [`Selection.one?`](../Tmux/Model.lean) returns
+  `.ok none` or `.ok (some row)`. Two or more matches still fail.
+  [`TooMany.count`](../Tmux/Error.lean) tells you how many matched.
 
 On empty input, [`Selection.any`](../Tmux/Model.lean) returns false.
 Both [`Selection.all`](../Tmux/Model.lean) and

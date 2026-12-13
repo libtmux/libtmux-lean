@@ -62,14 +62,15 @@ Cancelled before dispatch. Title unchanged.
 
 ## Recover after dispatch
 
-Check the [failure stage and uncertainty](../Tmux/Error.lean) before
-deciding what to do next. A cancellation can interrupt a client after
-the server has accepted its command.
+Check [`Failure.stage`](../Tmux/Error.lean) and
+[`Failure.uncertain`](../Tmux/Error.lean) before deciding what to do
+next. A cancellation can interrupt a client after the server has accepted
+its command.
 
 | Observation | Next action |
 | --- | --- |
 | The write was cancelled before dispatch | Decide whether the caller still wants the operation. |
-| `failure.uncertain` is true or the client lost its reply | Read the current graph. Reconcile a title or a created ID before another write. |
+| The outcome is uncertain or the client lost its reply | Read the current graph. Reconcile a title or a created ID before another write. |
 | A split succeeded but the send failed | Keep the ID from the [plan report](commands.md#keep-the-successful-part). |
 | The connection is closed or its generation changed | Reconnect and select targets from a new observation. |
 | A control stream lost bytes | Report the gap and follow the [stream recovery steps](control.md). |

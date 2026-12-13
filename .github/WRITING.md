@@ -73,6 +73,12 @@ README. Pin a full public Git commit with the API the program uses.
 the pin. Keep the installation widget's revision tied to the source
 selected by the documentation build.
 
+In the [saved query guide](../docs/queries.md#exchange-version-1-requests),
+write one complete JSON request and keep each inline predicate array on
+one line. Update the typed expectations in [Tests/Query.lean](../Tests/Query.lean)
+and run [the documentation checks](../scripts/README.md#check-the-documentation).
+A syntactically valid change can reverse the meaning of a predicate.
+
 ## Link to the next action
 
 - Link the first use of a public name to its reference. Until a reference
@@ -164,6 +170,8 @@ entry point. Keep helper programs out of the library's import graph.
 - Follow local links and open external citations. For a site change,
   inspect headings, signatures, code blocks, distinct `one` and `one?`
   anchors, source ranges and the rendered Lake revision on a narrow screen.
+  Check that qualified names stay legible. When a table splits a method
+  name across lines, try a short list organized by the caller's task.
 - Give the change a scoped imperative subject, such as
   `Docs(test): Check every example's output`. Explain the reason under
   `why:` and the observable changes under `what:`. Follow the

@@ -1,5 +1,6 @@
 import Lean
 import Tmux
+import Tmux.Control
 
 /-! Derive the site manifest from the same claims that authorize commands. -/
 
@@ -8,6 +9,7 @@ open Tmux.Internal
 
 /-- Orders the feature rules defined in {module}`Tmux.Support`. -/
 private def capabilities : List Capability := [
+  .control, .controlPaneOff,
   .deleteNamed, .renameBuffer, .rejectMissingChecksum, .mirroredLayout, .jsonLayout,
   .trimCapture, .lineFlags, .keyFormat, .paneBorder]
 

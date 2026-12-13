@@ -50,6 +50,8 @@ private def matrix (exe release : String) (cross : List String) : IO Unit := do
   check (#["lean", "--run", "scripts/Replacement.lean"] ++ (cross.filter (· != "")).toArray)
   if release != "3.3" then
     exampleRun exe "Linked" flags poison
+    check #["lake", "env", "lean", "--run", "scripts/Compare.lean"]
+    exampleRun exe "Control" flags poison
   if release == "3.3a" || release == "3.8a" then
     for name in ["First", "Query", "Commands", "Layout"] do
       exampleRun exe name flags poison
@@ -57,7 +59,7 @@ private def matrix (exe release : String) (cross : List String) : IO Unit := do
 
 /-- Launch only installed downstream code and isolate each example in a fresh process tree. -/
 private def installed (exe : String) (dir : FilePath) : IO Unit := do
-  for name in ["Linked", "First", "Query", "Commands", "Layout"] do
+  for name in ["Linked", "First", "Query", "Commands", "Layout", "Control"] do
     exampleRun exe name #["--"] #[] (some dir)
 
 /-- Require a supervisor failure with the expected diagnostic before trusting a cleanup test. -/

@@ -1,5 +1,6 @@
 import Lean
 import Tmux
+import Tmux.Control
 import Tmux.Proofs
 
 /-! Audit the transitive assumptions of the checked library theorems. -/

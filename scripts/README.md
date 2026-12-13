@@ -22,6 +22,13 @@ It builds every library module, checks imports and lint, runs the counted
 [test driver](../Tests/Main.lean) and checks expected compiler diagnostics.
 A deliberate failed assertion must fail with the right message.
 
+Lake 4.36 [imports each named module][lint-source] into a fresh environment.
+The script runs the default lint check and then lints every module in
+groups of four to bound peak memory on CI. Each command appears in the log
+before it runs. Copy a failing group to repeat just that check.
+
+[lint-source]: https://github.com/leanprover/lean4/blob/v4.36.0/src/lake/Lake/CLI/BuiltinLint.lean#L456-L467
+
 Run one diagnostic check by compiling
 [Diagnostics.lean](../Tests/Diagnostics.lean). A changed message can indicate
 that a different part of the example failed. Read the entire error before
@@ -37,7 +44,7 @@ at elaboration time. It rejects library axioms and any assumption beyond
 lemmas. Build the optional [proof modules](../Tmux/Proofs.lean) first.
 
 ```console
-$ lake --wfail build Tmux.Proofs
+$ lake --wfail build Tmux.Proofs +Tmux.Control
 ```
 
 ```console
@@ -75,7 +82,7 @@ $ lean --run scripts/Documentation.lean --write
 
 [Capabilities.lean](Capabilities.lean) reads the
 [runtime rules](../Tmux/Support.lean) and checks the referenced Lean names.
-Build `Tmux` first. With `--check` it compares bytes and leaves the supplied
+Build `Tmux` and `Tmux.Control` first. With `--check` it compares bytes and leaves the supplied
 file alone.
 
 ```console
@@ -140,7 +147,7 @@ $ lean --run scripts/Live.lean self-test
 Select a particular run with `--expect VERSION`, `--seconds N` and
 `-- COMMAND ...` in that order. All three are optional. Use this form
 for a single live suite, replacing `wire` with `process`, `operations`,
-`lifecycle`, `settings` or `layouts` as needed.
+`lifecycle`, `settings`, `layouts`, `control` or `control-pipe` as needed.
 
 ```console
 $ lean --run scripts/Live.lean --seconds 60 -- .lake/build/bin/tmuxTests wire
@@ -149,6 +156,34 @@ $ lean --run scripts/Live.lean --seconds 60 -- .lake/build/bin/tmuxTests wire
 On a cleanup failure, inspect the named path or child and fix the owning
 scope. Never stop a server found through an ambient or default socket.
 See [fixture isolation](../.github/CONTRIBUTING.md#isolate-tmux).
+
+## Compare listing strategies
+
+After building the driver, run [Compare.lean](Compare.lean) with the
+[same supervisor](#run-live-tests) and `LIBTMUX_TEST_TMUX` setting.
+It takes no arguments. The matrix runs it on every supported release.
+
+```console
+$ lean --run scripts/Live.lean -- lake env lean --run scripts/Compare.lean
+```
+
+The script starts an isolated daemon and two sessions. It compares the
+same six ordered lines for serial requests, three parallel borrowers,
+one native command group and a [warm control client](../docs/control.md).
+Below 3.7 it checks the explicit refusal instead of attaching.
+
+Each result reports a setup interval, listing interval and cleanup
+interval in nanoseconds. The process count covers new tmux clients for
+the listing, including daemon qualification. `setupClients` separately
+counts qualification and attachment during setup. Binary version checks,
+the fixture daemon and independent observations of attached clients are
+outside these counts. The figures describe one idle fixture. Writes
+between listings can change the results.
+
+A different order, unexpected client count, command error or cleanup
+failure fails the run. Check the first differing row and the release
+before comparing timings. See the [control tests](../Tests/Control.lean)
+for reply order and [pipe tests](../Tests/ControlPipe.lean) for failures.
 
 ## Reproduce one release job
 

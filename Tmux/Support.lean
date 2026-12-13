@@ -9,6 +9,10 @@ namespace Tmux
 
 /-- Optional features with a tested stable release boundary. -/
 inductive Capability where
+  /-- A persistent session attachment with guarded replies. -/
+  | control
+  /-- Stop and restart the delivery of pane output to this client. -/
+  | controlPaneOff
   /-- Exact named buffer deletion. -/
   | deleteNamed
   /-- Exact named buffer rename. -/
@@ -58,6 +62,13 @@ structure Claim where
 
 /-- First supported stable release and the behavior it gates. -/
 def capability : Capability → Version × Claim
+  | .control => (.stable 7, ⟨"control-mode", "Control mode",
+      "Attach a managed control client to one session.",
+      ["Tmux.Connection.withControl", "Tmux.Connection.withControlReport"],
+      [("attach-session", [])]⟩)
+  | .controlPaneOff => (.stable 7, ⟨"control-pane-off", "Suppress pane output",
+      "Turn off pane output for a control client.",
+      ["Tmux.Control.setOutput"], [("refresh-client", ["-A"])]⟩)
   | .deleteNamed => (.stable 4, ⟨"buffer-delete-named", "Delete a named buffer",
       "Delete a buffer without falling back to the top buffer.",
       ["Tmux.Connection.deleteBuffer", "Tmux.Connection.pasteText"], [("delete-buffer", ["-b"])]⟩)

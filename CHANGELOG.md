@@ -39,6 +39,13 @@ restoring the window. Inspect floating panes on tmux 3.7 and request modal
 focus on 3.8. The [layout example](Examples/Layout.lean) changes a split
 direction and restores it on a private server. (#6)
 
+#### Watch a session in control mode
+
+Import `Tmux.Control` to observe a session on tmux 3.7 or later. Choose
+raw events, ordered pane bytes or snapshots that combine changes.
+The [control guide](docs/control.md) covers loss, reconnecting and
+screen polling without an attachment. (#9)
+
 ### Bug fixes
 
 #### Refuse unsupported modal reads before IO

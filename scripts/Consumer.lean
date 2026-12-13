@@ -53,7 +53,7 @@ rev = \"{rev}\""
   launch dir "lake" #["--wfail", "update"]
   verify dir rev
   let source ← IO.FS.readFile (dir / ".lake/packages/libtmux/Examples/Linked.lean")
-  IO.FS.writeFile (dir / "Main.lean") ("import Tmux.Proofs\n" ++ source ++ "
+  IO.FS.writeFile (dir / "Main.lean") ("import Tmux.Proofs\nimport Tmux.Control\n" ++ source ++ "
 example (s : Selection Pane) (p : PanePred) :
     s.matching p.normalize = s.matching p :=
   Selection.matching_normalize s p

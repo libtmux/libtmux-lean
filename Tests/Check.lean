@@ -20,7 +20,8 @@ def must {ε α : Type} [ToString ε] (result : Except ε α) : IO α :=
   IO.ofExcept result
 
 /-- Require a monadic action to fail for the stated reason. -/
-def rejects (action : Tmux.TmuxIO α) (accept : Tmux.Error → Bool) (label : String) : Suite Unit := do
+def rejects (action : Tmux.TmuxIO α) (accept : Tmux.Error → Bool) (label : String) :
+    Suite Unit := do
   match ← action.toBaseIO with
   | .ok _ => check false label
   | .error e => check (accept e) s!"{label} (got {e})"

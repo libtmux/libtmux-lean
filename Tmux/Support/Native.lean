@@ -1,0 +1,167 @@
+module
+
+public import Tmux.Support
+
+/-! Decode the reviewed argv subset before dispatch. The same check sees generated
+commands, literal calls and every separate member of an operation group. -/
+
+namespace Tmux.Internal.Native
+
+private structure Spec where
+  verb : String
+  alias : String
+  switches : String
+  values : String
+
+-- Exclude server/client control and arbitrary nested command syntax at the public boundary.
+private def specs : List Spec := [
+  ⟨"new-session", "new", "dEP", "cFnsxy"⟩,
+  ⟨"new-window", "neww", "abdP", "cFnt"⟩,
+  ⟨"split-window", "splitw", "bdfhPvZ", "cFlpt"⟩,
+  ⟨"break-pane", "breakp", "abdP", "Fnst"⟩,
+  ⟨"select-layout", "selectl", "", "t"⟩,
+  ⟨"select-pane", "selectp", "de", "Tt"⟩,
+  ⟨"move-pane", "movep", "bdfhv", "lst"⟩,
+  ⟨"join-pane", "joinp", "bdfhv", "lst"⟩,
+  ⟨"rename-window", "renamew", "", "t"⟩,
+  ⟨"rename-session", "rename", "", "t"⟩,
+  ⟨"move-window", "movew", "abd", "st"⟩,
+  ⟨"kill-window", "killw", "", "t"⟩,
+  ⟨"kill-session", "", "", "t"⟩,
+  ⟨"kill-pane", "killp", "", "t"⟩,
+  ⟨"unlink-window", "unlinkw", "", "t"⟩,
+  ⟨"link-window", "linkw", "abd", "st"⟩,
+  ⟨"send-keys", "send", "Hl", "t"⟩,
+  ⟨"show-hooks", "", "gpw", "t"⟩,
+  ⟨"set-hook", "", "agpRuw", "t"⟩,
+  ⟨"show-options", "show", "AgHpqsvw", "t"⟩,
+  ⟨"set-option", "set", "agopqsuUw", "t"⟩,
+  ⟨"set-window-option", "setw", "agoqu", "t"⟩,
+  ⟨"capture-pane", "capturep", "CeFJNpPqT", "ESt"⟩,
+  ⟨"list-keys", "lsk", "1aN", "FPT"⟩,
+  ⟨"list-panes", "lsp", "as", "Fft"⟩,
+  ⟨"list-windows", "lsw", "a", "Fft"⟩,
+  ⟨"list-clients", "lsc", "", "Ft"⟩,
+  ⟨"list-sessions", "ls", "", "Ff"⟩,
+  ⟨"display-message", "display", "ap", "tF"⟩,
+  ⟨"run-shell", "run", "", "t"⟩,
+  ⟨"set-buffer", "setb", "a", "bn"⟩,
+  ⟨"paste-buffer", "pasteb", "dpr", "bst"⟩,
+  ⟨"delete-buffer", "deleteb", "", "b"⟩,
+  ⟨"show-buffer", "showb", "", "b"⟩,
+  ⟨"list-buffers", "lsb", "", "Ff"⟩,
+  ⟨"if-shell", "if", "F", "t"⟩]
+
+-- Other native commands matter when deciding whether a prefix is unambiguous.
+private def other : List String := [
+  "attach-session", "bind-key", "choose-buffer", "choose-client", "choose-tree",
+  "clear-history", "clear-prompt-history", "clock-mode", "command-prompt",
+  "confirm-before", "copy-mode", "customize-mode", "detach-client", "display-menu",
+  "display-panes", "display-popup", "find-window", "has-session", "kill-server",
+  "last-pane", "last-window", "list-commands", "load-buffer", "lock-client",
+  "lock-server", "lock-session", "new-pane", "next-layout", "next-window", "pipe-pane",
+  "previous-layout", "previous-window", "refresh-client", "resize-pane", "resize-window",
+  "respawn-pane", "respawn-window", "rotate-window", "save-buffer", "select-window",
+  "send-prefix", "server-access", "set-environment", "show-environment", "show-messages",
+  "show-prompt-history", "show-window-options", "source-file", "start-server",
+  "suspend-client", "swap-pane", "swap-window", "switch-client", "switch-mode",
+  "unbind-key", "wait-for"]
+
+private def resolve (name : String) : Except Error Spec := do
+  let failed := Error.invalid "unreviewed or ambiguous tmux command"
+  if name.isEmpty then throw failed
+  if let some exact := specs.find? (fun s => s.verb == name || s.alias == name) then return exact
+  if other.any (·.startsWith name) then throw failed
+  let [spec] := specs.filter (·.verb.startsWith name) | throw failed
+  return spec
+
+private structure Parts where
+  switches : List Char := []
+  values : List (Char × String) := []
+  operands : Array String := #[]
+
+private def Parts.has (p : Parts) (flag : Char) : Bool :=
+  p.switches.contains flag || p.values.any (·.1 == flag)
+
+private def parse (spec : Spec) (args : Array String) : Except Error Parts := do
+  let mut p : Parts := {}
+  let mut positional := false
+  let mut waiting := none
+  for word in args do
+    if let some key := waiting then
+      p := { p with values := (key, word) :: p.values }
+      waiting := none
+    else if positional || !word.startsWith "-" || word == "-" then
+      positional := true
+      p := { p with operands := p.operands.push word }
+    else if word == "--" then
+      positional := true
+    else
+      let mut i := 1
+      for flag in (word.drop 1).toString.toList do
+        i := i + 1
+        if spec.switches.contains flag then
+          p := { p with switches := flag :: p.switches }
+        else if spec.values.contains flag then
+          let rest := (word.drop i).toString
+          if rest.isEmpty then waiting := some flag
+          else p := { p with values := (flag, rest) :: p.values }
+          break
+        else throw (.invalid s!"unreviewed flag -{flag} for {spec.verb}")
+  if waiting.isSome then throw (.invalid s!"missing argument for {spec.verb} flag")
+  return p
+
+private def name (v : Version) (s : String) : Except Error Unit := do
+  if s.contains ':' || s.contains '.' then avoid v .separators
+
+private def layout (v : Version) (arg : String) : Except Error Unit := do
+  if ["main-horizontal-mirrored", "main-vertical-mirrored"].contains arg then
+    v.require .mirroredLayout
+  else unless ["even-horizontal", "even-vertical", "main-horizontal", "main-vertical",
+      "tiled"].contains arg do throw (.invalid "use a validated layout or a full layout name")
+
+private def requireFlags (v : Version) (verb : String) (p : Parts) : Except Error Unit := do
+  match verb with
+  | "select-pane" =>
+    for (flag, value) in p.values do
+      if flag == 'T' && ((v == .stable 7 && value.isEmpty) ||
+          (v.atLeast (.stable 7) && value.contains '\\')) then
+        throw (.unsupported "literal title" (toString v))
+  | "delete-buffer" => if p.has 'b' then v.require .deleteNamed
+  | "set-buffer" => if p.has 'n' then v.require .renameBuffer
+  | "select-layout" =>
+    let #[arg] := p.operands | throw (.invalid "one explicit layout required")
+    layout v arg
+  | "capture-pane" =>
+    if p.has 'T' then v.require .trimCapture
+    if p.has 'F' then v.require .lineFlags
+  | "list-keys" => if p.has 'F' then v.require .keyFormat
+  | "set-option" | "show-options" =>
+    if p.has 'p' then
+      let some opt := p.operands[0]? | throw (.invalid "pane option name required")
+      if ["pane-border-style", "pane-active-border-style"].any (·.startsWith opt) then
+        v.require .paneBorder
+  | "break-pane" => avoid v .breakName
+  | "split-window" => if p.has 'p' then avoid v .splitPercent
+  | "new-session" | "new-window" =>
+    for (flag, arg) in p.values do
+      if flag == 'n' || flag == 's' then name v arg
+  | "rename-session" | "rename-window" =>
+    for arg in p.operands do name v arg
+  | _ => pure ()
+
+/-- Resolve intrinsic aliases and reviewed flags. Caller-authored shell, FORMAT and
+hook program bodies remain opaque. Only library builders can supply nested conditions. -/
+public def prepare (v : Version) (words : Array String) (literal := false) :
+    Except Error (Array String) := do
+  v.qualify
+  let some verb := words[0]? | throw (.invalid "empty command")
+  if words.any (·.contains '\x00') then throw (.invalid "NUL in command argument")
+  let spec ← resolve verb
+  if literal && spec.verb == "if-shell" then throw (.invalid "nested conditional")
+  let args := words.extract 1 words.size
+  let p ← parse spec args
+  requireFlags v spec.verb p
+  return #[spec.verb] ++ args
+
+end Tmux.Internal.Native

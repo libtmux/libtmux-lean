@@ -1,0 +1,28 @@
+import Tmux
+
+open Tmux
+
+private def send (c : Connection) : TmuxIO PaneId := do
+  let snapshot ← c.snapshot
+  let row ← TmuxIO.ofExcept (snapshot.panes.one.mapError Error.selection)
+  let target ← c.paneRef snapshot row.id
+  let (right, sent) ← c.splitAndSend target {
+    placement := .right
+    size := .percent (Percent.ofNat 40 (by decide))
+    command := .program "/bin/cat" #["-u"]
+  } "-status;"
+  match sent with
+  | .error e =>
+    TmuxIO.ofIO (IO.eprintln s!"Created {right.id} before input failed")
+    throw e
+  | .ok () =>
+    c.sendKeys right #[.enter]
+    let _ ← c.waitForText right "-status;\n-status;"
+    return right.id
+
+/-- Preserve the new target even when a dependent step fails. -/
+def main : IO Unit := do
+  let pane ← TmuxIO.run <| withPrivateServer {
+    width := 180, command := .program "/bin/cat" #["-u"]
+  } send
+  IO.println s!"Echo observed in {pane}"

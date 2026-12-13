@@ -1,0 +1,90 @@
+module
+
+public import Tmux.Operations
+
+/-! Named paste buffers. Check abort cleanup before creating any intermediate state. -/
+
+public section
+namespace Tmux.Connection
+open Internal
+
+private def bufferName (name : String) : TmuxIO Unit := do
+  if name.isEmpty || name.contains '\x00' then throw (.invalid "invalid buffer name")
+
+private def writeBuffer (name content : String) :=
+  #["set-buffer", "-b", name, "--", content]
+
+private def paste (id : PaneId) (name : String) (deleteAfter : Bool) :=
+  #["paste-buffer", "-t", id.render, "-b", name] ++ (if deleteAfter then #["-d"] else #[])
+
+/-- Store a named text buffer. A matching existing name is overwritten. -/
+def setBuffer (c : Connection) (name content : String) (options : RequestOptions := {}) :
+    TmuxIO Unit := do
+  let b ← budget options
+  bufferName name
+  let _ ← execute c b #[writeBuffer name content] true
+
+/-- Delete exactly this name. Requires 3.4 even when the buffer was previously seen. -/
+def deleteBuffer (c : Connection) (name : String) (options : RequestOptions := {}) :
+    TmuxIO Unit := do
+  let b ← budget options
+  bufferName name
+  let _ ← execute c b #[#["delete-buffer", "-b", name]] true
+
+/-- Rename exactly this buffer without falling back to the top buffer. Requires 3.4. -/
+def renameBuffer (c : Connection) (name newName : String) (options : RequestOptions := {}) :
+    TmuxIO Unit := do
+  let b ← budget options
+  bufferName name
+  bufferName newName
+  let _ ← execute c b #[#["set-buffer", "-b", name, "-n", newName]] true
+
+/-- Paste an existing named buffer. Native paste-and-delete is available even on 3.3a. -/
+def pasteBuffer (c : Connection) (target : PaneRef) (name : String) (deleteAfter := false)
+    (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  checkRef c target
+  bufferName name
+  let _ ← execute c b #[paste target.id name deleteAfter] true (some target.id.render)
+
+private def staged (c : Connection) (b : Budget) (target : PaneRef) (content : String)
+    (cleanup : IO.Ref (Array String)) : TmuxIO Unit := do
+  checkRef c target
+  let name := s!"libtmux-{← IO.rand 0 0xffffffffffffffff}-{← IO.rand 0 0xffffffffffffffff}"
+  let create := writeBuffer name content
+  let use := paste target.id name false
+  let remove := #["delete-buffer", "-b", name]
+  for item in #[create, use, remove] do
+    let _ ← TmuxIO.ofExcept (Native.prepare c.daemon.version item)
+  let result ← (execute c b #[create] true).toBaseIO
+  if let .error e := result then
+    let mayExist := match e with
+      | .cancelled f | .deadline f | .overflow f => f.uncertain
+      | .uncertain .. | .cleanup .. => true
+      | _ => false
+    unless mayExist do throw e
+  try
+    let _ ← TmuxIO.ofExcept result
+    let _ ← execute c b #[use] true (some target.id.render)
+  finally
+    let task ← BaseIO.asTask (do
+      let finish ← budget { timeoutMs := 1500 }
+      if let .error e ← (execute c finish #[remove] true).toBaseIO then
+        cleanup.modify (·.push s!"remove {name}: {e}")) .dedicated
+    let _ ← IO.wait task
+
+/-- Paste a temporary text buffer. Preserve the paste result and any separate
+cleanup failure. The name uses a random suffix. Requires safe deletion on 3.4+. -/
+def pasteTextReport (c : Connection) (target : PaneRef) (content : String)
+    (options : RequestOptions := {}) : BaseIO (ScopeReport Unit) := do
+  let b ← budget options
+  let cleanup ← IO.mkRef #[]
+  let body ← (serialized c b (staged c b target content cleanup)).toBaseIO
+  return ⟨body, ← cleanup.get⟩
+
+/-- Paste through a temporary named buffer, with bounded cleanup after dispatch. -/
+def pasteText (c : Connection) (target : PaneRef) (content : String)
+    (options : RequestOptions := {}) : TmuxIO Unit := do
+  TmuxIO.ofExcept (← c.pasteTextReport target content options).result
+
+end Tmux.Connection

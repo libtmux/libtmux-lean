@@ -1,4 +1,8 @@
 import Tests.Query
+import Tests.Operations
+import Tests.Settings
+import Tests.Lifecycle
+import Tests.Wire
 import Tests.Process
 import Tests.Live
 
@@ -9,7 +13,12 @@ def main (args : List String) : IO Unit := do
   let suite : Suite Unit ← match args with
     | [] => pure (core *> queries)
     | ["process"] => pure process
-    | ["live", version] => pure (live version *> liveQuery)
+    | ["wire"] => pure wire
+    | ["lifecycle"] => pure lifecycle
+    | ["settings"] => pure runSettings
+    | ["operations"] => pure operations
+    | ["live", version] =>
+      pure (live version *> liveQuery *> operations *> runSettings *> lifecycle *> wire)
     | ["borrow", mode, path, exe, release] => pure (external mode path exe release)
     | ["unsupported"] => pure unsupported
     | ["fail"] => pure (check false "deliberate failure")

@@ -13,5 +13,6 @@ if [[ $release != 3.3 ]]; then
 fi
 if [[ $release == 3.3a || $release == 3.8a ]]; then
     python3 scripts/live.py --expect "$release" -- lake env lean --run Examples/Query.lean
+    python3 scripts/live.py --expect "$release" -- lake env lean --run Examples/Commands.lean
     python3 scripts/live.py --expect "$release" -- .lake/build/bin/tmuxTests process
 fi

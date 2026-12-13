@@ -99,6 +99,16 @@ private def links (text : String) : Except String (Array String) := do
       unless labels.contains id do throw s!"undefined link label {id}"
   return urls
 
+/-- A current output file can still describe the wrong example. Check before rewriting. -/
+private def checkPairs : List String → Except String Unit
+  | [] => pure ()
+  | [last] => throw s!"unpaired example marker {last}"
+  | source :: output :: rest => do
+    unless source.endsWith ".lean" && (FilePath.mk source).withExtension "expected" ==
+        FilePath.mk output do
+      throw s!"wrong example pair {source} and {output}"
+    checkPairs rest
+
 /-- Ensure every support program has an entry in the contributor's script guide. -/
 private def inventory (files : Array FilePath) (urls : Array String) : Except String Unit := do
   for file in files do
@@ -122,6 +132,11 @@ private def selfTest : IO Unit := do
       !(inventory #["Hidden.lean"] #[]).isOk &&
       !(links "[bad][missing]").isOk && !(links "[bad](file").isOk do
     throw (IO.userError "stale documentation escaped validation")
+  let pair := ["First.lean", "First.expected"]
+  unless (checkPairs (pair ++ ["Next.lean", "Next.expected"])).isOk &&
+      !(checkPairs ["First.lean", "Next.expected"]).isOk &&
+      !(checkPairs pair.reverse).isOk && !(checkPairs ["First.lean"]).isOk do
+    throw (IO.userError "mismatched examples escaped validation")
   let file : FilePath := "README.md"
   if (← follow file "missing-path.lean") || (← follow file "#missing-heading") then
     throw (IO.userError "broken local link escaped validation")
@@ -140,6 +155,12 @@ def main (args : List String) : IO Unit := do
   for file in pages do
     let md ← IO.FS.readFile file
     let (fixed, names) ← checked file (render examples md)
+    checked file (checkPairs names.toList)
+    if file.toString == "README.md" then
+      for task in ["First", "Query", "Commands", "Control"] do
+        let path := s!"Examples/{task}.lean"
+        unless names.count path == 1 do
+          throw (IO.userError s!"README.md: expected one example marker for {path}")
     used := used ++ names
     if fixed != md then changed := changed.push (file, fixed)
     let urls ← checked file (links fixed)

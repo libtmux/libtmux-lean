@@ -18,12 +18,11 @@ operations or `Tmux.Pure` for offline work.
 
 ## Install from Git
 
-Set up [Lean 4.36.0](.github/CONTRIBUTING.md#set-up-lean) and Git. For live
-automation on Linux, install stable tmux 3.3a or later and make sure `tmux`
-is on `PATH`. You can also [select recorded panes](docs/offline.md) without
-installing tmux.
+Use [Lean 4.36.0](.github/CONTRIBUTING.md#set-up-lean) and Git. For live
+automation on Linux, install stable tmux 3.3a or later on `PATH`.
+You can also [select recorded panes](docs/offline.md) without tmux.
 
-Create an executable project with Lean 4.36.0 active.
+Create a Lake project with the pinned Lean toolchain.
 
 ```console
 $ lake new downstream exe
@@ -34,7 +33,7 @@ $ cd downstream
 ```
 
 Append this dependency to the [`lakefile.toml`][package] in `downstream`.
-It pins a tested revision of the library while development continues.
+Use this revision while the package is under review.
 
 ```toml
 [[require]]
@@ -51,13 +50,31 @@ another checkout can reproduce the build.
 $ lake --wfail update
 ```
 
-## Count active panes
+## Run an example
 
-Use the [example for `Main.lean`](Examples/First.lean) in place of the
-starter program.
-[`withPrivateServer`](Tmux/Internal/Engine.lean) starts one private daemon
-and runs `cat` in its initial pane. The library stops that daemon when the
-callback returns or fails. Existing sessions stay separate.
+Replace `Main.lean` in `downstream` with one program below. Build and run it
+from that directory. Repeat these two commands when you switch programs.
+
+```console
+$ lake --wfail build
+```
+
+```console
+$ .lake/build/bin/downstream
+```
+
+Each program uses [`withPrivateServer`](Tmux/Internal/Engine.lean) to start
+a private tmux server with `/bin/cat`. The library stops the server on
+success or failure. Existing sessions stay separate.
+
+If startup fails, check `tmux -V` and the
+[daemon requirements](docs/compatibility.md#check-the-daemon-before-dispatch).
+To use a running server, [borrow an explicit socket](docs/projections.md).
+
+## Count active panes with [`Selection.filter`](Tmux/Model.lean)
+
+[`Connection.snapshot`](Tmux/Connection.lean) reads the server once using
+four listings. The [filter](Examples/First.lean) runs on those captured rows.
 
 <!-- example Examples/First.lean -->
 ```lean
@@ -77,63 +94,187 @@ def main : IO Unit := do
   IO.println count
 ```
 
-Build and run the executable from `downstream`.
-
-```console
-$ lake --wfail build
-```
-
-```console
-$ .lake/build/bin/downstream
-```
-
-The only pane in the new window is active. The program prints its count.
-
 <!-- example Examples/First.expected -->
 ```text
 1
 ```
 
-[`Connection.snapshot`](Tmux/Connection.lean) combines four server
-listings. Each
-[`Selection.filter`](Tmux/Model.lean) reads the captured values locally.
-A failed operation raises an IO error through [`TmuxIO.run`](Tmux/Error.lean).
+The new window has one pane. See
+[how to select a single pane](docs/architecture.md#select-one-pane)
+when two sessions share its window.
 
-If the initial command fails, check `tmux -V` and the
-[daemon requirements](docs/compatibility.md#check-the-daemon-before-dispatch).
-For a running server, [borrow an explicit socket](docs/projections.md).
-From a library checkout, use the [test supervisor](scripts/README.md#run-live-tests)
-to run the examples and detect leaked processes.
+## Read back a new title with [`Query.fetch`](Tmux/Connection.lean)
 
-## Update one shared pane
+[Save a request](Examples/Query.lean) for active panes at least 100 cells wide.
+Fetch once to choose a pane, then fetch again to read its new title.
 
-[Select a single pane](docs/architecture.md#select-one-pane) even when two
-sessions share its window. Verify that a new read sees the title change
-and handle the error after the pane disappears.
+<!-- example Examples/Query.lean -->
+```lean
+import Tmux
 
-[Save and fetch a query](docs/queries.md) with
-[`Query.panes`](Tmux/Query/Predicate.lean). Import
-[`Tmux.Proofs`](Tmux/Proofs.lean) for the
-[`Selection.matching_normalize`](Tmux/Proofs/Query.lean) theorem. You can also
-[prove a selection is a singleton](docs/proofs.md) and check how a
-title with an embedded newline survives decoding.
+/-! Reuse a checked request and compare two independent observations. -/
 
-## Run a sequence of commands
+open Tmux
 
-[Split and send input](docs/commands.md) with
-[`Connection.splitAndSend`](Tmux/Plan.lean). Keep the new pane's ID even
-when sending text fails. [Cancel a request](docs/cancel.md) and distinguish
-an interrupted reply from a command that never ran.
+/-- Checks the effect of a title change with a second fetch. -/
+private def labelFromQuery (c : Connection) (request : Query Pane) :
+    TmuxIO String := do
+  let rows ← request.fetch c
+  let pane ← TmuxIO.ofExcept (rows.one.mapError Error.selection)
+  let target ← c.paneRef rows.snapshot pane.id
+  c.setPaneTitle target "wide"
+  let after ← request.fetch c
+  let current ← TmuxIO.ofExcept (after.one.mapError Error.selection)
+  return current.title
 
-[Restore a layout](docs/layouts.md) with
-[`Connection.applyLayout`](Tmux/WindowLayout.lean). Check the assignment
-of pane IDs before restoring a saved layout.
+/-- Runs the same saved request twice on a private server. -/
+def main : IO Unit := do
+  let wide := PanePred.natAtLeast .width 100
+  let request := Query.panes (.both (.boolIs .active true) wide)
+  let saved ← IO.ofExcept request.encode
+  let query ← IO.ofExcept (Query.decode saved)
+  let title ← TmuxIO.run <| withPrivateServer {
+    command := .program "/bin/cat" #["-u"]
+  } fun c => labelFromQuery c query
+  IO.println title
+```
 
-## Watch pane output
+<!-- example Examples/Query.expected -->
+```text
+wide
+```
 
-[Observe a terminal echo](docs/control.md#observe-one-echo) with
-[`Tmux.Control`](Tmux/Control.lean) on tmux 3.7 or newer. The same example
-polls the screen on older supported releases.
+[Compare a local filter with a fresh fetch](docs/queries.md#fetch-and-act).
+If a pane disappears,
+[handle the selection error](docs/architecture.md#choose-a-cardinality-rule).
+
+## Split a pane with [`Plan.run`](Tmux/Plan.lean)
+
+[Send text and Enter](Examples/Commands.lean) to the new pane. Label both
+panes with [`Connection.applyTo`](Tmux/Plan.lean) and check the results
+against a fresh snapshot.
+
+<!-- example Examples/Commands.lean -->
+```lean
+import Tmux
+
+/-! Send input after a split, then label both panes in a batch. -/
+
+open Tmux
+
+/-- Keep the new pane ID if a later step fails. -/
+private def send (c : Connection) : TmuxIO PaneId := do
+  let before ← c.snapshot
+  let row ← TmuxIO.ofExcept (before.panes.one.mapError Error.selection)
+  let start ← c.paneRef before row.id
+  let split : SplitOptions := {
+    placement := .right
+    size := .percent (Percent.ofNat 40 (by decide))
+    command := .program "/bin/cat" #["-u"]
+  }
+  let plan : Plan := ⟨start, #[.split split, .text "-status;", .keys #[.enter]]⟩
+  let report ← plan.run c
+  if let some e := report.failure? then
+    if report.current.id != start.id then
+      TmuxIO.ofIO (IO.eprintln s!"Created {report.current.id} before failure")
+    throw e
+  let _ ← c.waitForText report.current "-status;\n-status;"
+  return report.current.id
+
+/-- Check each attempted target and read the two titles back from tmux. -/
+private def labelBoth (c : Connection) : TmuxIO Nat := do
+  let rows := (← c.snapshot).panes
+  let reports ← c.applyTo rows #[.title "ready"]
+  for report in reports do
+    if let some e := report.failure? then throw e
+  let after ← c.snapshot
+  unless reports.size == 2 && after.panes.size == 2 &&
+      after.panes.all (·.title == "ready") do
+    throw (.protocol "expected two labeled panes")
+  return reports.size
+
+/-- Report the echoed input and batch size after the server stops. -/
+def main : IO Unit := do
+  let (pane, count) ← TmuxIO.run <| withPrivateServer {
+    width := 180, command := .program "/bin/cat" #["-u"]
+  } fun c => do
+    let pane ← send c
+    return (pane, ← labelBoth c)
+  IO.println s!"Echo observed in {pane}"
+  IO.println s!"Labeled {count} panes"
+```
+
+<!-- example Examples/Commands.expected -->
+```text
+Echo observed in %1
+Labeled 2 panes
+```
+
+If the send fails after the split,
+[keep the new pane ID](docs/commands.md#keep-the-successful-part).
+[Check the outcome](docs/cancel.md) before repeating an interrupted command.
+
+## Watch an echo with [`Connection.withControl`](Tmux/Control.lean)
+
+The [echo program](Examples/Control.lean) reads pane bytes on tmux 3.7 or
+newer. On earlier supported releases,
+[`Connection.waitForText`](Tmux/Capture.lean) polls the screen.
+
+<!-- example Examples/Control.lean -->
+```lean
+import Tmux
+import Tmux.Control
+
+/-! Observe one echo on a private server, with an explicit polling fallback. -/
+
+open Tmux
+
+/-- Read only the chosen pane. A single write can produce several chunks. -/
+private def echo (client : Control) (pane : PaneRef) : TmuxIO Unit := do
+  let expected := "ready".toUTF8
+  let untilMs := (← IO.monoMsNow) + 5000
+  let _ ← client.sendText pane "ready"
+  let mut seen := ByteArray.empty
+  while seen.size < expected.size do
+    let chunk ← client.nextOutput { timeoutMs := untilMs - (← IO.monoMsNow) }
+    if chunk.pane == pane.id then seen := seen ++ chunk.bytes
+  unless seen == expected do throw (.protocol "unexpected echo")
+
+/-- Check the echo before printing the result. The scope owns both clients. -/
+def main : IO Unit := do
+  TmuxIO.run <| withPrivateServer {
+    command := .program "/bin/cat" #["-u"]
+  } fun c => do
+    let graph ← c.snapshot
+    let p ← TmuxIO.ofExcept (graph.panes.one.mapError Error.selection)
+    let pane ← c.paneRef graph p.id
+    if c.supports .control then
+      let s ← TmuxIO.ofExcept (graph.sessions.one.mapError Error.selection)
+      let session ← c.sessionRef graph s.id
+      c.withControl session { delivery := .bytes } fun client => do
+        echo client pane
+    else
+      c.sendText pane "ready"
+      discard <| c.waitForText pane "ready"
+  IO.println "ready"
+```
+
+<!-- example Examples/Control.expected -->
+```text
+ready
+```
+
+[Choose a reader](docs/control.md#choose-one-reader) for events, snapshots
+or ordered pane bytes.
+
+## Explore the library
+
+- Import [`Tmux.Proofs`](Tmux/Proofs.lean) to
+  [prove a selection is a singleton](docs/proofs.md) or check
+  [`Selection.matching_normalize`](Tmux/Proofs/Query.lean).
+- [Restore a layout](docs/layouts.md) after checking the saved pane IDs.
+- [Run the examples in a checkout](scripts/README.md#run-live-tests) and
+  check for leaked processes.
 
 ## Support
 

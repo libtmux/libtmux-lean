@@ -22,13 +22,15 @@ private def compile (dir : FilePath) : IO String := do
 
 /--
 Check the supervised program's entire stdout after the supervisor's one identification line.
-An installed consumer reads both the example and its expected bytes from the Git dependency.
+Installed examples read both files from the Git dependency. A reader copying a new program
+from the README needs the current output block, even when using an earlier dependency.
 -/
 private def exampleRun (exe name : String) (flags : Array String)
     (env : Array (String × Option String)) (cwd : Option FilePath := none)
-    (built : Bool := false) : IO Unit := do
+    (built : Bool := false) (outputFile : Option FilePath := none) : IO Unit := do
   let dir : FilePath := if cwd.isSome then ".lake/packages/libtmux/Examples" else "Examples"
-  let expected ← IO.FS.readFile (cwd.getD "." / dir / (name ++ ".expected"))
+  let output := outputFile.getD (dir / (name ++ ".expected"))
+  let expected ← IO.FS.readFile (cwd.getD "." / output)
   let args := if built then #[".lake/build/bin/downstream"]
     else #["lake", "env", "lean", "--run", (dir / (name ++ ".lean")).toString]
   let result ← IO.Process.output { cmd := exe, args := flags ++ args, cwd, env }
@@ -106,5 +108,5 @@ def main (args : List String) : IO Unit :=
     | ["self-test"] => selfTest exe
     | "matrix" :: release :: cross => matrix exe release cross
     | ["installed", dir] => installed exe dir
-    | ["readme", dir] => exampleRun exe "First" #["--"] #[] (some dir) true
+    | ["readme", dir] => exampleRun exe "Main" #["--"] #[] (some dir) true (some "Main.expected")
     | rest => run exe rest.toArray

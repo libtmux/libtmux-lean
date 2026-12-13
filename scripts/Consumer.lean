@@ -52,12 +52,30 @@ private def offline (dir : FilePath) : IO Unit := do
     throw (IO.userError s!"downstream output mismatch {repr reply.stdout} {reply.stderr}")
   IO.print reply.stdout
 
-/-- Require one complete source fence of the requested kind in the getting started guide. -/
+/-- Require one complete fence of this language in the supplied section. -/
 private def fence (readme language : String) : IO String := do
   let [_, rest] := readme.splitOn ("```" ++ language ++ "\n")
     | throw (IO.userError s!"expected one {language} block")
   let body :: _ :: _ := rest.splitOn "\n```" | throw (IO.userError s!"unclosed {language} block")
   return body ++ "\n"
+
+/--
+Replace Main.lean as a reader would. Each program has its own expected output and runs
+under a fresh supervisor. The dependency can predate an example added to the README.
+-/
+private def runReadme (dir : FilePath) (readme : String) : IO Unit := do
+  let intro :: sections := readme.splitOn "```lean\n" | throw (IO.userError "missing README")
+  if sections.isEmpty || intro.contains "```text\n" then
+    throw (IO.userError "expected a Lean program before its output")
+  for (part, n) in sections.zipIdx 1 do
+    let source ← fence ("```lean\n" ++ part) "lean"
+    let expected ← fence part "text"
+    IO.println s!"Checking README program {n} of {sections.length}"
+    (← IO.getStdout).flush
+    IO.FS.writeFile (dir / "Main.lean") source
+    IO.FS.writeFile (dir / "Main.expected") expected
+    launch dir "lake" #["--wfail", "build"]
+    launch "." "lean" #["--run", "scripts/Live.lean", "readme", dir.toString]
 
 /-- Verify that the reader gets one copy of the dependency at an immutable public revision. -/
 private def requireGit (rev : String) : String :=
@@ -88,11 +106,7 @@ private def downstream (root : FilePath) (pin : String) (pureOnly : Bool) : IO U
   launch dir "lake" #["--wfail", "update"]
   verify dir rev
   if pureOnly then return ← offline dir
-  if pin == "--readme" then
-    IO.FS.writeFile (dir / "Main.lean") (← fence readme "lean")
-    launch dir "lake" #["--wfail", "build"]
-    launch "." "lean" #["--run", "scripts/Live.lean", "readme", dir.toString]
-    return
+  if pin == "--readme" then return ← runReadme dir readme
   let source ← IO.FS.readFile (dir / ".lake/packages/libtmux/Examples/Linked.lean")
   IO.FS.writeFile (dir / "Main.lean") ("import Tmux.Proofs\nimport Tmux.Control\n" ++ source ++ "
 example (s : Selection Pane) (p : PanePred) :

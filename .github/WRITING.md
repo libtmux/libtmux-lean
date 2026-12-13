@@ -67,11 +67,25 @@ Then [run the example](../scripts/README.md#run-live-tests). Use one
 outside the fence. Wrap displayed commands and example code at 80 columns.
 Wrap Markdown prose near 80. Use American spelling and sentence case.
 
-Use exactly one `toml` dependency fence and one `lean` program in the
-README. Pin a full public Git commit with the API the program uses.
-[Run both blocks](../scripts/README.md#check-a-consumer) before changing
-the pin. Keep the installation widget's revision tied to the source
-selected by the documentation build.
+## Structure the README
+
+Open with the project name, CI and license badges, the package and its
+imports. State the minimum stable tmux version before setup. Keep one
+`toml` dependency block pinned to a public Git commit. The site's
+installation widget uses the revision selected by the documentation build.
+
+Give each task a heading that links the API the reader will use. Show
+selection, a saved query, a dependent plan, a batch and control mode.
+Two tasks may share a program when one uses the other's result. Start
+each `lean` block with its imports. Follow it with exactly one `text` block
+containing the expected output, then a short note linking to the guide.
+
+[Run every program](../scripts/README.md#check-a-consumer) with the
+README's dependency before changing the pin. Close with the support
+status and exclusions. List only packages a reader can obtain today.
+Link to the registry and published reference once they are available.
+
+## Check the meaning of saved queries
 
 In the [saved query guide](../docs/queries.md#exchange-version-1-requests),
 write one complete JSON request and keep each inline predicate array on

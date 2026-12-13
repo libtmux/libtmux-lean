@@ -68,7 +68,8 @@ panes. `Layout.floating` is ordered from the top of the stack down.
   between these records and returns a single leaf in `Layout.panes`.
 - tmux 3.8 and 3.8a print version 2 JSON for subprocess clients. A floating
   leaf carries its stacking position. A pane's index and recent focus are
-  distinct from its ID. A control client can receive a different encoding.
+  distinct from its ID. A [control client](control.md#read-a-negotiated-layout)
+  can receive a different encoding.
 
 `newFloatingPane` requires 3.7. Passing `modal := true` requires 3.8.
 Read `isModal` separately. For a table of IDs and modal flags use

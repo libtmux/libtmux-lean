@@ -89,6 +89,12 @@ when sending text fails.
 [`Connection.applyLayout`](Tmux/WindowLayout.lean). Check the assignment
 of pane IDs before restoring a saved layout.
 
+## Watch pane output
+
+[Observe a terminal echo](docs/control.md#observe-one-echo) with
+[`Tmux.Control`](Tmux/Control.lean) on tmux 3.7 or newer. The same example
+polls the screen on older supported releases.
+
 ## Support
 
 - See the [compatibility guide](docs/compatibility.md) before borrowing

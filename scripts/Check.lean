@@ -106,6 +106,7 @@ def main : IO Unit := do
   for file in ← sources "scripts" do
     let audited := #["scripts/Axioms.lean", "scripts/Capabilities.lean",
       "scripts/Documentation.lean"]
-    if file == "scripts/Guards.lean" then lake (#["env", "lean"] ++ checked ++ #[file])
+    if file == "scripts/Guards.lean" || file == "scripts/Compare.lean" then
+      lake (#["env", "lean"] ++ checked ++ #[file])
     else if !audited.contains file then run "lean" (checked.push file)
   run "git" #["diff", "--check"]

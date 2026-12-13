@@ -26,11 +26,13 @@ start time in the expected diagnostic. An ordinary `display-message` can
 trigger [owner hooks][display]. Changing the probe command's native
 meaning or adding extra output can invalidate the diagnostic.
 
-Each operation rechecks the original address. On a known replacement,
+Each subprocess operation rechecks the original address. On a known replacement,
 discard old references and open a new scope. A swap after that check
 cannot redirect a command sent through the private hard link. The
 [replacement test](../scripts/Replacement.lean) uses two servers that both
 have a pane named `%0` and checks the second server independently.
+[Control clients](control.md) repeat qualification on each attachment and
+send subsequent commands through that same connection to the daemon.
 
 ## Check each operation
 
@@ -42,6 +44,7 @@ hook programs and owner-defined aliases under the caller's control.
 | Operation | Behavior |
 | --- | --- |
 | Wait for pane text | Poll joined rows with `capture-pane -J`, check the pane is alive and reject ambiguous hook output. |
+| Attach a control client | Require 3.7, including on reconnect. See [ordered output and shutdown](control.md). |
 | Delete or rename a named buffer | Require 3.4. A missing name can otherwise affect an unrelated top buffer. |
 | Paste text | Require 3.4 for cleanup after a failed paste. Pasting an existing named buffer with deletion works on 3.3a. |
 | Capture job stdout | Refuse `runJob` on 3.3a and 3.4 because job output can go to a pane. |
@@ -101,9 +104,9 @@ Passing both CI jobs alone cannot establish behavior between them.
 | 3.4 | Check named buffers, printer transformations, job output and percentage splits. |
 | 3.5, 3.5a | Check printer transformations and mirrored layouts. |
 | 3.6, 3.6a, 3.6b | Check byte preservation and screen polling. |
-| 3.7 | Check floating panes, naming defects and argument quoting. |
+| 3.7 | Check control mode, floating panes, naming defects and argument quoting. |
 | 3.7a, 3.7b, 3.7c | Check restored naming and legacy floating layouts. |
-| 3.8, 3.8a | Check version 2 layouts, modal panes and restoration. |
+| 3.8, 3.8a | Check both control encodings, version 2 layouts, modal panes and restoration. |
 
 The [development scripts](../scripts/README.md) reproduce the jobs,
 install the exact Git revision at both ends of the supported range and

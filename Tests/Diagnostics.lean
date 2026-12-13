@@ -28,3 +28,14 @@ in the application
 -/
 #guard_msgs in
 example : PanePred := .textPrefix .width "100"
+
+/--
+error: Type mismatch
+  Format.paneId
+has type
+  Format.Schema Format.Source.panes PaneId
+but is expected to have type
+  Format.Schema Format.Source.windows PaneId
+-/
+#guard_msgs in
+example : Format.Schema .windows PaneId := Format.paneId

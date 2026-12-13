@@ -107,6 +107,17 @@ public def external (mode path client release : String) : Suite Unit := do
   let result ← TmuxIO.run <| withConnection opts fun c => do
     expect (toString c.daemon.version == release) "daemon version inferred from client"
     if mode == "identity" then return c.daemon.pid
+    if mode == "cleanup" then
+      let target ← c.paneRef (← c.snapshot) ⟨0⟩
+      let report ← c.pasteTextReport target "retained"
+      expect report.body.isOk "cleanup replaced paste success"
+      let #[note] := report.cleanup | throw (.invalid "expected one cleanup failure")
+      expect (note.contains "delete-buffer" && note.contains "exit 23") "lost cleanup stage"
+      let .error (.cleanup none #[issue]) := report.result
+        | throw (.invalid "missing combined cleanup error")
+      expect (issue == note) "cleanup diagnostic changed"
+      let _ ← c.waitForText target "retained"
+      return c.daemon.pid
     let bytes := (← c.raw #["list-panes", "-F", "#{n:@invalid}:#{@invalid},"]).stdout
     let v := c.daemon.version
     if v.atLeast (.stable 4) && !v.atLeast (.stable 6) then

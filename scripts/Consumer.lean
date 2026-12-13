@@ -38,20 +38,61 @@ private def verify (dir : FilePath) (rev : String) : IO Unit := do
   IO.println s!"Installed libtmux {rev}"
 
 /--
-Build an executable and an external theorem from the installed code, then run isolated examples.
+Compile and run a pure application with just the installed dependency. No tmux or supervisor
+is needed. Compare bytes with the installed receipt, including the trailing newline.
 -/
-private def downstream (root : FilePath) (rev : String) : IO Unit := do
+private def offline (dir : FilePath) : IO Unit := do
+  let examples := dir / ".lake/packages/libtmux/Examples"
+  IO.FS.writeFile (dir / "Main.lean") (← IO.FS.readFile (examples / "Offline.lean"))
+  launch dir "lake" #["--wfail", "build"]
+  let reply ← IO.Process.output {
+    cmd := ".lake/build/bin/downstream", cwd := some dir, env := clean }
+  unless reply.exitCode == 0 && reply.stderr.isEmpty &&
+      reply.stdout == (← IO.FS.readFile (examples / "Offline.expected")) do
+    throw (IO.userError s!"downstream output mismatch {repr reply.stdout} {reply.stderr}")
+  IO.print reply.stdout
+
+/-- Require one complete source fence of the requested kind in the getting started guide. -/
+private def fence (readme language : String) : IO String := do
+  let [_, rest] := readme.splitOn ("```" ++ language ++ "\n")
+    | throw (IO.userError s!"expected one {language} block")
+  let body :: _ :: _ := rest.splitOn "\n```" | throw (IO.userError s!"unclosed {language} block")
+  return body ++ "\n"
+
+/-- Verify that the reader gets one copy of the dependency at an immutable public revision. -/
+private def requireGit (rev : String) : String :=
+  s!"[[require]]
+name = \"libtmux\"
+git = \"{repo}\"
+rev = \"{rev}\"
+"
+
+/-- Only full Git revisions are reproducible across branches and merge strategies. -/
+private def checkRev (rev : String) : IO Unit := do
+  unless rev.length == 40 && rev.toList.all (fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) do
+    throw (IO.userError "expected a full lowercase SHA")
+
+/-- Install the literal dependency from the README or a supplied candidate revision. -/
+private def downstream (root : FilePath) (pin : String) (pureOnly : Bool) : IO Unit := do
+  let readme ← IO.FS.readFile "README.md"
+  let dependency ← if pin == "--readme" then fence readme "toml" else pure (requireGit pin)
+  let [_, suffix] := dependency.splitOn "rev = \"" | throw (IO.userError "missing revision")
+  let rev := (suffix.dropEnd 2).toString
+  checkRev rev
+  unless dependency == requireGit rev do throw (IO.userError "unexpected Lake dependency")
   IO.FS.writeFile (root / "lean-toolchain") (← IO.FS.readFile "lean-toolchain")
   launch root "lake" #["new", "downstream", "exe"]
   let dir := root / "downstream"
   IO.FS.withFile (dir / "lakefile.toml") .append fun file => do
-    file.putStrLn s!"
-[[require]]
-name = \"libtmux\"
-git = \"{repo}\"
-rev = \"{rev}\""
+    file.putStr ("\n" ++ dependency)
   launch dir "lake" #["--wfail", "update"]
   verify dir rev
+  if pureOnly then return ← offline dir
+  if pin == "--readme" then
+    IO.FS.writeFile (dir / "Main.lean") (← fence readme "lean")
+    launch dir "lake" #["--wfail", "build"]
+    launch "." "lean" #["--run", "scripts/Live.lean", "readme", dir.toString]
+    return
   let source ← IO.FS.readFile (dir / ".lake/packages/libtmux/Examples/Linked.lean")
   IO.FS.writeFile (dir / "Main.lean") ("import Tmux.Proofs\nimport Tmux.Control\n" ++ source ++ "
 example (s : Selection Pane) (p : PanePred) :
@@ -77,7 +118,8 @@ example {args : Array String} {bytes : ByteArray}
 
 /-- Create a clean project, inspect the pin and run its installed examples. -/
 def main (args : List String) : IO Unit := do
-  let [rev] := args | throw (IO.userError "expected the exact Git revision")
-  unless rev.length == 40 && rev.toList.all (fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) do
-    throw (IO.userError "expected a full lowercase SHA")
-  IO.FS.withTempDir fun root => downstream root rev
+  let rev :: flags := args | throw (IO.userError "expected the exact Git revision")
+  unless flags.isEmpty || (rev != "--readme" && flags == ["--pure"]) do
+    throw (IO.userError "usage: lean --run scripts/Consumer.lean REVISION [--pure] | --readme")
+  if rev != "--readme" then checkRev rev
+  IO.FS.withTempDir fun root => downstream root rev (flags == ["--pure"])

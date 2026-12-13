@@ -16,27 +16,46 @@ Use Lean to select panes in a tmux snapshot and run commands against their IDs.
 The [Lake package](lakefile.toml) is `libtmux`. Import `Tmux` for live
 operations or `Tmux.Pure` for offline work.
 
+## Install from Git
+
+Set up [Lean 4.36.0](.github/CONTRIBUTING.md#set-up-lean) and Git. For live
+automation on Linux, install stable tmux 3.3a or later and make sure `tmux`
+is on `PATH`. You can also [select recorded panes](docs/offline.md) without
+installing tmux.
+
+Create an executable project with Lean 4.36.0 active.
+
+```console
+$ lake new downstream exe
+```
+
+```console
+$ cd downstream
+```
+
+Append this dependency to `lakefile.toml`. It pins a tested revision of
+the library while development continues.
+
+```toml
+[[require]]
+name = "libtmux"
+git = "https://github.com/libtmux/libtmux-lean.git"
+rev = "af87286e5970da2d454b4cd9e6609cee54d28131"
+```
+
+Resolve the revision. Commit `lean-toolchain` and `lake-manifest.json`
+alongside your project so another checkout can reproduce the build.
+
+```console
+$ lake --wfail update
+```
+
 ## Count active panes
 
-Use Lean 4.36.0 and stable tmux 3.3a or later on Linux. Follow the
-[setup instructions](.github/CONTRIBUTING.md#set-up-lean), then build
-the package in a checkout.
-
-```console
-$ lake --wfail build
-```
-
-Run [the example](Examples/First.lean) under the
-[Linux test supervisor](scripts/README.md#run-live-tests).
-
-```console
-$ lean --run scripts/Live.lean -- lake env lean --run Examples/First.lean
-```
-
-### [`withPrivateServer`](Tmux/Internal/Engine.lean)
-
-The callback receives a connection to a private server. The library stops
-that server when the callback returns or fails.
+Replace `Main.lean` with [this program](Examples/First.lean).
+[`withPrivateServer`](Tmux/Internal/Engine.lean) starts one private daemon
+and runs `cat` in its initial pane. The library stops that daemon when the
+callback returns or fails. Existing sessions stay separate.
 
 <!-- example Examples/First.lean -->
 ```lean
@@ -56,18 +75,33 @@ def main : IO Unit := do
   IO.println count
 ```
 
-After the supervisor identifies tmux, the program prints one line.
+Build and run the executable from `downstream`.
+
+```console
+$ lake --wfail build
+```
+
+```console
+$ .lake/build/bin/downstream
+```
+
+The only pane in the new window is active. The program prints its count.
 
 <!-- example Examples/First.expected -->
 ```text
 1
 ```
 
-### [`Connection.snapshot`](Tmux/Connection.lean)
-
-The snapshot combines four server listings. Each
+[`Connection.snapshot`](Tmux/Connection.lean) combines four server
+listings. Each
 [`Selection.filter`](Tmux/Model.lean) reads the captured values locally.
 A failed operation raises an IO error through [`TmuxIO.run`](Tmux/Error.lean).
+
+If the initial command fails, check `tmux -V` and the
+[daemon requirements](docs/compatibility.md#check-the-daemon-before-dispatch).
+For a running server, [borrow an explicit socket](docs/projections.md).
+From a library checkout, use the [test supervisor](scripts/README.md#run-live-tests)
+to run the examples and detect leaked processes.
 
 ## Update one shared pane
 
@@ -85,7 +119,8 @@ title with an embedded newline survives decoding.
 
 [Split and send input](docs/commands.md) with
 [`Connection.splitAndSend`](Tmux/Plan.lean). Keep the new pane's ID even
-when sending text fails.
+when sending text fails. [Cancel a request](docs/cancel.md) and distinguish
+an interrupted reply from a command that never ran.
 
 [Restore a layout](docs/layouts.md) with
 [`Connection.applyLayout`](Tmux/WindowLayout.lean). Check the assignment

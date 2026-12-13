@@ -55,13 +55,17 @@ private def server (exe : String) (socket : FilePath) (body : Client → IO Unit
     body request
   finally stop daemon
 
-/-- Replace the public socket name at dispatch while preserving the executable's PID. -/
+/-- Replace a socket at dispatch or reject only the cleanup stage of a borrowed paste. -/
 private def wrapper (dir : FilePath) : IO FilePath := do
   let file := dir / "client"
   -- The last exec preserves the client's process identity during the forced race.
   IO.FS.writeFile file "#!/bin/sh
 set -eu
 for arg; do
+  if [ \"$MODE\" = cleanup ] && [ \"$arg\" = delete-buffer ]; then
+    printf 'cleanup refused\\n' >&2
+    exit 23
+  fi
   if [ \"$arg\" = select-pane ]; then
     mv -T \"$SWAP/staged\" \"$SWAP/address\"
   fi
@@ -86,7 +90,8 @@ private def witness (dir : FilePath) (newer : Option String) : IO Unit := do
   let gate ← wrapper dir
   let borrow := fun mode => do
     let child ← IO.Process.spawn {
-      cmd := "timeout", env := #[("CLIENT", some client), ("SWAP", some dir.toString)]
+      cmd := "timeout", env := #[("CLIENT", some client), ("SWAP", some dir.toString),
+        ("MODE", some mode)]
       args := #["-k", "2", "15", ".lake/build/bin/tmuxTests", "borrow", mode, address,
         gate.toString, release] }
     if (← child.wait) != 0 then throw (IO.userError s!"borrow failed in {mode}")
@@ -118,6 +123,16 @@ private def witness (dir : FilePath) (newer : Option String) : IO Unit := do
     if unsupported then
       IO.println s!"3.3 refused under {client}"
       return
+    if release == "3.8a" then
+      -- Only the test owner may reclaim the buffer after the simulated refusal.
+      borrow "cleanup"
+      let [name, ""] := (← a #["list-buffers", "-F", "#{buffer_name}"]).splitOn "\n"
+        | throw (IO.userError "expected exactly one retained buffer")
+      unless name.startsWith "libtmux-" do throw (IO.userError "unexpected buffer")
+      check (← a #["show-buffer", "-b", name]) "retained"
+      discard (a #["delete-buffer", "-b", name])
+      check (← a #["list-buffers"]) ""
+      IO.println "Successful paste survived a separate cleanup refusal"
     server exe (dir / "b") fun b => do
       discard (call "ln" #[(dir / "b").toString, (dir / "staged").toString])
       discard (b #["select-pane", "-t", "%0", "-T", "replacement"])

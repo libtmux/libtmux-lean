@@ -70,6 +70,14 @@ The [writing guide](.github/WRITING.md) explains how to update the code
 and expected output together. The [script manual](scripts/README.md)
 lists the commands and the files and processes they create. (#7)
 
+#### Try the installed package from a new Lake project
+
+Start with the [Git installation](README.md#install-from-git). Follow the
+recipes to [select recorded panes](docs/offline.md) without tmux,
+[read a borrowed server](docs/projections.md) or
+[inspect a cancelled write](docs/cancel.md). Each program includes
+the output to expect. (#11)
+
 ### Tests
 
 #### Run the package checks with Lean

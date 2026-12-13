@@ -45,9 +45,10 @@ Use the public API. Keep live examples self-contained with
 programs. Avoid depending on a login shell or a user's configuration.
 
 Put its exact stdout in a neighboring `.expected` file, including the last
-newline. The supervisor prints a separate identification line. Register
-the program in the checkout and installed runs in
-[Live.lean](../scripts/Live.lean). Exercise negative cases in
+newline. The supervisor prints a separate identification line.
+[Live.lean](../scripts/Live.lean) discovers each example directly in the
+checkout and again inside the installed Git dependency. Keep examples at
+the top level of `Examples/` and exercise negative cases in
 [the test driver](../Tests/Main.lean).
 
 Place `<!-- example Examples/First.lean -->` above its `lean` fence and
@@ -65,6 +66,12 @@ Then [run the example](../scripts/README.md#run-live-tests). Use one
 `console` fence per shell command with a `$ ` prompt. Keep explanations
 outside the fence. Wrap displayed commands and example code at 80 columns.
 Wrap Markdown prose near 80. Use American spelling and sentence case.
+
+Use exactly one `toml` dependency fence and one `lean` program in the
+README. Pin a full public Git commit with the API the program uses.
+[Run both blocks](../scripts/README.md#check-a-consumer) before changing
+the pin. Keep the installation widget's revision tied to the source
+selected by the documentation build.
 
 ## Link to the next action
 

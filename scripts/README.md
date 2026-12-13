@@ -124,7 +124,7 @@ Build the driver. Install a C compiler, Linux headers, GNU coreutils and
 [compatibility table](../docs/compatibility.md).
 
 ```console
-$ lake --wfail build tmuxTests
+$ lake --wfail build tmuxTests Tmux.Proofs
 ```
 
 [Live.lean](Live.lean) compiles [Supervisor.lean](Supervisor.lean) into a
@@ -159,6 +159,24 @@ $ lean --run scripts/Live.lean --seconds 60 -- .lake/build/bin/tmuxTests wire
 On a cleanup failure, inspect the named path or child and fix the owning
 scope. Never stop a server found through an ambient or default socket.
 See [fixture isolation](../.github/CONTRIBUTING.md#isolate-tmux).
+
+## Stress connection lifetimes
+
+On Linux with a supported tmux release, run [Stress.lean](Stress.lean)
+from a built checkout. It overlaps three private owners in each of three
+rounds. Each owner borrows its own socket and runs two reads beside a
+cancelled write. One callback per round fails deliberately. The script
+joins every worker, verifies the original title and checks that each
+private socket and directory is gone. The supervisor checks descendants.
+
+```console
+$ lean --run scripts/Live.lean -- lake env lean --run scripts/Stress.lean
+```
+
+Expect `Closed 9 private servers after concurrent requests`. If a round
+fails, check its scope name and the cleanup diagnostics. Run
+[the cancellation example](../docs/cancel.md) to isolate a single owner.
+The 3.3a and 3.8a jobs repeat this test in the [consumer](#check-a-consumer).
 
 ## Compare listing strategies
 
@@ -215,6 +233,12 @@ against the 3.3a daemon. Use the same command with other pinned versions
 to [check a feature boundary](../docs/compatibility.md#qualify-the-library).
 For the 3.3 refusal case, supply the 3.8a client as the second executable.
 
+On 3.8a, the wrapper separately rejects
+temporary buffer deletion after a successful paste. The owner checks
+the retained contents and removes its own buffer. Use
+[the cleanup report](../docs/cancel.md#account-for-cleanup) to distinguish
+the two outcomes.
+
 ## Check a consumer
 
 [Consumer.lean](Consumer.lean) needs a full, pushed Git commit from the
@@ -225,7 +249,26 @@ $ lean --run scripts/Consumer.lean "$(git rev-parse HEAD)"
 ```
 
 It creates a temporary Lake project, checks the public URL, resolved
-revision and dependency count, compiles a downstream theorem and runs
-the installed examples through the supervisor. The internal `installed`
-mode of `Live.lean` expects this prepared project. A missing Git revision
-fails during dependency resolution. Check the push before retrying.
+revision and dependency count, compiles downstream theorems and runs
+every installed example through the supervisor. The linked-pane example
+is the built executable. The other examples run from the Git dependency.
+
+For the [offline example](../docs/offline.md), append `--pure`. This mode
+builds and runs a downstream executable without launching the supervisor
+or requiring tmux. CI removes tmux before running it.
+
+```console
+$ lean --run scripts/Consumer.lean "$(git rev-parse HEAD)" --pure
+```
+
+Verify the exact dependency and `Main.lean` from the
+[README](../README.md#install-from-git) independently of the branch tip.
+
+```console
+$ lean --run scripts/Consumer.lean --readme
+```
+
+The internal `installed` and `readme` modes of `Live.lean` expect this
+prepared project. A missing Git revision fails during dependency resolution.
+Check the push before retrying. An unexpected dependency count indicates
+a change to the runtime graph. Inspect the manifest before accepting it.

@@ -6,9 +6,18 @@ keywords = ["tmux", "terminal", "terminal-automation"]
 homepage = "https://github.com/libtmux/libtmux-lean"
 defaultTargets = ["Tmux"]
 builtinLint = true
+testDriver = "tmuxTests"
 
 [leanOptions]
 linter.missingDocs = true
 
 [[lean_lib]]
 name = "Tmux"
+
+[[lean_lib]]
+name = "Tests"
+globs = ["Tests.+"]
+
+[[lean_exe]]
+name = "tmuxTests"
+root = "Tests.Main"

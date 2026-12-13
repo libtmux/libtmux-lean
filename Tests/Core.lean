@@ -1,0 +1,95 @@
+module
+
+public import Tests.Check
+
+/-! The fast suite runs without an installed tmux. -/
+
+open Tmux
+namespace Tests
+
+private def versions : Suite Unit := do
+  let ordered := ["next-3.7", "3.7-rc", "3.7-rc2", "3.7-rc12", "3.7", "3.7a", "3.10"]
+  for (x, y) in ordered.zip ordered.tail do
+    let some a := Version.parse? x | throw (IO.userError x)
+    let some b := Version.parse? y | throw (IO.userError y)
+    check (b.atLeast a && !a.atLeast b) s!"{x} precedes {y}"
+  for bad in ["", "3", "3.7a-rc", "03.4", "3.04", "3.3a!", "3.a", "3.7-rc0", "3.7aa",
+      "next-3.7a", "3.7\n", "3.7-rc1a", "3.3.0"] do
+    check (Version.parse? bad).isNone s!"invalid version {bad}"
+  for v in ["3.3", "next-4.1", "3.7-rc2"] do
+    check ((Version.parse? v).any (·.qualify.toOption.isNone)) s!"reject {v}"
+  check (Version.minimum.qualify.isOk) "3.3a floor"
+  for x in ["", "1", "%01", "%-1", "%1a", "%1\n", "@1", "%4294967296", "%1_2"] do
+    check (Id.parse? .pane x).isNone s!"bad ID {x}"
+  check (Id.parse? .pane "%4294967295" == some ⟨4294967295⟩) "uint32 maximum"
+
+private def framing : Suite Unit := do
+  let schema := Prod.mk <$> Format.paneId <*> Format.paneTitle
+  check (schema.render == "#{n:pane_id}:#{pane_id},#{n:pane_title}:#{pane_title},") "FORMAT order"
+  for title in ["", "123", "拡張", "tab\tand\nnewline\n", "#{literal},:\\\""] do
+    let bs := s!"2:%7,{title.utf8ByteSize}:{title},\n".toUTF8
+    check ((schema.decode bs).toOption == some #[(⟨7⟩, title)]) "schema round trip"
+    for i in [:bs.size + 1] do
+      let first := Protocol.feed schema.fields {} (.ok {}) (bs.extract 0 i)
+      let endState := Protocol.feed schema.fields {} first (bs.extract i bs.size)
+      let some state := endState.toOption | throw (IO.userError "split record")
+      let some rows := (Protocol.finish schema.fields state).toOption
+        | throw (IO.userError "split EOF")
+      check ((rows[0]?.bind (·[1]?)).map (·.bytes) == some title.toUTF8) s!"cut at byte {i}"
+  for bad in ["1:x", ":,", "01:a,\n", "1:a;\n", "2:a,\n", "0:,\r\n", "3:x\\ry,\n",
+      "1:a,\n!", "1000000000:", "0:,,\n"] do
+    check (Protocol.decode #["title"] bad.toUTF8).toOption.isNone s!"invalid frame {bad}"
+  let invalid := "1:".toUTF8 ++ ByteArray.mk #[255, 44, 10]
+  check (Protocol.decode #["bytes"] invalid).isOk "raw invalid UTF-8"
+  check (Format.paneTitle.decode invalid).toOption.isNone "reject invalid text"
+  check (Format.paneWidth.decode "0:,\n".toUTF8).toOption.isNone "empty number"
+  check (Format.paneActive.decode "1:2,\n".toUTF8).toOption.isNone "non-boolean"
+  check (Protocol.decode #["f"] "2:ab,\n".toUTF8 {field := 1}).toOption.isNone "field limit"
+  check (Protocol.decode #["f"] "1:a,\n".toUTF8 {rows := 0}).toOption.isNone "row limit"
+  check (Protocol.decode #["f"] "1:a,\n".toUTF8 {bytes := 4}).toOption.isNone "wire limit"
+
+/-- A shared window under two sessions and a second physical pane. -/
+public def fixture : Listings :=
+  let a : WindowLink := ⟨⟨0⟩, ⟨4⟩, 0, true⟩
+  let b : WindowLink := ⟨⟨1⟩, ⟨5⟩, 0, true⟩
+  let c : WindowLink := ⟨⟨1⟩, ⟨4⟩, 2, false⟩
+  let w : Window := ⟨⟨4⟩, "tools", 180, 30⟩
+  let p : Pane := ⟨⟨4⟩, ⟨4⟩, "dev", 180, 30, true, false⟩
+  ⟨#[⟨⟨0⟩, "dev"⟩, ⟨⟨1⟩, "guest"⟩], #[(a, w), (b, ⟨⟨5⟩, "guest", 80, 20⟩), (c, w)],
+    #[⟨a, p⟩, ⟨b, ⟨⟨5⟩, ⟨5⟩, "log", 80, 20, true, false⟩⟩, ⟨c, p⟩], #[]⟩
+
+private def graph : Suite Unit := do
+  let s ← must (Snapshot.ofListings fixture)
+  check (s.panes.size == 2 && s.paneOccurrences.size == 3) "physical and contextual counts"
+  check ((s.windowLinksIn ⟨1⟩).size == 2 && (s.windowsLinkedTo ⟨1⟩).size == 2) "links"
+  check ((s.sessionsContaining ⟨4⟩).size == 2) "reverse link"
+  check ((s.panesIn ⟨4⟩).size == 1) "pane membership"
+  check (s.panes.iter.toList.map (·.id.value) == [4,5]) "ordered iteration"
+  check (s.panes.first?.map (·.title) == some "dev") "first row"
+  let zero := s.panes.filter (fun _ => false)
+  check (zero.one matches .error .empty) "empty one"
+  check (zero.one? matches .ok none) "empty one?"
+  check (zero.isEmpty && zero.all (·.dead) && zero.none (·.active) && !zero.any (·.active))
+    "vacuous truth"
+  let one := s.panes.filter (fun p => p.active && decide (p.width ≥ 100))
+  check (one.one matches .ok { title := "dev", .. }) "singleton"
+  check (one.one? matches .ok (some _)) "optional singleton"
+  check (s.panes.one matches .error (.many 2)) "multiple"
+  check (s.panes.one? matches .error ⟨2⟩) "optional multiple"
+  check (Snapshot.ofListings { fixture with panes := fixture.panes.pop }).toOption.isNone "lost link"
+  check (Snapshot.ofListings { fixture with windows := fixture.windows.pop }).toOption.isNone "bad slot"
+  let conflict := fixture.panes.map fun o =>
+    if o.link.index == 2 then { o with pane := { o.pane with width := 5 } } else o
+  check (Snapshot.ofListings { fixture with panes := conflict }).toOption.isNone "conflicting duplicates"
+
+/-- Exercise pure contracts and negative cases. -/
+public def core : Suite Unit := do
+  versions
+  framing
+  graph
+  check (Command.title "a\nb").toOption.isNone "multiline title"
+  check (Command.argv #["arg\x00tail"]).toOption.isNone "NUL"
+  check (Command.escape "end;" == "end\\;") "literal semicolon"
+  check (Program.program "/bin/cat" #[]).words.toOption.isNone "ambiguous argv"
+
+end Tests

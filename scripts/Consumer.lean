@@ -57,6 +57,20 @@ rev = \"{rev}\""
 example (s : Selection Pane) (p : PanePred) :
     s.matching p.normalize = s.matching p :=
   Selection.matching_normalize s p
+
+example {data : Listings} {snap : Snapshot}
+    (ok : Snapshot.ofListings data = .ok snap) : snap.WellFormed :=
+  (Snapshot.ofListings_spec ok).1
+
+example {p : PaneId} (small : p.value ≤ 4294967295) :
+    Id.parse? .pane p.render = some p :=
+  Id.parse?_render p small
+
+example {args : Array String} {bytes : ByteArray}
+    (ok : Control.encodeLine args = .ok bytes) :
+    Control.readLine? args.size bytes.data.toList =
+      some (args.toList.map (·.toUTF8.data.toList)) :=
+  Control.encodeLine_roundTrip ok
 ")
   launch dir "lake" #["--wfail", "build"]
   launch "." "lean" #["--run", "scripts/Live.lean", "installed", dir.toString]

@@ -40,7 +40,7 @@ the library while development continues.
 [[require]]
 name = "libtmux"
 git = "https://github.com/libtmux/libtmux-lean.git"
-rev = "af87286e5970da2d454b4cd9e6609cee54d28131"
+rev = "4a6b506ae5097c1ea8dd51bf1d3f0598d22be30c"
 ```
 
 Resolve the revision. Commit `lean-toolchain` and `lake-manifest.json`
@@ -137,7 +137,8 @@ polls the screen on older supported releases.
 - See the [compatibility guide](docs/compatibility.md) before borrowing
   a server. Its socket must support a hard link into a private directory.
 - This [MIT-licensed](LICENSE) package is under development. Use an exact
-  Git revision. Registry releases and a hosted reference are pending.
+  Git revision. You can [build the reference](docs/libtmux.org.md)
+  locally while hosting and registry publication are pending.
 - Arbitrary FORMAT parsing and remote filtering are outside this package.
   See [Contributing](.github/CONTRIBUTING.md) to run the checks or make
   a change.

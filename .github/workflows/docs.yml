@@ -1,0 +1,87 @@
+name: Lean documentation
+
+# A pull request builds a downloadable tree without publishing it. A
+# maintainer can request publication separately from master. The two calls
+# must use the same reviewed libtmux/docs revision.
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      source-ref:
+        description: Library ref or commit whose declarations and examples to render
+        type: string
+        required: true
+        default: master
+      version:
+        description: URL segment for the tree, such as latest or a release tag
+        type: string
+        required: true
+        default: latest
+      version-kind:
+        description: Use trunk for latest, tag for a release or alias for next
+        type: choice
+        options: [trunk, tag, alias]
+        required: true
+        default: trunk
+      resolves-to:
+        description: Required immutable target of an alias, otherwise empty
+        type: string
+        default: ''
+      is-default:
+        description: Make this version the canonical Lean tree
+        type: boolean
+        default: false
+      publish:
+        description: Request publication of this version after a successful build
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-lean-${{ github.event.pull_request.number || 'manual' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: libtmux/docs/.github/workflows/port-docs.yml@363f98793b9e1e53991b00eabeb38a51e8b4dec9
+    with:
+      port: lean
+      publish-previews: false
+      source-ref: ${{ inputs.source-ref || '' }}
+      version: ${{ inputs.version || '' }}
+      version-kind: ${{ inputs.version-kind || '' }}
+      is-default: ${{ inputs.is-default == true }}
+      resolves-to: ${{ inputs.resolves-to || '' }}
+      publish: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish == true }}
+
+  # Only this job receives the deployment role. The version must come
+  # from the source selection that also named the uploaded artifact.
+  publish:
+    needs: build
+    if: >-
+      github.repository == 'libtmux/libtmux-lean' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/master' && inputs.publish == true &&
+      needs.build.outputs.should-publish == 'true'
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
+    uses: libtmux/docs/.github/workflows/reusable-deploy.yml@363f98793b9e1e53991b00eabeb38a51e8b4dec9
+    with:
+      port: lean
+      path-prefix: lean/${{ matrix.version }}
+      artifact: docs-lean-${{ matrix.version }}
+      version: ${{ matrix.version }}
+      version-kind: ${{ matrix.kind }}
+      label: ${{ matrix.version }}
+      is-default: ${{ matrix.isDefault }}
+      resolves-to: ${{ matrix.resolvesTo }}
+      environment: docs
+    secrets:
+      role-arn: ${{ secrets.LIBTMUX_DOCS_ROLE_ARN }}
+      bucket: ${{ secrets.LIBTMUX_DOCS_BUCKET }}

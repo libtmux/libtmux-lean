@@ -27,6 +27,40 @@ private def diagnostic (input message : String) : IO Unit :=
       "-Dlinter.missingDocs=true", "-DwarningAsError=true"]
     (some input) (some message)
 
+/-!
+The caller uses one line per reusable workflow. Compare those two references and the
+maintainer's links together, before anyone builds against a different site checkout.
+The shared workflow still checks the artifact and source identities at runtime.
+-/
+
+/-- Read the two unquoted GitHub Actions references in the repository's workflow format. -/
+private def siteRevision (workflow : String) : Except String String := do
+  let start := "uses: libtmux/docs/.github/workflows/"
+  let calls := (workflow.splitOn "\n").map (·.trimAscii.toString) |>.filter (·.startsWith start)
+  let [build, publish] := calls | throw "expected two reusable docs workflows"
+  let [_, rev] := build.splitOn "@" | throw "missing docs revision"
+  unless rev.length == 40 && rev.toList.all (fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) do
+    throw "expected a full docs commit"
+  unless build == start ++ "port-docs.yml@" ++ rev &&
+      publish == start ++ "reusable-deploy.yml@" ++ rev do
+    throw "docs build and deployment pins differ"
+  return rev
+
+/-- Reject a moving branch, mismatched calls and links to an older set of site instructions. -/
+private def checkSite : IO Unit := do
+  let workflow ← IO.FS.readFile ".github/workflows/docs.yml"
+  let rev ← IO.ofExcept (siteRevision workflow)
+  let other := if rev.startsWith "0" then "1" else "0"
+  let changed := other ++ (rev.drop 1).toString
+  let mismatch := workflow.replace ("port-docs.yml@" ++ rev) ("port-docs.yml@" ++ changed)
+  if (siteRevision mismatch).isOk || (siteRevision (workflow.replace rev "main")).isOk then
+    throw (IO.userError "invalid site pins passed")
+  let guide ← IO.FS.readFile "docs/libtmux.org.md"
+  let targets := (guide.splitOn "https://github.com/libtmux/docs/blob/").drop 1
+  unless !targets.isEmpty && targets.all (·.startsWith (rev ++ "/")) do
+    throw (IO.userError s!"update the shared site links in docs/libtmux.org.md to {rev}")
+  IO.println s!"Checked the builder, publisher and site guide at {rev}"
+
 /--
 Fail before changing dependencies if either toolchain pin or the relative agent link differs.
 -/
@@ -40,6 +74,7 @@ private def checkPins : IO Unit := do
   let toolchain ← IO.FS.readFile "lean-toolchain"
   unless !version.isEmpty && toolchain == s!"leanprover/lean4:v{version}\n" do
     throw (IO.userError "toolchain pins differ")
+  checkSite
 
 /--
 Sort all Lean sources beneath a root so optional modules cannot vanish behind the default import.

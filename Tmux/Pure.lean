@@ -1,6 +1,7 @@
 module
 
 public import Tmux.Command
+public import Tmux.Layout
 public import Tmux.Protocol.Argument
 public import Tmux.Support
 public import Tmux.Query

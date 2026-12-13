@@ -1,0 +1,353 @@
+module
+
+public import Tmux.Command
+public import Tmux.Process
+
+/-! A scoped Linux connection. Every client uses a pinned Unix socket and `-N`. -/
+
+public section
+namespace Tmux
+
+/-- A concrete Unix socket path. No operation falls back to an ambient endpoint. -/
+structure Endpoint where
+  /-- Path to the server's listening socket. -/
+  path : System.FilePath
+deriving Repr
+
+/-- Explicit settings for borrowing an existing server. -/
+structure ConnectOptions where
+  /-- The server to borrow. -/
+  endpoint : Endpoint
+  /-- tmux executable or path. -/
+  executable : String := "tmux"
+  /-- Budget for connecting. -/
+  request : RequestOptions := {}
+
+/-- Settings for a new foreground daemon on a unique private socket. -/
+structure PrivateOptions where
+  /-- Initial session name. -/
+  initialSession : String := "main"
+  /-- Initial width in cells. -/
+  width : Nat := 180
+  /-- Initial height in cells. -/
+  height : Nat := 40
+  /-- Program in the first pane. -/
+  command : Program := .default
+  /-- tmux executable or path. -/
+  executable : String := "tmux"
+  /-- Budget for setup including creation of the first session. -/
+  request : RequestOptions := {}
+
+/-- The body result survives a separate shutdown failure. -/
+structure ScopeReport (α : Type) where
+  /-- Result of setup and the caller's body. -/
+  body : Except Error α
+  /-- All independent teardown diagnostics. -/
+  cleanup : Array String
+
+/-- Return a value only on a clean exit. -/
+def ScopeReport.result (report : ScopeReport α) : Except Error α :=
+  if report.cleanup.isEmpty then report.body
+  else .error (.cleanup (match report.body with | .error e => some e | _ => none) report.cleanup)
+
+/-- A live connection to one generation. Closing a borrowed connection leaves its server alone. -/
+structure Connection where
+  private mk ::
+  /-- Original address used to detect replacement. -/
+  endpoint : Endpoint
+  /-- The qualified server. -/
+  daemon : Daemon
+  /-- Release reported by the client executable before connecting. -/
+  clientVersion : Version
+  private executable : String
+  private pin : System.FilePath
+  private token : IO.Ref Unit
+  private closed : IO.Ref Bool
+  private lock : Std.BaseMutex
+  private count : IO.Ref Nat
+
+/-- A typed target issued for one connection and daemon generation. -/
+structure Ref (kind : Kind) where
+  private mk ::
+  /-- Native ID within the issuing generation. -/
+  id : Id kind
+  private token : IO.Ref Unit
+
+/-- Live target for a session operation. -/
+abbrev SessionRef := Ref .session
+/-- Live target for a physical window. -/
+abbrev WindowRef := Ref .window
+/-- Live target for a pane operation. -/
+abbrev PaneRef := Ref .pane
+
+namespace Internal
+
+/-- A non-starting byte-preserving client, including for commands that normally start a server. -/
+def baseArgs (path : System.FilePath) : Array String :=
+  #["-S", path.toString, "-N", "-u", "-f", "/dev/null"]
+
+private def checkPath (p : System.FilePath) : TmuxIO Unit := do
+  if p.toString.isEmpty || p.toString.utf8ByteSize ≥ 108 || p.toString.contains '\x00' then
+    throw (.invalid "socket path must fit in a Linux Unix-domain address")
+
+private def clientVersion (exe : String) (b : Budget) : TmuxIO Version := do
+  let reply ← run exe #["-V"] "-V" b false .qualify
+  let some text := String.fromUTF8? reply.stdout | throw (.identity "client version encoding")
+  unless reply.status == 0 && reply.stderr.isEmpty && text.startsWith "tmux " && text.endsWith "\n" do
+    throw (.launch "-V" "could not determine tmux executable version")
+  let some v := Version.parse? ((text.drop 5).dropEnd 1).toString
+    | throw (.identity "invalid client version")
+  TmuxIO.ofExcept v.qualify
+  return v
+
+-- A deferred parse error reports FORMATs without invoking display-message or an owner hook.
+private def probe (exe : String) (path : System.FilePath) (b : Budget) : TmuxIO Daemon := do
+  let nonce := s!"lt-{← IO.rand 0 0x7FFFFFFFFFFFFFFF}-"
+  let word := nonce ++ "#{version}_#{pid}_#{start_time}_end"
+  let o ← run exe (baseArgs path ++ #["run-shell", "-C", word]) "version" b false .qualify
+  let failed := Error.identity "unrecognized daemon response"
+  let some message := String.fromUTF8? o.stderr | throw failed
+  let intro := "unknown command: " ++ nonce
+  unless o.status == 1 && o.stdout.isEmpty && message.startsWith intro do throw failed
+  let [vs, pid, start, "end\n"] := (message.drop intro.length).toString.splitOn "_"
+    | throw failed
+  let some v := Version.parse? vs | throw failed
+  let some p := decimal? pid | throw failed
+  let some t := decimal? start 18446744073709551615 | throw failed
+  if p == 0 || t == 0 then throw failed
+  TmuxIO.ofExcept v.qualify
+  return ⟨v, p, t⟩
+
+private def pinSocket (source pin : System.FilePath) : TmuxIO Unit := do
+  let info ← IO.toEIO (fun
+    | .noFileOrDirectory .. => .absent
+    | e => .io e.toString) source.symlinkMetadata
+  unless info.type == .other do throw (.invalid "expected a socket, not a file or symlink")
+  -- A hard link pins the inode even when the address is unlinked and reused between clients.
+  IO.toEIO (fun e => .identity s!"cannot pin socket on this filesystem: {e}")
+    (IO.FS.hardLink source pin)
+
+private def connect (exe : String) (endpoint : Endpoint) (pin : System.FilePath)
+    (client : Version) (b : Budget) (owner : Option UInt32) : TmuxIO Connection := do
+  checkPath endpoint.path
+  checkPath pin
+  b.check "connect"
+  if owner.isSome then
+    while !(← endpoint.path.pathExists) do
+      b.check "server startup"
+      IO.sleep 1
+  pinSocket endpoint.path pin
+  let daemon ← (show TmuxIO Daemon from do
+    repeat
+      match ← (probe exe pin b).toBaseIO with
+      | .ok d => return d
+      | .error (.identity msg) =>
+        -- bind(2) publishes the socket before the server enters listen(2).
+        if owner.isNone then throw (.identity msg)
+        b.check "server startup"
+        IO.sleep 1
+      | .error e => throw e
+    throw (.identity "daemon unavailable"))
+  if let some pid := owner then
+    unless daemon.pid == pid.toNat do throw (.identity "unexpected foreground daemon")
+  return ⟨endpoint, daemon, client, exe, pin, ← IO.mkRef (), ← IO.mkRef false,
+    ← Std.BaseMutex.new, ← IO.mkRef 1⟩
+
+/-- Issue a target only for a checked observation or creation result. -/
+def issued (c : Connection) {k : Kind} (id : Id k) : Ref k := ⟨id, c.token⟩
+
+/-- Check that the target belongs to this connection and the scope is still open. -/
+def checkRef (c : Connection) {k : Kind} (r : Ref k) : TmuxIO Unit := do
+  if ← c.closed.get then throw .closed
+  unless ← c.token.ptrEq r.token do throw .wrongConnection
+
+/-- Bind an acquired graph to the token of the connection that read it. -/
+def observed (c : Connection) (s : Snapshot) (startMs endMs : Nat) : Snapshot :=
+  stamp s c.token ⟨startMs, endMs, c.daemon⟩
+
+/-- Revalidate the public address. Only the original pinned inode receives the action. -/
+def qualify (c : Connection) (b : Budget) : TmuxIO Unit := do
+  if ← c.closed.get then throw .closed
+  c.count.modify (· + 1)
+  let current ← try probe c.executable c.endpoint.path b catch e => do
+    if e matches .identity _ | .unsupportedVersion _ | .absent then c.closed.set true
+    throw e
+  if current != c.daemon then
+    c.closed.set true
+    throw (.stale "server generation")
+
+/-- Serialize a client operation against one checked generation. -/
+def withClient (c : Connection) (b : Budget) (verb : String)
+    (body : String → Array String → TmuxIO α) : TmuxIO α :=
+  b.locked c.lock verb do
+    qualify c b
+    b.check verb
+    c.count.modify (· + 1)
+    body c.executable (baseArgs c.pin)
+
+/-- Compile each native item independently so literal separators cannot add another operation. -/
+def groupArgs (items : Array (Array String)) : Except Error (Array String) := do
+  if items.isEmpty then throw (.invalid "empty native group")
+  let mut result := #[]
+  for item in items do
+    if !result.isEmpty then result := result.push ";"
+    result := result ++ (← Command.argv item)
+  return result
+
+/-- Run prevalidated native items with a shared status. -/
+def execute (c : Connection) (b : Budget) (items : Array (Array String))
+    (effect : Bool) (target : Option String := none) : TmuxIO ByteArray := do
+  let argv ← TmuxIO.ofExcept (groupArgs items)
+  let verb := argv[0]?.getD "tmux"
+  withClient c b verb fun exe flags => do
+    let reply ← run exe (flags ++ argv) verb b effect
+    if reply.status != 0 then
+      let text := (String.fromUTF8? reply.stderr).getD ""
+      if let some id := target then
+        if text.startsWith "can't find " || text.startsWith "no such " ||
+            text.startsWith "no sessions" then throw (.stale id)
+      let f : Failure := {
+        command := verb, stage := .response,
+        exitCode := some reply.status, stderr := reply.stderr }
+      if effect && (reply.status == 255 || text.startsWith "server exited" ||
+          text.startsWith "lost server") then
+        throw (.uncertain { f with uncertain := true } "lost client reply")
+      throw (.command f)
+    return reply.stdout
+
+/-- Preserve an uncertain effect when successful output fails to decode. -/
+def submit (c : Connection) (b : Budget) (cmd : Command α) (id : Option String := none) :
+    TmuxIO α := do
+  let bytes ← execute c b #[cmd.words] cmd.effect id
+  match cmd.decode bytes with
+  | .ok x => return x
+  | .error e =>
+    if !cmd.effect then throw e
+    throw (.uncertain {
+      command := cmd.words[0]?.getD "tmux", stage := .response,
+      exitCode := some 0, uncertain := true } (toString e))
+
+end Internal
+
+namespace Connection
+
+/-- Number of CLI launches requested, including qualification clients. -/
+def clientCount (c : Connection) : BaseIO Nat := c.count.get
+
+/-- Resolve an ID from a complete snapshot of this connection. -/
+def resolve (c : Connection) (s : Snapshot) {k : Kind} (id : Id k) : TmuxIO (Ref k) := do
+  if ← c.closed.get then throw .closed
+  unless ← Internal.belongs s c.token do throw .wrongConnection
+  unless s.has id do throw (.stale id.render)
+  return Internal.issued c id
+
+/-- Resolve a selected pane. Dispatch checks liveness again. -/
+def paneRef (c : Connection) (s : Snapshot) (id : PaneId) := c.resolve s id
+
+/-- Resolve a selected window. -/
+def windowRef (c : Connection) (s : Snapshot) (id : WindowId) := c.resolve s id
+
+/-- Resolve a selected session. -/
+def sessionRef (c : Connection) (s : Snapshot) (id : SessionId) := c.resolve s id
+
+end Connection
+
+namespace Internal
+
+private abbrev DaemonIO : IO.Process.StdioConfig :=
+  { stdin := .null, stdout := .null, stderr := .null }
+
+private def stop (p : IO.Process.Child DaemonIO) : IO (Array String) := do
+  if let some _ ← p.tryWait then return #[]
+  -- Retain the unreaped direct child, never signal a PID learned from the socket.
+  let b ← budget { timeoutMs := 1000 }
+  let _ ← (run "/bin/kill" #["-TERM", toString p.pid] "terminate" b false .cleanup).toBaseIO
+  let finish := (← IO.monoMsNow) + 1500
+  while (← IO.monoMsNow) < finish do
+    if let some _ ← p.tryWait then return #[]
+    IO.sleep 2
+  p.kill
+  let forceEnd := (← IO.monoMsNow) + 1000
+  while (← IO.monoMsNow) < forceEnd do
+    if let some _ ← p.tryWait then return #["foreground daemon required forced termination"]
+    IO.sleep 2
+  return #["foreground daemon could not be reaped"]
+
+private def remove (dir : System.FilePath) (owned exposed : Bool) : IO Unit := do
+  let pin := dir / "lease"
+  let path := dir / "s"
+  if owned && (← path.pathExists) then
+    -- A socket in a caller-visible directory can have been replaced. Leave it alone.
+    if exposed then
+      let b ← budget { timeoutMs := 1000 }
+      let same ← (run "/usr/bin/test" #[path.toString, "-ef", pin.toString]
+        "same socket" b false .cleanup).toBaseIO
+      unless same matches .ok { status := 0, .. } do
+        if ← pin.pathExists then IO.FS.removeFile pin
+        throw (IO.userError "server address changed, leaving replacement intact")
+    IO.FS.removeFile path
+  if ← pin.pathExists then IO.FS.removeFile pin
+  IO.FS.removeDir dir
+
+private def scope (privateOpts : Option PrivateOptions) (opts : ConnectOptions)
+    (f : Connection → TmuxIO α) : BaseIO (ScopeReport α) := do
+  let b ← budget opts.request
+  let .ok dir ← IO.FS.createTempDir.toBaseIO
+    | return ⟨.error (.io "cannot allocate private socket directory"), #[]⟩
+  let daemon ← IO.mkRef (none : Option (IO.Process.Child DaemonIO))
+  let exposed ← IO.mkRef false
+  let setup : TmuxIO α := do
+    let client ← clientVersion opts.executable b
+    let mut endpoint := opts.endpoint
+    let mut owner := none
+    if privateOpts.isSome then
+      endpoint := ⟨dir / "s"⟩
+      checkPath endpoint.path
+      b.check "start daemon"
+      let child : IO.Process.Child DaemonIO ← IO.toEIO (fun e => .launch "server" e.toString)
+        (IO.Process.spawn { DaemonIO with
+          cmd := opts.executable, env := isolatedEnv, setsid := true,
+          args := #["-D", "-S", endpoint.path.toString, "-u", "-f", "/dev/null"] })
+      daemon.set (some child)
+      owner := some child.pid
+    let c ← connect opts.executable endpoint (dir / "lease") client b owner
+    if let some config := privateOpts then
+      let cmd ← TmuxIO.ofExcept (Command.newSession
+        ⟨config.initialSession, config.width, config.height, config.command⟩)
+      let _ ← submit c b cmd
+    exposed.set true
+    try f c finally c.closed.set true
+  let result ← setup.toBaseIO
+  -- A cancelled caller must still reap the daemon and release the lease.
+  let teardown ← BaseIO.asTask (do
+    let mut issues := #[]
+    if let some child ← daemon.get then
+      match ← (stop child).toBaseIO with
+      | .ok diagnostics => issues := diagnostics
+      | .error e => issues := issues.push e.toString
+    if let .error e ← (remove dir privateOpts.isSome (← exposed.get)).toBaseIO then
+      issues := issues.push e.toString
+    pure issues) .dedicated
+  return ⟨result, teardown.get⟩
+
+end Internal
+
+/-- Borrow a running daemon and retain both the body result and teardown diagnostics.
+The socket must be linkable into a private temporary directory on the same filesystem. -/
+def withConnectionReport (opts : ConnectOptions) (f : Connection → TmuxIO α) :
+    BaseIO (ScopeReport α) := Internal.scope none opts f
+
+/-- Use an existing endpoint without creating or stopping its server. -/
+def withConnection (opts : ConnectOptions) (f : Connection → TmuxIO α) : TmuxIO α := do
+  TmuxIO.ofExcept (← withConnectionReport opts f).result
+
+/-- Start a private server and retain the body result even when teardown fails. -/
+def withPrivateServerReport (opts : PrivateOptions) (f : Connection → TmuxIO α) :
+    BaseIO (ScopeReport α) :=
+  Internal.scope (some opts) ⟨⟨""⟩, opts.executable, opts.request⟩ f
+
+/-- Run a task on a library-owned tmux server, stopping it on every return path. -/
+def withPrivateServer (opts : PrivateOptions) (f : Connection → TmuxIO α) : TmuxIO α := do
+  TmuxIO.ofExcept (← withPrivateServerReport opts f).result
+
+end Tmux

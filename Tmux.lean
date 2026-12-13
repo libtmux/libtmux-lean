@@ -1,3 +1,6 @@
 module
 
-/-! Root import for the Lean 4 port of libtmux. -/
+public import Tmux.Pure
+public import Tmux.Connection
+
+/-! Observe a tmux server, select immutable rows and issue explicit commands. -/

@@ -46,6 +46,13 @@ raw events, ordered pane bytes or snapshots that combine changes.
 The [control guide](docs/control.md) covers loss, reconnecting and
 screen polling without an attachment. (#9)
 
+#### Prove what a successful selection contains
+
+Import `Tmux.Proofs` to turn `rows.one = .ok pane` into a proof that
+the selected array is exactly `#[pane]`. The [proof guide](docs/proofs.md)
+lists the laws for decoding, linked windows, filtering and command
+arguments and explains which facts apply only to captured data. (#10)
+
 ### Bug fixes
 
 #### Refuse unsupported modal reads before IO

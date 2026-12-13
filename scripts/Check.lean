@@ -86,6 +86,10 @@ Audit theorems and manifest bytes, then detect drift and missing guards on dispo
 -/
 private def checkClaims : IO Unit := do
   lake #["env", "lean", "-Ddoc.verso=true", "-DwarningAsError=true", "scripts/Axioms.lean"]
+  -- Check the audit itself, even when the compiler accepts a proof with a warning.
+  let audit ← IO.FS.readFile "scripts/Axioms.lean"
+  let changed := audit.replace "run_cmd do" "theorem Tmux.admitted : True := by sorry\nrun_cmd do"
+  run "lake" #["env", "lean", "--stdin"] (some changed) (some "Tmux.admitted depends on sorryAx")
   let verify := #["env", "lean", "-Ddoc.verso=true", "-DwarningAsError=true", "--run",
     "scripts/Capabilities.lean", "--check"]
   lake (verify.push "capabilities.json")

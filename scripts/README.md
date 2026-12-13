@@ -41,7 +41,10 @@ $ lake env lean Tests/Diagnostics.lean
 [Axioms.lean](Axioms.lean) traverses library theorems and their dependencies
 at elaboration time. It rejects library axioms and any assumption beyond
 `propext`, `Classical.choice` and `Quot.sound`. The count includes generated
-lemmas. Build the optional [proof modules](../Tmux/Proofs.lean) first.
+lemmas. The offline check injects a proof admitted with `sorry` on stdin
+and requires the audit to identify `sorryAx`. See the
+[proof assumptions](../docs/proofs.md#audit-the-assumptions). Build the
+optional [proof modules](../Tmux/Proofs.lean) first.
 
 ```console
 $ lake --wfail build Tmux.Proofs +Tmux.Control

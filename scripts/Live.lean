@@ -51,7 +51,9 @@ private def examples (dir : FilePath) : IO (Array String) := do
   return names.qsort (· < ·)
 
 /--
-Inject ambient selectors before supervision and run the exact client and daemon checks for one tag.
+Poison the ambient selectors and test each supported daemon with its own client.
+An alternate client adds a separate replacement test. Plain 3.3 needs that client
+because the library refuses to start or connect with a 3.3 executable.
 -/
 private def matrix (exe release : String) (cross : List String) : IO Unit := do
   let poison := #["TMUX", "TMUX_PANE", "LIBTMUX_SOCKET", "LIBTMUX_SOCKET_NAME",
@@ -59,7 +61,11 @@ private def matrix (exe release : String) (cross : List String) : IO Unit := do
   let flags := #["--expect", release, "--"]
   let check := fun args => run exe (flags ++ args) poison
   check #[]
-  check (#["lean", "--run", "scripts/Replacement.lean"] ++ (cross.filter (· != "")).toArray)
+  let clients := cross.filter (· != "")
+  if clients.length > 1 then throw (IO.userError "expected at most one alternate client")
+  let witness := #["lean", "--run", "scripts/Replacement.lean"]
+  if release != "3.3" then check witness
+  if release == "3.3" || !clients.isEmpty then check (witness ++ clients.toArray)
   if release != "3.3" then
     exampleRun exe "Linked" flags poison
     check #["lake", "env", "lean", "--run", "scripts/Compare.lean"]

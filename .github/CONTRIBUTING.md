@@ -144,7 +144,9 @@ $ LIBTMUX_TEST_TMUX=/tmp/tmux-3.3a/tmux lean --run scripts/Live.lean matrix 3.3a
 [compatibility table](../docs/compatibility.md#qualify-the-library) to
 choose additional [pinned releases](../scripts/tmux-versions.txt) for a
 change to a feature boundary. To test refusal on 3.3, pass the absolute
-path of a 3.8a client after the daemon release.
+path of a 3.8a client after the daemon release. See the
+[release job](../scripts/README.md#reproduce-one-release-job) for more
+client and daemon pairs.
 
 To verify a pushed commit in a new Lake project, pass its full Git revision.
 The [consumer checks](../scripts/README.md#check-a-consumer) also run the

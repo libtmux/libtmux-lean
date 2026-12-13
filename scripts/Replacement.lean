@@ -78,14 +78,16 @@ exec \"$CLIENT\" \"$@\"
 /--
 Detect hook side effects during qualification and check both servers after swapping reused IDs.
 -/
-private def witness (dir : FilePath) (newer : Option String) : IO Unit := do
+private def witness (dir : FilePath) (peer : Option String) : IO Unit := do
   let exe := (← IO.FS.realPath (← call "which" #["tmux"]).trimAscii.toString).toString
   let ["tmux", release] := (← call exe #["-V"]).trimAscii.toString.splitOn " "
     | throw (IO.userError "missing tmux release")
   let unsupported := release == "3.3"
-  if unsupported && newer.isNone then throw (IO.userError "3.3 requires a newer client")
-  let client := (← IO.FS.realPath (newer.getD exe)).toString
-  if newer.isSome then check (← call client #["-V"]) "tmux 3.8a\n"
+  if unsupported && peer.isNone then throw (IO.userError "3.3 requires a newer client")
+  let client := (← IO.FS.realPath (peer.getD exe)).toString
+  let expected := if peer.isNone then release else if release == "3.8a" then "3.8" else "3.8a"
+  check (← call client #["-V"]) s!"tmux {expected}\n"
+  IO.println s!"Borrowing with client {expected}, daemon {release}"
   let address := (dir / "address").toString
   let gate ← wrapper dir
   let borrow := fun mode => do
@@ -93,7 +95,7 @@ private def witness (dir : FilePath) (newer : Option String) : IO Unit := do
       cmd := "timeout", env := #[("CLIENT", some client), ("SWAP", some dir.toString),
         ("MODE", some mode)]
       args := #["-k", "2", "15", ".lake/build/bin/tmuxTests", "borrow", mode, address,
-        gate.toString, release] }
+        gate.toString, release, expected] }
     if (← child.wait) != 0 then throw (IO.userError s!"borrow failed in {mode}")
   server exe (dir / "a") fun a => do
     discard (call "ln" #[(dir / "a").toString, address])
@@ -144,9 +146,12 @@ private def witness (dir : FilePath) (newer : Option String) : IO Unit := do
       check (← b #["list-clients"]) ""
       IO.println "Replacement untouched, borrowed daemons alive"
 
-/-- Require the test runner's cleared environment before launching either server. -/
+/--
+Check the private sandbox before starting either daemon. An optional path selects
+a second client. Expect 3.8 against 3.8a and 3.8a against the other releases.
+-/
 def main (args : List String) : IO Unit := do
-  if args.length > 1 then throw (IO.userError "expected at most one newer client")
+  if args.length > 1 then throw (IO.userError "expected at most one alternate client")
   let dir := (← IO.getEnv "TMPDIR").getD ""
   unless !dir.isEmpty && (← IO.getEnv "TMUX_TMPDIR") == some dir &&
       (← IO.getEnv "LIBTMUX_TEST_SANDBOX") == some dir do

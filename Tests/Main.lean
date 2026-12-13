@@ -1,4 +1,6 @@
 import Tests.Diagnostics
+import Tests.ControlProtocol
+import Tests.Control
 import Tests.Query
 import Tests.Operations
 import Tests.Settings
@@ -6,6 +8,7 @@ import Tests.Lifecycle
 import Tests.Wire
 import Tests.Layout
 import Tests.Process
+import Tests.ControlPipe
 import Tests.Live
 
 /-! Select a counted suite for offline, supervised live or independent borrower tests.
@@ -16,15 +19,18 @@ open Tests
 /-- Native test driver for {lit}`lake test`. -/
 def main (args : List String) : IO Unit := do
   let suite : Suite Unit ← match args with
-    | [] => pure (core *> queries *> layoutCodec)
-    | ["process"] => pure process
+    | [] => pure (core *> queries *> layoutCodec *> controlProtocol)
+    | ["control"] => pure control
+    | ["process"] => pure (process *> controlPipe)
+    | ["control-pipe"] => pure controlPipe
     | ["layouts"] => pure layouts
     | ["wire"] => pure wire
     | ["lifecycle"] => pure lifecycle
     | ["settings"] => pure runSettings
     | ["operations"] => pure operations
     | ["live", version] =>
-      pure (live version *> liveQuery *> operations *> runSettings *> lifecycle *> wire *> layouts)
+      pure (live version *> liveQuery *> operations *> runSettings *>
+        lifecycle *> wire *> layouts *> control)
     | ["borrow", mode, path, exe, release] => pure (external mode path exe release)
     | ["unsupported"] => pure unsupported
     | ["fail"] => pure (check false "deliberate failure")

@@ -125,15 +125,15 @@ private def targetUnit (c : Connection) {k : Kind} (r : Ref k) (verb : String)
 def selectPane (c : Connection) (p : PaneRef) (options : RequestOptions := {}) : TmuxIO Unit :=
   targetUnit c p "select-pane" #[] options
 
-/-- Rename the session by identity. -/
+/-- Rename the session by identity. tmux keeps a literal {lit}`#S` in the new name. -/
 def renameSession (c : Connection) (s : SessionRef) (name : String)
     (options : RequestOptions := {}) : TmuxIO Unit :=
-  targetUnit c s "rename-session" #["--", name] options
+  targetUnit c s "rename-session" #["--", literalFormat name] options
 
-/-- Rename the physical window in all its placements. -/
+/-- Rename the physical window in all its placements. Hashes in the name stay literal. -/
 def renameWindow (c : Connection) (w : WindowRef) (name : String)
     (options : RequestOptions := {}) : TmuxIO Unit :=
-  targetUnit c w "rename-window" #["--", name] options
+  targetUnit c w "rename-window" #["--", literalFormat name] options
 
 /-- Destroy the session and any windows with no other links. -/
 def killSession (c : Connection) (s : SessionRef) (options : RequestOptions := {}) :

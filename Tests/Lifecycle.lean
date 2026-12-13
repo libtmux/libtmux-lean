@@ -43,6 +43,37 @@ private def destinations (c : Connection) : Scenario Unit := do
   verify (after.panes.toArray == old.panes.toArray &&
     after.windowLinks.toArray == old.windowLinks.toArray) "a surviving target changed"
 
+/-- The four FORMAT-aware name arguments take literal data. Break-pane already reads a literal. -/
+private def literalNames (c : Connection) : Scenario Unit := do
+  let initial ← c.snapshot
+  let main ← c.sessionRef initial ⟨0⟩
+  let w ← c.windowRef initial ⟨0⟩
+  let p ← c.paneRef initial ⟨0⟩
+  let first := "tasks #S #{pane_id} ##"
+  let other := "界#S-##{pane_id}#"
+  let guest ← c.createSession { name := first, command := cat }
+  let created ← c.newWindow main { name := some first, command := cat }
+  let before ← c.snapshot
+  verify (before.sessions.any fun s => s.id == guest.id && s.name == first)
+    "session creation expanded a name"
+  verify (before.windows.any fun win => win.id == created.id && win.name == first)
+    "window creation expanded a name"
+  c.renameSession guest other
+  c.renameWindow w other
+  let after ← c.snapshot
+  verify (after.sessions.any fun s => s.id == guest.id && s.name == other)
+    "session rename expanded a name"
+  verify (after.windows.any fun win => win.id == w.id && win.name == other)
+    "window rename expanded a name"
+  if c.daemon.version != .stable 7 then
+    let child ← c.splitPane p { command := cat }
+    let moved ← c.breakPane child (some first)
+    verify ((← c.snapshot).windows.any fun win => win.id == moved.id && win.name == first)
+      "break-pane added an extra hash"
+  let _ ← c.raw #["rename-window", "-t", w.id.render, "raw-#S"]
+  verify ((← c.snapshot).windows.any fun win => win.id == w.id && win.name == "raw-main")
+    "explicit FORMAT on a literal native command changed"
+
 /-- Move and relink physical windows without confusing a changed index with a changed identity. -/
 private def topology (c : Connection) : Scenario Unit := do
   let s ← c.snapshot
@@ -159,6 +190,7 @@ private def plans (c : Connection) : Scenario Unit := do
 /-- Exercise movement, deletion boundaries, plan receipts and exact version workarounds. -/
 public def lifecycle : Suite Unit := do
   scenario topology
+  scenario literalNames
   scenario destinations
   scenario breakAndName
   scenario plans

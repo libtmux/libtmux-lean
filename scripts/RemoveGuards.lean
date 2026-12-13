@@ -14,9 +14,11 @@ private def disable (file : FilePath) (declaration stop args : String) : IO Unit
   let bypass := s!":= do\n  let _ := {args}\n  return ()\n\n"
   IO.FS.writeFile file (before ++ declaration ++ header ++ bypass ++ stop ++ after)
 
-private def runLake (dir : FilePath) (args : Array String) (exitCode : UInt32 := 0) : IO String := do
+private def runLake (dir : FilePath) (args : Array String) (exitCode : UInt32 := 0) :
+    IO String := do
   let out ← IO.Process.output {
-    cmd := "lake", args, cwd := some dir, env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none)] }
+    cmd := "lake", args, cwd := some dir
+    env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none)] }
   if out.exitCode != exitCode then
     throw (IO.userError s!"Lake exited with {out.exitCode}\n{out.stdout}\n{out.stderr}")
   return out.stdout

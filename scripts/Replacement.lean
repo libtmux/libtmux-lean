@@ -1,0 +1,121 @@
+/-! A separate owner checks what the test client actually changed, including a socket
+replacement between qualification and dispatch. Run under `scripts/Live.lean`. -/
+
+open System
+
+private def call (cmd : String) (args : Array String) : IO String :=
+  IO.Process.run { cmd := "timeout", args := #["-k", "1", "4", cmd] ++ args }
+
+private def check (actual expected : String) : IO Unit := do
+  if actual != expected then
+    throw (IO.userError s!"expected {repr expected}, got {repr actual}")
+
+private abbrev Client := Array String → IO String
+private abbrev Daemon := IO.Process.Child { stdin := .null, stdout := .null }
+
+private def exited (daemon : Daemon) (ms : Nat) : IO Bool := do
+  let deadline := (← IO.monoMsNow) + ms
+  repeat
+    if (← daemon.tryWait).isSome then return true
+    if (← IO.monoMsNow) ≥ deadline then return false
+    IO.sleep 20
+  return false
+
+private def stop (daemon : Daemon) : IO Unit := do
+  if ← exited daemon 0 then throw (IO.userError "borrower stopped the daemon")
+  daemon.kill
+  if ← exited daemon 4000 then return
+  discard (call "kill" #["-KILL", toString daemon.pid])
+  let done ← exited daemon 2000
+  throw (IO.userError s!"daemon required SIGKILL, reaped {done}")
+
+private def server (exe : String) (socket : FilePath) (body : Client → IO Unit) : IO Unit := do
+  let daemon : Daemon ← IO.Process.spawn {
+    cmd := exe, stdin := .null, stdout := .null
+    args := #["-u", "-D", "-f", "/dev/null", "-S", socket.toString] }
+  let request : Client := fun args => call exe (#["-u", "-N", "-S", socket.toString] ++ args)
+  try
+    let deadline := (← IO.monoMsNow) + 4000
+    repeat
+      match ← (request #["display-message", "-p", "#{pid}"]).toBaseIO with
+      | .ok pid =>
+        check pid s!"{daemon.pid}\n"
+        break
+      | .error e =>
+        if (← IO.monoMsNow) ≥ deadline then throw e
+        IO.sleep 20
+    check (← request #["new-session", "-d", "-P", "-F", "#{pane_id}", "exec cat"]) "%0\n"
+    body request
+  finally stop daemon
+
+private def wrapper (dir : FilePath) : IO FilePath := do
+  let file := dir / "client"
+  -- The last exec preserves the client's process identity during the forced race.
+  IO.FS.writeFile file "#!/bin/sh
+set -eu
+for arg; do
+  if [ \"$arg\" = select-pane ]; then
+    mv -T \"$SWAP/staged\" \"$SWAP/address\"
+  fi
+done
+exec \"$CLIENT\" \"$@\"
+"
+  discard (call "chmod" #["700", file.toString])
+  return file
+
+private def witness (dir : FilePath) (newer : Option String) : IO Unit := do
+  let exe := (← IO.FS.realPath (← call "which" #["tmux"]).trimAscii.toString).toString
+  let ["tmux", release] := (← call exe #["-V"]).trimAscii.toString.splitOn " "
+    | throw (IO.userError "missing tmux release")
+  let unsupported := release == "3.3"
+  if unsupported && newer.isNone then throw (IO.userError "3.3 requires a newer client")
+  let client := (← IO.FS.realPath (newer.getD exe)).toString
+  if newer.isSome then check (← call client #["-V"]) "tmux 3.8a\n"
+  let address := (dir / "address").toString
+  let gate ← wrapper dir
+  let borrow := fun mode => do
+    let child ← IO.Process.spawn {
+      cmd := "timeout", env := #[("CLIENT", some client), ("SWAP", some dir.toString)]
+      args := #["-k", "2", "15", ".lake/build/bin/tmuxTests", "borrow", mode, address,
+        gate.toString, release] }
+    if (← child.wait) != 0 then throw (IO.userError s!"borrow failed in {mode}")
+  server exe (dir / "a") fun a => do
+    discard (call "ln" #[(dir / "a").toString, address])
+    let config := dir / "invalid.conf"
+    IO.FS.writeFile config "set-option -g @invalid \"\\377\\200\"\n"
+    discard (a #["source-file", config.toString])
+    for scope in [#["-g"], #["-t", "$0"]] do
+      discard (a (#["set-hook"] ++ scope ++
+        #["after-display-message", "set-option -g @fired yes"]))
+      borrow (if unsupported then "old" else "identity")
+      check (← a #["show-options", "-gqv", "@fired"]) ""
+      check (← a #["list-sessions", "-F", "#{session_id}"]) "$0\n"
+      discard (a #["display-message", "-t", "%0", "-p", "positive"])
+      check (← a #["show-options", "-gqv", "@fired"]) "yes\n"
+      discard (a (#["set-hook", "-u"] ++ scope ++ #["after-display-message"]))
+      discard (a #["set-option", "-gu", "@fired"])
+    if unsupported then
+      IO.println s!"3.3 refused under {client}"
+      return
+    server exe (dir / "b") fun b => do
+      discard (call "ln" #[(dir / "b").toString, (dir / "staged").toString])
+      discard (b #["select-pane", "-t", "%0", "-T", "replacement"])
+      borrow "swap"
+      discard (call "test" #[address, "-ef", (dir / "b").toString])
+      check (← a #["list-panes", "-F", "#{pane_title}"]) "original-only\n"
+      check (← b #["list-panes", "-F", "#{pane_title}"]) "replacement\n"
+      check (← a #["list-clients"]) ""
+      check (← b #["list-clients"]) ""
+      IO.println "Replacement untouched, borrowed daemons alive"
+
+/-- Require the test runner's cleared environment before launching either server. -/
+def main (args : List String) : IO Unit := do
+  if args.length > 1 then throw (IO.userError "expected at most one newer client")
+  let dir := (← IO.getEnv "TMPDIR").getD ""
+  unless !dir.isEmpty && (← IO.getEnv "TMUX_TMPDIR") == some dir &&
+      (← IO.getEnv "LIBTMUX_TEST_SANDBOX") == some dir do
+    throw (IO.userError "expected a private test sandbox")
+  for key in ["TMUX", "TMUX_PANE", "LIBTMUX_SOCKET", "LIBTMUX_SOCKET_NAME",
+      "LIBTMUX_SOCKET_PATH", "LIBTMUX_TEST_TMUX"] do
+    if (← IO.getEnv key).isSome then throw (IO.userError s!"inherited {key}")
+  IO.FS.withTempDir fun root => witness root args.head?

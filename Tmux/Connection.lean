@@ -14,12 +14,17 @@ Decode the selected schema from bounded native output and charge parsing to the 
 -/
 private def listing (c : Connection) (b : Budget) {k : Format.Source}
     (schema : Format.Schema k α) : TmuxIO (Array α) := do
+  TmuxIO.ofExcept (schema.validate c.daemon.version)
   let bytes ← execute c b #[schema.command] false
   let rows ← TmuxIO.ofExcept (schema.decode bytes { bytes := b.stdoutLimit })
   b.check "listing" .response
   return rows
 
-/-- Fetch a reviewed metadata projection. The result alone cannot issue commands. -/
+/--
+Reads a metadata projection in native listing order. Validates every field against
+the daemon before starting a client. Composing {name}`Format.paneModal` with a
+core field still requires tmux 3.8. The result alone cannot issue commands.
+-/
 def project (c : Connection) {k : Format.Source} (schema : Format.Schema k α)
     (options : RequestOptions := {}) : TmuxIO (Array α) := do
   listing c (← budget options) schema

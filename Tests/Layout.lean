@@ -93,6 +93,11 @@ private def floating (c : Connection) : Scenario Unit := do
   let s ← c.snapshot
   let w ← c.windowRef s ⟨0⟩
   let p ← c.paneRef s ⟨0⟩
+  let modalWidth := Prod.mk <$> Format.paneWidth <*> Format.paneModal
+  if !c.daemon.version.atLeast (.stable 8) then
+    refused c (c.project Format.paneModal) "modal panes"
+    refused c (c.project modalWidth) "modal panes"
+    refused c (c.project (Prod.snd <$> Format.paneModal)) "modal panes"
   if !c.daemon.version.atLeast (.stable 7) then
     refused c (c.newFloatingPane p cat) "floating panes"
     refused c (c.raw #["newp", "-dt%0"]) "floating panes"
@@ -117,6 +122,10 @@ private def floating (c : Connection) : Scenario Unit := do
     verify (next.floating.map (·.pane.id) == #[modal.id, f.id]) "stack order"
     verify ((← c.isModal modal) && !(← c.isModal f)) "modal flag"
     verify (next.placement? modal.id matches some (.floating _ 0)) "modal geometry"
+    let observed ← c.project modalWidth
+    verify (observed.any (fun (n, id, enabled) => n > 0 && id == modal.id && enabled))
+      "composed modal field"
+    verify (observed.any (fun (_, id, enabled) => id == f.id && !enabled)) "non-modal field"
   else
     refused c (c.newFloatingPane p cat true) "modal panes"
     refused c (c.isModal f) "modal panes"

@@ -168,7 +168,7 @@ private def requireFlags (v : Version) (verb : String) (p : Parts) (literal : Bo
     layout v arg literal
   | "new-pane" =>
     if !v.atLeast (.stable 7) then throw (.unsupported "floating panes" (toString v))
-    if p.has 'O' && !v.atLeast (.stable 8) then throw (.unsupported "modal panes" (toString v))
+    if p.has 'O' then requireModal v
   | "capture-pane" =>
     if p.has 'T' then v.require .trimCapture
     if p.has 'F' then v.require .lineFlags

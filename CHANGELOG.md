@@ -76,6 +76,12 @@ If tmux leaves the cause ambiguous, inspect the
 [command failure](docs/commands.md#choose-the-scope) and refresh the
 snapshot. (#21)
 
+#### Keep hashes in session and window names
+
+Use `build-#S` as a [session or window name](docs/commands.md#choose-a-session-or-window-name)
+and the typed creation and rename calls keep the literal `#S`. Use
+`raw` when you want tmux to expand the session name. (#22)
+
 ### Documentation
 
 #### Check the guides and their examples

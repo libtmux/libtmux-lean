@@ -31,7 +31,8 @@ def main (args : List String) : IO Unit := do
     | ["live", version] =>
       pure (live version *> liveQuery *> operations *> runSettings *>
         lifecycle *> wire *> layouts *> control)
-    | ["borrow", mode, path, exe, release] => pure (external mode path exe release)
+    | ["borrow", mode, path, exe, release, client] =>
+      pure (external mode path exe release client)
     | ["unsupported"] => pure unsupported
     | ["fail"] => pure (check false "deliberate failure")
     | _ => throw (IO.userError "unknown test suite")

@@ -96,17 +96,23 @@ public def unsupported : Suite Unit := do
   rejects (withPrivateServer owned (fun _ => pure ())) (· matches .unsupportedVersion "3.3")
     "3.3 starter accepted"
 
-/-- Borrow a supervised endpoint in another process. The wrapper swaps a socket just
-before exec. Both the original and the replacement have a pane named %0. -/
-public def external (mode path client release : String) : Suite Unit := do
-  let opts : ConnectOptions := { endpoint := ⟨path⟩, executable := client }
+/-- Compare a borrowed daemon with a separately selected executable. The wrapper swaps
+the socket just before exec. Both the original and the replacement have a pane named %0. -/
+public def external (mode path exe release client : String) : Suite Unit := do
+  let opts : ConnectOptions := { endpoint := ⟨path⟩, executable := exe }
   if mode == "old" then
     rejects (withConnection opts (fun c => c.createSession { name := "unintended" }))
       (· matches .unsupportedVersion "3.3") "accepted 3.3 daemon under a new executable"
     return
   let result ← TmuxIO.run <| withConnection opts fun c => do
+    expect (toString c.clientVersion == client) "wrong borrower executable"
     expect (toString c.daemon.version == release) "daemon version inferred from client"
-    if mode == "identity" then return c.daemon.pid
+    if mode == "identity" then
+      let some v := Version.parse? release | throw (.invalid "unknown daemon release")
+      expect (c.supports .deleteNamed == v.atLeast (.stable 4)) "wrong buffer eligibility"
+      expect (c.supports .control == v.atLeast (.stable 7)) "wrong control eligibility"
+      expect (c.supports .jsonLayout == v.atLeast (.stable 8)) "wrong layout eligibility"
+      return c.daemon.pid
     if mode == "cleanup" then
       let target ← c.paneRef (← c.snapshot) ⟨0⟩
       let report ← c.pasteTextReport target "retained"

@@ -106,3 +106,10 @@ Routine CI runs the installed examples on tmux 3.3a and 3.8a and checks
 the package without tmux. Use the
 [compatibility table](docs/compatibility.md#qualify-the-library) to
 select extra releases when testing a version-specific change. (#18)
+
+#### Check mixed tmux versions
+
+A new client can connect to an older daemon. The local
+[release checks](scripts/README.md#reproduce-one-release-job) test both
+versions independently, including a 3.8a client that must refuse a 3.3
+server before creating a session. (#14)

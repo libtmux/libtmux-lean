@@ -259,14 +259,35 @@ $ LIBTMUX_TEST_TMUX=/tmp/tmux-3.3a/tmux lean --run scripts/Live.lean matrix 3.3a
 
 The matrix runs [Replacement.lean](Replacement.lean) under the supervisor.
 A separate owner observes a borrowed daemon and a replacement with reused
-IDs. Pass a second executable after the release to test the newer client
-against an older daemon. CI checks 3.3a and 3.8a and runs the 3.8a client
-against the 3.3a daemon. Use the same command with other pinned versions
-to [check a feature boundary](../docs/compatibility.md#qualify-the-library).
-For the 3.3 refusal case, supply the 3.8a client as the second executable.
+IDs. Each supported daemon uses its own client first. Pass another client
+after the daemon release to repeat the check across versions. For example,
+run the 3.8a daemon with both its own client and 3.8.
 
-On 3.8a, the wrapper separately rejects
-temporary buffer deletion after a successful paste. The owner checks
+```console
+$ lean --run scripts/BuildTmux.lean 3.8 /tmp/tmux-3.8
+```
+
+```console
+$ lean --run scripts/BuildTmux.lean 3.8a /tmp/tmux-3.8a
+```
+
+```console
+$ LIBTMUX_TEST_TMUX=/tmp/tmux-3.8a/tmux \
+    lean --run scripts/Live.lean matrix 3.8a /tmp/tmux-3.8/tmux
+```
+
+[CI](../.github/workflows/ci.yml) tests 3.3a and 3.8a with their own
+clients and runs the 3.8a client against the 3.3a daemon. To
+[check feature boundaries](../docs/compatibility.md#qualify-the-library)
+locally, also run that client against 3.3, 3.6b, 3.7, 3.7a and 3.8.
+The 3.3 check requires the 3.8a client and must
+refuse the daemon before any mutation. The [borrower](../Tests/Live.lean)
+checks both versions and the daemon's support for named buffer deletion,
+control mode and JSON layouts. If a version differs, check the paths
+above and the `Borrowing with client` line in the job log.
+
+On 3.8a, the wrapper separately rejects temporary buffer deletion
+after a successful paste. The owner checks
 the retained contents and removes its own buffer. Use
 [the cleanup report](../docs/cancel.md#account-for-cleanup) to distinguish
 the two outcomes.

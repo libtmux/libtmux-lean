@@ -64,7 +64,7 @@ private def inspectFile (env : Environment) (name text : String) : IO (Nat × Ar
 /-- Enumerate files from each source root, including files still under development. -/
 private def sources : IO (Array FilePath) := do
   let mut files : Array FilePath := #["Tmux.lean"]
-  for dir in ["Tmux", "Tests", "scripts", "Examples"] do
+  for dir in ["Tmux", "Tests", "scripts", "Examples", "docbuild"] do
     files := files ++ (← FilePath.walkDir dir).filter (·.extension == some "lean")
   return files.qsort (·.toString < ·.toString)
 

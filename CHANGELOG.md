@@ -78,6 +78,13 @@ recipes to [select recorded panes](docs/offline.md) without tmux,
 [inspect a cancelled write](docs/cancel.md). Each program includes
 the output to expect. (#11)
 
+#### Trace a public signature to its source
+
+Use the [reference exporter](scripts/Reference.lean) to collect public
+signatures, docstrings and source ranges from Lean. Select the library
+and exporter revisions separately so a link opens the code a reader
+installed. (#12)
+
 ### Tests
 
 #### Run the package checks with Lean

@@ -74,8 +74,10 @@ imports. State the minimum stable tmux version before setup. Keep one
 `toml` dependency block pinned to a public Git commit. The site's
 installation widget uses the revision selected by the documentation build.
 
-Give each task a heading that links the API the reader will use. Show
-selection, a saved query, a dependent plan, a batch and control mode.
+Start each task heading with a link to the API. Follow it with what
+the call does. Show selection, a saved query, a dependent plan, a batch
+and control mode.
+
 Two tasks may share a program when one uses the other's result. Start
 each `lean` block with its imports. Follow it with exactly one `text` block
 containing the expected output, then a short note linking to the guide.

@@ -52,8 +52,9 @@ $ lake --wfail update
 
 ## Run an example
 
-Replace `Main.lean` in `downstream` with one program below. Build and run it
-from that directory. Repeat these two commands when you switch programs.
+Replace the contents of [`Main.lean`][main] in `downstream` with one program
+below. Build and run it from that directory. Repeat these two commands
+when you switch programs.
 
 ```console
 $ lake --wfail build
@@ -71,10 +72,10 @@ If startup fails, check `tmux -V` and the
 [daemon requirements](docs/compatibility.md#check-the-daemon-before-dispatch).
 To use a running server, [borrow an explicit socket](docs/projections.md).
 
-## Count active panes with [`Selection.filter`](Tmux/Model.lean)
+## [`Selection.filter`](Tmux/Model.lean) selects active panes
 
-[`Connection.snapshot`](Tmux/Connection.lean) reads the server once using
-four listings. The [filter](Examples/First.lean) runs on those captured rows.
+[`Connection.snapshot`](Tmux/Connection.lean) collects four listings.
+[Count the active panes](Examples/First.lean) without contacting tmux again.
 
 <!-- example Examples/First.lean -->
 ```lean
@@ -103,7 +104,7 @@ The new window has one pane. See
 [how to select a single pane](docs/architecture.md#select-one-pane)
 when two sessions share its window.
 
-## Read back a new title with [`Query.fetch`](Tmux/Connection.lean)
+## [`Query.fetch`](Tmux/Connection.lean) reads back a new title
 
 [Save a request](Examples/Query.lean) for active panes at least 100 cells wide.
 Fetch once to choose a pane, then fetch again to read its new title.
@@ -148,7 +149,7 @@ wide
 If a pane disappears,
 [handle the selection error](docs/architecture.md#choose-a-cardinality-rule).
 
-## Split a pane with [`Plan.run`](Tmux/Plan.lean)
+## [`Plan.run`](Tmux/Plan.lean) splits a pane and sends input
 
 [Send text and Enter](Examples/Commands.lean) to the new pane. Label both
 panes with [`Connection.applyTo`](Tmux/Plan.lean) and check the results
@@ -214,7 +215,7 @@ If the send fails after the split,
 [keep the new pane ID](docs/commands.md#keep-the-successful-part).
 [Check the outcome](docs/cancel.md) before repeating an interrupted command.
 
-## Watch an echo with [`Connection.withControl`](Tmux/Control.lean)
+## [`Connection.withControl`](Tmux/Control.lean) watches an echo
 
 The [echo program](Examples/Control.lean) reads pane bytes on tmux 3.7 or
 newer. On earlier supported releases,
@@ -287,6 +288,7 @@ or ordered pane bytes.
   See [Contributing](.github/CONTRIBUTING.md) to run the checks or make
   a change.
 
+[main]: https://github.com/leanprover/lean4/blob/v4.36.0/src/lake/Lake/CLI/Init.lean#L50-L53
 [package]: https://lean-lang.org/doc/reference/4.36.0/Build-Tools-and-Distribution/Lake/#--tech-term-package-configuration
 [toolchain]: https://lean-lang.org/doc/reference/4.36.0/Build-Tools-and-Distribution/Managing-Toolchains-with-Elan/#--tech-term-toolchain-file
 [manifest]: https://lean-lang.org/doc/reference/4.36.0/Build-Tools-and-Distribution/Lake/#--tech-term-manifest

@@ -1,8 +1,8 @@
 # Contributing
 
 Build the `libtmux` package with Lean and its bundled build tool, Lake.
-The default target is the empty `Tmux` library. The package has no client
-operations or test driver yet. These checks do not require tmux.
+The default target builds `Tmux`. The offline suite exercises `Tmux.Pure`.
+Live tests use Linux, stable tmux 3.3a or later, and Python 3.12 or later.
 
 ## Set up Lean
 
@@ -49,17 +49,16 @@ missing documentation on public declarations.
 $ lake --wfail build
 ```
 
-Run Lake's built-in lint checks. An empty module has no declarations for
-environment linters to inspect.
+Run Lake's built-in lint checks with the missing documentation linter.
 
 ```console
-$ lake --wfail lint
+$ lake --wfail lint --builtin-only --linters=.missingDocs
 ```
 
 Check that a separate Lean process can import the compiled module.
 
 ```console
-$ printf 'import Tmux\n' | lake env lean -DwarningAsError=true --stdin
+$ printf 'import Tmux\n#check Tmux.Connection\n' | lake env lean -DwarningAsError=true --stdin
 ```
 
 Check the patch for whitespace errors.
@@ -83,15 +82,48 @@ to create a new directory. Both generate the same library layout.
 
 Use `libtmux` for the dependency name and `Tmux` for the target and root
 module. Lake would infer `Libtmux` from the package name. Its default `std`
-template would also create an executable. Keep this package library-only
-and add a test driver with the first executable tests.
+template would also create an executable. The only executable here is the
+`tmuxTests` driver rooted at `Tests.Main`. Keep tests out of `import Tmux`.
 
 ## What CI checks
 
-The [scaffold workflow](workflows/scaffold.yml) compares both version pins,
+The [workflow](workflows/ci.yml) compares both version pins,
 checks the relative `CLAUDE.md` link and regenerates the manifest on Linux.
 It uses [Lean Action][action] for toolchain setup, then builds, lints and
-checks the public import.
+checks the public import. Run [the same package checks](../scripts/check.sh)
+locally. These include explicit per-module linting, `lake test`, a failing
+assertion and expected diagnostics for missing documentation and wrong IDs.
+
+```console
+$ bash scripts/check.sh
+```
+
+For live tests, build the driver first.
+
+```console
+$ lake --wfail build tmuxTests
+```
+
+Run the live suite with the tmux on `PATH`.
+
+```console
+$ python3 scripts/live.py
+```
+
+Check a full cell against an exact release. Substitute your own path.
+
+```console
+$ LIBTMUX_TEST_TMUX=/opt/tmux/3.3a/tmux bash scripts/matrix.sh 3.3a
+```
+
+For the negative 3.3 cell, also pass the absolute path of a 3.8a executable
+as the second argument. CI builds each tag at the commit in
+[the release list](../scripts/tmux-versions.txt). To verify a pushed commit
+in a new Lake project, pass its full Git revision.
+
+```console
+$ bash scripts/consumer.sh "$(git rev-parse HEAD)"
+```
 
 The [Batteries package][batteries] and [Aesop workflow][aesop] show how
 Lean projects declare test drivers in TOML and run Lake with `--wfail`.
@@ -119,7 +151,9 @@ Use a fresh directory with mode `0700` and pass a private socket path
 with `-S`. If a test needs default or named sockets, set `TMUX_TMPDIR` and
 `LIBTMUX_TEST_SANDBOX` to that directory. Before starting or stopping
 the server, check that both values are nonempty and match the directory
-the fixture owns. Explicit `-S` fixtures can omit this pair.
+the fixture owns. The [harness](../scripts/live.py) uses only `-S` and also
+sets the pair to an owned directory. It reaps orphaned descendants, checks
+for surviving processes and requires an empty sandbox on return.
 
 Bound waits and clean up on success, failure and cancellation. Stop only
 the server the fixture started, wait for exit and remove the private

@@ -1,0 +1,89 @@
+name: Lean
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Lean package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          auto-config: false
+          use-github-cache: false
+          use-mathlib-cache: false
+      - name: Check the package without tmux
+        run: |
+          if command -v tmux; then sudo apt-get remove -y tmux; fi
+          if command -v tmux; then exit 1; fi
+          bash scripts/check.sh
+
+  live:
+    name: tmux ${{ matrix.release }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        release:
+          - '3.3'
+          - '3.3a'
+          - '3.4'
+          - '3.5'
+          - '3.5a'
+          - '3.6'
+          - '3.6a'
+          - '3.6b'
+          - '3.7'
+          - '3.7a'
+          - '3.7b'
+          - '3.7c'
+          - '3.8'
+          - '3.8a'
+    env:
+      RELEASE: ${{ matrix.release }}
+      REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          auto-config: false
+          use-github-cache: false
+          use-mathlib-cache: false
+      - name: Build pinned tmux and test driver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y automake bison libevent-dev libncurses-dev
+          bash scripts/build-tmux.sh "$RELEASE" "$RUNNER_TEMP/server"
+          if [[ "$RELEASE" == 3.3 || "$RELEASE" == 3.3a ]]; then
+            bash scripts/build-tmux.sh 3.8a "$RUNNER_TEMP/client"
+          fi
+          lake --wfail build tmuxTests
+      - name: Run isolated live checks
+        run: |
+          export LIBTMUX_TEST_TMUX="$RUNNER_TEMP/server/tmux"
+          client=""
+          if [[ -x "$RUNNER_TEMP/client/tmux" ]]; then client="$RUNNER_TEMP/client/tmux"; fi
+          bash scripts/matrix.sh "$RELEASE" "$client"
+      - name: Install the proposed revision in a clean Lake project
+        if: matrix.release == '3.3a' || matrix.release == '3.8a'
+        run: |
+          export LIBTMUX_TEST_TMUX="$RUNNER_TEMP/server/tmux"
+          bash scripts/consumer.sh "$REVISION"

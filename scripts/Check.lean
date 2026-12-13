@@ -5,6 +5,8 @@ open System
 /-- Match a negative check by both status and diagnostic. A broken import must fail the suite. -/
 private def run (cmd : String) (args : Array String) (input : Option String := none)
     (failure : Option String := none) : IO Unit := do
+  IO.println s!"Running {cmd} {String.intercalate " " args.toList}"
+  (← IO.getStdout).flush
   let result ← IO.Process.output { cmd, args } input
   let output := result.stdout ++ result.stderr
   if let some expected := failure then
@@ -61,7 +63,10 @@ private def checkLibrary : IO Unit := do
   lake #["--wfail", "shake", "--keep-public"]
   let lint := #["--wfail", "lint", "--builtin-only", "--linters=.missingDocs"]
   lake lint
-  lake (lint ++ modules)
+  -- Lake 4.36 loads a fresh environment per named module. Limit how many stay resident.
+  let batch := 4
+  for start in [:modules.size:batch] do
+    lake (lint ++ modules.extract start (start + batch))
   lake #["check-test"]
   lake #["--wfail", "test"]
 

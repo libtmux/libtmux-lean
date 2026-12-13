@@ -22,6 +22,13 @@ It builds every library module, checks imports and lint, runs the counted
 [test driver](../Tests/Main.lean) and checks expected compiler diagnostics.
 A deliberate failed assertion must fail with the right message.
 
+Lake 4.36 [imports each named module][lint-source] into a fresh environment.
+The script runs the default lint check and then lints every module in
+groups of four to bound peak memory on CI. Each command appears in the log
+before it runs. Copy a failing group to repeat just that check.
+
+[lint-source]: https://github.com/leanprover/lean4/blob/v4.36.0/src/lake/Lake/CLI/BuiltinLint.lean#L456-L467
+
 Run one diagnostic check by compiling
 [Diagnostics.lean](../Tests/Diagnostics.lean). A changed message can indicate
 that a different part of the example failed. Read the entire error before

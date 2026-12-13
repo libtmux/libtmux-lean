@@ -232,9 +232,34 @@ def groupArgs (items : Array (Array String)) : Except Error (Array String) := do
     result := result ++ (← Command.argv item)
   return result
 
+/-- Match the entire native diagnostic to a requested ID or session slot.
+A number alone only identifies a window within the source session. -/
+private def namesMissing (text id : String) : Bool :=
+  if id.startsWith "%" then text == s!"can't find pane: {id}\n"
+  else if id.startsWith "@" then text == s!"can't find window: {id}\n"
+  else
+    match id.splitOn ":" with
+    | [session, slot] =>
+      text == s!"can't find session: {session}\n" || text == s!"can't find window: {slot}\n"
+    | _ => text == s!"can't find session: {id}\n"
+
+/-- With two possible targets, keep an ambiguous diagnostic as a command failure.
+For a single target, retain the native missing-object variants across releases. -/
+private def missingTarget (text source : String) (destination : Option String) : Option String :=
+  match destination with
+  | some other =>
+    if namesMissing text source then some source
+    else if namesMissing text other then some other
+    else none
+  | none =>
+    if text.startsWith "can't find " || text.startsWith "no such " ||
+        text.startsWith "no sessions" then some source
+    else none
+
 /-- Run prevalidated native items with a shared status. -/
 def execute (c : Connection) (b : Budget) (items : Array (Array String))
-    (effect : Bool) (target : Option String := none) : TmuxIO ByteArray := do
+    (effect : Bool) (target : Option String := none) (destination : Option String := none) :
+    TmuxIO ByteArray := do
   let checked ← TmuxIO.ofExcept (items.mapM (fun item => Native.prepare c.daemon.version item))
   let argv ← TmuxIO.ofExcept (groupArgs checked)
   let verb := argv[0]?.getD "tmux"
@@ -242,9 +267,7 @@ def execute (c : Connection) (b : Budget) (items : Array (Array String))
     let reply ← try run exe (flags ++ argv) verb b effect catch e => throw (annotate c target e)
     if reply.status != 0 then
       let text := (String.fromUTF8? reply.stderr).getD ""
-      if let some id := target then
-        if text.startsWith "can't find " || text.startsWith "no such " ||
-            text.startsWith "no sessions" then throw (.stale id)
+      if let some id := target.bind (missingTarget text · destination) then throw (.stale id)
       let f := evidence c target {
         command := verb, stage := .response,
         exitCode := some reply.status, stderr := reply.stderr }

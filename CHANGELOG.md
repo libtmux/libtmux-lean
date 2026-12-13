@@ -68,6 +68,14 @@ before starting a client. A native empty write can leave the previous
 buffer available for the next paste. To clear a name, use
 [`deleteBuffer` on tmux 3.4 or newer](docs/commands.md#choose-the-scope). (#20)
 
+#### Identify the missing end of a move or link
+
+When a destination disappears, `movePane`, `linkWindow` and `moveWindow`
+now report its ID in `Error.stale`. The source can still be used.
+If tmux leaves the cause ambiguous, inspect the
+[command failure](docs/commands.md#choose-the-scope) and refresh the
+snapshot. (#21)
+
 ### Documentation
 
 #### Check the guides and their examples

@@ -86,7 +86,7 @@ def linkWindow (c : Connection) (window : WindowRef) (session : SessionRef) (ind
   checkRef c window
   checkRef c session
   let _ ← execute c b #[#["link-window", "-d", "-s", window.id.render,
-    "-t", s!"{session.id}:{index}"]] true (some window.id.render)
+    "-t", s!"{session.id}:{index}"]] true (some window.id.render) (some session.id.render)
 
 /--
 Send one literal title change using a {name}`PaneRef`. Empty titles on 3.7 and

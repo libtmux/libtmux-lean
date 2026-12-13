@@ -92,6 +92,14 @@ The [build instructions](docs/libtmux.org.md) show how to check the Lake
 revision, source links and example together. Pull request builds leave
 publication disabled. (#13)
 
+#### Follow each link to the right declaration
+
+The [cleanup guide](docs/cancel.md) links to `ScopeReport.result`.
+The [control guide](docs/control.md) links to `Control.Report.result`.
+Each name now leads to the signature for the operation the example uses.
+The saved query examples also check that every predicate still selects
+the intended rows. (#15)
+
 ### Tests
 
 #### Run the package checks with Lean

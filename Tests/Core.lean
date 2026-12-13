@@ -76,11 +76,14 @@ private def graph : Suite Unit := do
   check (one.one? matches .ok (some _)) "optional singleton"
   check (s.panes.one matches .error (.many 2)) "multiple"
   check (s.panes.one? matches .error ⟨2⟩) "optional multiple"
-  check (Snapshot.ofListings { fixture with panes := fixture.panes.pop }).toOption.isNone "lost link"
-  check (Snapshot.ofListings { fixture with windows := fixture.windows.pop }).toOption.isNone "bad slot"
+  check (Snapshot.ofListings { fixture with panes := fixture.panes.pop }).toOption.isNone
+    "lost link"
+  check (Snapshot.ofListings { fixture with windows := fixture.windows.pop }).toOption.isNone
+    "bad slot"
   let conflict := fixture.panes.map fun o =>
     if o.link.index == 2 then { o with pane := { o.pane with width := 5 } } else o
-  check (Snapshot.ofListings { fixture with panes := conflict }).toOption.isNone "conflicting duplicates"
+  check (Snapshot.ofListings { fixture with panes := conflict }).toOption.isNone
+    "conflicting duplicates"
 
 /-- Exercise pure contracts and negative cases. -/
 public def core : Suite Unit := do
@@ -91,5 +94,19 @@ public def core : Suite Unit := do
   check (Command.argv #["arg\x00tail"]).toOption.isNone "NUL"
   check (Command.escape "end;" == "end\\;") "literal semicolon"
   check (Program.program "/bin/cat" #[]).words.toOption.isNone "ambiguous argv"
+  check (Cells.checked 0).toOption.isNone "zero cell count"
+  for n in [0, 1, 40, 99, 100, 1000] do
+    check ((Percent.checked n).isOk == (n > 0 && n < 100)) "split percentage"
+  for arg in ["", "bad\\", "a\tb", "\"bad", "a b", "\\400", "\\8", "\\z", "'a'b'"] do
+    check (!(Protocol.argument arg.toUTF8).isOk) s!"bad argument {repr arg}"
+  for cmd in [#[], #[""], #["s"], #["set-"], #["-C", "attach-session"],
+      #["source-file", "/dev/null"], #["lsp", "-F"], #["lsp", "-z"],
+      #["if", "-F", "1", "select-layout"], #["select-layout", "not a layout"]] do
+    check (!(Internal.Native.prepare (.stable 8) cmd true).isOk) "unreviewed raw command"
+  let lower ← must (Internal.Native.prepare .minimum #["pasteb", "-db", "exact"] true)
+  check (lower[0]? == some "paste-buffer") "named paste-and-delete on 3.3a"
+  let progress ← must (Command.splitPane ⟨0⟩ { size := .percent (Percent.ofNat 40 (by decide)) })
+  check (progress.words.contains "-l" && progress.words.contains "40%" &&
+    !progress.words.contains "-p") "portable split encoding"
 
 end Tests

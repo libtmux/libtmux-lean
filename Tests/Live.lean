@@ -103,6 +103,20 @@ public def external (mode path client release : String) : Suite Unit := do
   let result ← TmuxIO.run <| withConnection opts fun c => do
     expect (toString c.daemon.version == release) "daemon version inferred from client"
     if mode == "identity" then return c.daemon.pid
+    let bytes := (← c.raw #["list-panes", "-F", "#{n:@invalid}:#{@invalid},"]).stdout
+    let v := c.daemon.version
+    if v.atLeast (.stable 4) && !v.atLeast (.stable 6) then
+      expect (!(Protocol.decode #["raw"] bytes).isOk) "accepted transformed raw bytes"
+    else
+      let frames ← TmuxIO.ofExcept ((Protocol.decode #["raw"] bytes).mapError Error.decode)
+      let field := frames[0]?.bind (·[0]?)
+      expect (field.map (·.bytes.data) == some #[255, 128]) "lost original bytes"
+    expect (!((Format.paneTitle.decode bytes).isOk)) "accepted malformed text"
+    if v.atLeast (.stable 7) then
+      let escaped := (← c.raw #["list-panes", "-F", "#{q/a:@invalid}"]).stdout
+      let encoded ← TmuxIO.ofExcept (Internal.printed escaped)
+      let octets ← TmuxIO.ofExcept (Protocol.argument encoded)
+      expect (octets.data == #[255, 128]) "lost native octal bytes"
     let graph ← c.snapshot
     let ref ← c.paneRef graph ⟨0⟩
     c.setPaneTitle ref "original-only"

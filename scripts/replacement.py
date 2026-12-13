@@ -83,6 +83,7 @@ def witness(directory, newer):
 
     with server(exe, directory / "a") as a:
         os.link(directory / "a", address)
+        a("set-option", "-g", "@invalid", b"\xff\x80")
         for scope in (["-g"], ["-t", "$0"]):
             a("set-hook", *scope, "after-display-message", "set-option -g @fired yes")
             check("old" if unsupported else "identity")

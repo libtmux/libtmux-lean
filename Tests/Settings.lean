@@ -1,0 +1,117 @@
+module
+
+public import Tests.Scenario
+
+/-! Verify scope, inheritance and rollback boundaries on private daemons. -/
+
+open Tmux
+namespace Tests
+
+private def names (c : Connection) : TmuxIO (List String) := do
+  let output ← c.raw #["list-buffers", "-F", "#{buffer_name}"]
+  let some text := String.fromUTF8? output.stdout | throw (.protocol "buffer names")
+  return (text.splitOn "\n").filter (!·.isEmpty)
+
+private def buffers (c : Connection) : Scenario Unit := do
+  let p ← initialPane c
+  c.setBuffer "sentinel" "keep"
+  if c.supports .deleteNamed then
+    verify ((← (c.deleteBuffer "absent").toBaseIO) matches .error (.command ..))
+      "missing delete"
+    verify ((← names c) == ["sentinel"]) "deleted the wrong buffer"
+    verify ((← (c.renameBuffer "absent" "other").toBaseIO) matches .error (.command ..))
+      "missing rename"
+    verify ((← names c) == ["sentinel"]) "renamed the wrong buffer"
+    c.renameBuffer "sentinel" "updated"
+    verify ((← names c) == ["updated"]) "named rename"
+    c.deleteBuffer "updated"
+    verify ((← names c).isEmpty) "named delete"
+    c.setBuffer "sentinel" "keep"
+    c.pasteText p "pasted"
+    let _ ← c.waitForText p "pasted"
+    verify ((← names c) == ["sentinel"]) "temporary buffer cleanup"
+    let doomed ← c.splitPane p { command := cat }
+    c.killPane doomed
+    let failed ← c.pasteTextReport doomed "never"
+    verify (failed.cleanup.isEmpty && !failed.body.isOk) "aborted paste cleanup"
+    verify ((← names c) == ["sentinel"]) "temporary buffer leaked after failure"
+  else
+    refused c (c.deleteBuffer "absent") "buffer-delete-named"
+    refused c (c.renameBuffer "absent" "other") "buffer-rename"
+    refused c (c.pasteText p "never") "buffer-delete-named"
+    refused c (c.raw #["deleteb", "-babsent"]) "buffer-delete-named"
+    refused c (c.raw #["setb", "-babsent", "-nother"]) "buffer-rename"
+    refused c (c.rawBatch #[#["setb", "-b", "created", "bad"],
+      #["delete-b", "-babsent"]]) "buffer-delete-named"
+    verify ((← names c) == ["sentinel"]) "preflight after staging"
+  c.pasteBuffer p "sentinel" true
+  let _ ← c.waitForText p "keep"
+  verify ((← names c).isEmpty) "explicit named paste and delete"
+
+private def settings (c : Connection) : Scenario Unit := do
+  let s ← c.snapshot
+  let session ← c.sessionRef s ⟨0⟩
+  let w ← c.windowRef s ⟨0⟩
+  let p ← c.paneRef s ⟨0⟩
+  let user := "@lean"
+  c.setOption .globalSession user "inherited"
+  verify ((← c.getOption (.session session) user) == none) "absent local"
+  verify ((← c.getOption (.session session) user true) == some "inherited") "inheritance"
+  c.setOption (.session session) user ""
+  verify ((← c.getOption (.session session) user) == some "") "local empty"
+  c.setOption (.session session) user "-a"
+  c.setOption (.session session) user "b;" true
+  verify ((← c.getOption (.session session) user) == some "-ab;") "append literal"
+  c.unsetOption (.session session) user
+  verify ((← c.getOption (.session session) user true) == some "inherited") "restored inheritance"
+  c.setOption .globalWindow user "global"
+  c.setOption (.window w) user "local"
+  verify ((← c.getOption (.window w) user) == some "local") "local window option"
+  verify ((← c.getOption .globalWindow user) == some "global") "global window option"
+  let second ← c.splitPane p { command := cat }
+  for border in ["pane-border-style", "pane-active-border-style"] do
+    let before ← c.getOption (.window w) border true
+    if c.supports .paneBorder then
+      c.setOption (.pane p) border "fg=red"
+      verify ((← c.getOption (.pane p) border) == some "fg=red") "pane style"
+      verify ((← c.getOption (.pane second) border true) == before) "sibling style"
+      c.unsetOption (.pane p) border
+    else
+      refused c (c.setOption (.pane p) border "fg=red") "pane-border-style-per-pane"
+      refused c (c.raw #["set", "-pt%0", border, "fg=red"]) "pane-border-style-per-pane"
+    verify ((← c.getOption (.window w) border true) == before) "window default changed"
+
+private def hooks (c : Connection) : Scenario Unit := do
+  let s ← c.snapshot
+  let session ← c.sessionRef s ⟨0⟩
+  let p ← c.paneRef s ⟨0⟩
+  let other ← c.splitPane p { command := cat }
+  let key := "@fired"
+  let event := Hook.afterSelectPane
+  let scope := HookScope.session session
+  c.setHook .global event "set-option -g @fired inherited" (.slot 21)
+  verify ((← c.getHooks scope event).isNone) "unexpected local hook"
+  c.selectPane other
+  verify ((← c.getOption .globalSession key) == some "inherited") "inherited hook invocation"
+  c.setHook scope event "set-option -ag @fired b" (.slot 21)
+  c.setHook scope event "set-option -g @fired a" .append
+  let localHooks ← c.getHooks scope event
+  verify (localHooks.map (·.map (·.index)) == some #[0, 21]) "sparse hook indices"
+  c.invokeHook session event
+  verify ((← c.getOption .globalSession key) == some "ab") "sparse invocation order"
+  c.unsetHook scope event (some 0)
+  let single ← c.getHooks scope event
+  verify (single.map (·.map (·.index)) == some #[21]) "unset removed a different index"
+  c.unsetHook scope event (some 21)
+  verify ((← c.getHooks scope event) == some #[]) "local empty hook array"
+  c.unsetHook scope event
+  c.invokeHook session event
+  verify ((← c.getOption .globalSession key) == some "inherited") "restored inherited hook"
+
+/-- Scoped options, sparse hooks, exact buffer operations and safe staging. -/
+public def runSettings : Suite Unit := do
+  scenario settings
+  scenario hooks
+  scenario buffers
+
+end Tests

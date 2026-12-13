@@ -15,6 +15,8 @@ offline.
 -/
 private def cases : List (String × Except Error Unit) := [
   ("floor", literal (.stable 3) #["new", "-d"]),
+  ("control-mode", Version.require (.stable 6) .control),
+  ("control-pane-off", Version.require (.stable 6) .controlPaneOff),
   ("buffer-delete-named", literal .minimum #["delete-b", "-bmissing"]),
   ("buffer-rename", literal .minimum #["setb", "-bmissing", "-n", "next"]),
   ("layout-without-checksum", literal .minimum #["selectl", "-t@0", "80x24,0,0,0"]),

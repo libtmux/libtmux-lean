@@ -55,3 +55,10 @@ lists the commands and the files and processes they create. (#7)
 Run `lean --run scripts/Check.lean` from the checkout to check the package.
 The [contributor guide](.github/CONTRIBUTING.md) also shows how to test
 a fresh installation and catch a process left behind by a live test. (#5)
+
+#### Check both supported tmux endpoints
+
+Routine CI runs the installed examples on tmux 3.3a and 3.8a and checks
+the package without tmux. Use the
+[compatibility table](docs/compatibility.md#qualify-the-library) to
+select extra releases when testing a version-specific change. (#18)

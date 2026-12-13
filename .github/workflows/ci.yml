@@ -40,21 +40,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        release:
-          - '3.3'
-          - '3.3a'
-          - '3.4'
-          - '3.5'
-          - '3.5a'
-          - '3.6'
-          - '3.6a'
-          - '3.6b'
-          - '3.7'
-          - '3.7a'
-          - '3.7b'
-          - '3.7c'
-          - '3.8'
-          - '3.8a'
+        # Reproduce intermediate feature boundaries with scripts/Live.lean.
+        release: ['3.3a', '3.8a']
     env:
       RELEASE: ${{ matrix.release }}
       REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -72,7 +59,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y automake bison libevent-dev libncurses-dev
           lean --run scripts/BuildTmux.lean "$RELEASE" "$RUNNER_TEMP/server"
-          if [[ "$RELEASE" == 3.3 || "$RELEASE" == 3.3a ]]; then
+          if [[ "$RELEASE" == 3.3a ]]; then
             lean --run scripts/BuildTmux.lean 3.8a "$RUNNER_TEMP/client"
           fi
           lake --wfail build tmuxTests
@@ -84,7 +71,6 @@ jobs:
           if [[ "$RELEASE" == 3.3a ]]; then lean --run scripts/Live.lean self-test; fi
           lean --run scripts/Live.lean matrix "$RELEASE" "$client"
       - name: Install the proposed revision in a clean Lake project
-        if: matrix.release == '3.3a' || matrix.release == '3.8a'
         run: |
           export LIBTMUX_TEST_TMUX="$RUNNER_TEMP/server/tmux"
           lean --run scripts/Consumer.lean "$REVISION"

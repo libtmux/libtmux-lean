@@ -140,10 +140,13 @@ Check a full cell against an exact release. Substitute your own path.
 $ LIBTMUX_TEST_TMUX=/tmp/tmux-3.3a/tmux lean --run scripts/Live.lean matrix 3.3a
 ```
 
-For the negative 3.3 cell, also pass the absolute path of a 3.8a executable
-as the second argument. CI builds each tag at the commit in
-[the release list](../scripts/tmux-versions.txt). To verify a pushed commit
-in a new Lake project, pass its full Git revision.
+[CI](workflows/ci.yml) runs live checks on 3.3a and 3.8a. Use the
+[compatibility table](../docs/compatibility.md#qualify-the-library) to
+choose additional [pinned releases](../scripts/tmux-versions.txt) for a
+change to a feature boundary. To test refusal on 3.3, pass the absolute
+path of a 3.8a client after the daemon release.
+
+To verify a pushed commit in a new Lake project, pass its full Git revision.
 
 ```console
 $ lean --run scripts/Consumer.lean "$(git rev-parse HEAD)"

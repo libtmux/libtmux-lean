@@ -172,8 +172,10 @@ $ LIBTMUX_TEST_TMUX=/tmp/tmux-3.3a/tmux lean --run scripts/Live.lean matrix 3.3a
 The matrix runs [Replacement.lean](Replacement.lean) under the supervisor.
 A separate owner observes a borrowed daemon and a replacement with reused
 IDs. Pass a second executable after the release to test the newer client
-against an older daemon. CI does this for 3.3 and 3.3a with a 3.8a client.
-The 3.3 cell requires refusal.
+against an older daemon. CI checks 3.3a and 3.8a and runs the 3.8a client
+against the 3.3a daemon. Use the same command with other pinned versions
+to [check a feature boundary](../docs/compatibility.md#qualify-the-library).
+For the 3.3 refusal case, supply the 3.8a client as the second executable.
 
 ## Check a consumer
 

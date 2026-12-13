@@ -129,8 +129,11 @@ the returned ID and read a new snapshot to see the server's spelling.
 ## Choose the scope
 
 - [`linkRef`](../Tmux/Operations.lean) binds a session, slot and expected
-  window. `unlinkWindow` checks that slot again. `killWindow` removes every link
-  to the window.
+  window. `unlinkWindow` and `moveWindow` check all three before acting.
+  If window `7-edit` moves from slot 7 to 12, the old reference returns
+  `Error.stale` even though tmux can still match `7` by name. Take a fresh
+  snapshot and resolve the new link. `killWindow` removes every link to
+  the window.
 - When `movePane`, `moveWindow` or `linkWindow` fails, `Error.stale` identifies
   the missing source or destination. If tmux cannot identify either one, inspect
   the [command failure](../Tmux/Error.lean) and acquire a new snapshot.

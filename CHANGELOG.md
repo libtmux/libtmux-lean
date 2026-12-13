@@ -31,3 +31,11 @@ Split a pane, send literal text and press Enter as separate operations.
 If a later send fails, `Plan.run` keeps the ID from a successful split.
 The [command guide](docs/commands.md) shows how to inspect the result
 before deciding what to do next. (#4)
+
+### Tests
+
+#### Run the package checks with Lean
+
+Run `lean --run scripts/Check.lean` from the checkout to check the package.
+The [contributor guide](.github/CONTRIBUTING.md) also shows how to test
+a fresh installation and catch a process left behind by a live test. (#5)

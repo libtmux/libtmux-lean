@@ -26,7 +26,7 @@ $ lake build
 ```
 
 ```console
-$ python3 scripts/live.py -- lake env lean --run Examples/First.lean
+$ lean --run scripts/Live.lean -- lake env lean --run Examples/First.lean
 ```
 
 ```lean

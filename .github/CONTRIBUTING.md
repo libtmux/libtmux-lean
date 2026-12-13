@@ -2,7 +2,9 @@
 
 Build the `libtmux` package with Lean and its bundled build tool, Lake.
 The default target builds `Tmux`. The offline suite exercises `Tmux.Pure`.
-Live tests use Linux, stable tmux 3.3a or later, and Python 3.12 or later.
+Live tests use Linux, stable tmux 3.3a or later, `cc`, Linux headers,
+GNU coreutils and `which`. The scripts under [`scripts/`](../scripts)
+run separately from the Lake library.
 
 ## Set up Lean
 
@@ -90,12 +92,12 @@ template would also create an executable. The only executable here is the
 The [workflow](workflows/ci.yml) compares both version pins,
 checks the relative `CLAUDE.md` link and regenerates the manifest on Linux.
 It uses [Lean Action][action] for toolchain setup, then builds, lints and
-checks the public import. Run [the same package checks](../scripts/check.sh)
+checks the public import. Run [the same package checks](../scripts/Check.lean)
 locally. These include explicit per-module linting, `lake test`, a failing
 assertion and expected diagnostics for missing documentation and wrong IDs.
 
 ```console
-$ bash scripts/check.sh
+$ lean --run scripts/Check.lean
 ```
 
 For live tests, build the driver first.
@@ -107,13 +109,28 @@ $ lake --wfail build tmuxTests
 Run the live suite with the tmux on `PATH`.
 
 ```console
-$ python3 scripts/live.py
+$ lean --run scripts/Live.lean
+```
+
+The runner compiles a [Linux supervisor](../scripts/Supervisor.lean) in
+a temporary directory with the pinned Lean toolchain. Test the supervisor
+itself with a leaked file, an orphaned child and a failed command.
+
+```console
+$ lean --run scripts/Live.lean self-test
+```
+
+To build one release in a new directory, install Automake, Bison and
+the development files for libevent and ncurses, then run the build script.
+
+```console
+$ lean --run scripts/BuildTmux.lean 3.3a /tmp/tmux-3.3a
 ```
 
 Check a full cell against an exact release. Substitute your own path.
 
 ```console
-$ LIBTMUX_TEST_TMUX=/opt/tmux/3.3a/tmux bash scripts/matrix.sh 3.3a
+$ LIBTMUX_TEST_TMUX=/tmp/tmux-3.3a/tmux lean --run scripts/Live.lean matrix 3.3a
 ```
 
 For the negative 3.3 cell, also pass the absolute path of a 3.8a executable
@@ -122,7 +139,7 @@ as the second argument. CI builds each tag at the commit in
 in a new Lake project, pass its full Git revision.
 
 ```console
-$ bash scripts/consumer.sh "$(git rev-parse HEAD)"
+$ lean --run scripts/Consumer.lean "$(git rev-parse HEAD)"
 ```
 
 The [Batteries package][batteries] and [Aesop workflow][aesop] show how
@@ -151,7 +168,7 @@ Use a fresh directory with mode `0700` and pass a private socket path
 with `-S`. If a test needs default or named sockets, set `TMUX_TMPDIR` and
 `LIBTMUX_TEST_SANDBOX` to that directory. Before starting or stopping
 the server, check that both values are nonempty and match the directory
-the fixture owns. The [harness](../scripts/live.py) uses only `-S` and also
+the fixture owns. The [harness](../scripts/Live.lean) uses only `-S` and also
 sets the pair to an owned directory. It reaps orphaned descendants, checks
 for surviving processes and requires an empty sandbox on return.
 

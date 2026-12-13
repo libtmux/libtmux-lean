@@ -15,7 +15,7 @@ panes at least 100 cells wide. From a built checkout on Linux with tmux
 3.3a or later, run the example on a private socket.
 
 ```console
-$ python3 scripts/live.py -- lake env lean --run Examples/Query.lean
+$ lean --run scripts/Live.lean -- lake env lean --run Examples/Query.lean
 ```
 
 The first `fetch` returns one pane. The caller passes `rows.snapshot` and

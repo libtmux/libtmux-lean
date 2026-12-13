@@ -5,7 +5,7 @@ with stable tmux 3.3a or later. The script selects a private socket and
 an explicit executable. The example owns the daemon.
 
 ```console
-$ python3 scripts/live.py -- lake env lean --run Examples/Commands.lean
+$ lean --run scripts/Live.lean -- lake env lean --run Examples/Commands.lean
 ```
 
 The example creates a right pane with `-l 40%`, sends `-status;` as one

@@ -1,0 +1,116 @@
+/-! One Linux test tree. Compile with `scripts/Live.lean` to use the three calls that
+Lean's process API does not expose. Keep all direct and adopted children in scope. -/
+
+open System
+
+@[extern c inline "prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)"]
+private opaque supervise : BaseIO Int32
+
+-- -1 means there are no children. Retry a signal interruption before reporting an error.
+@[extern c inline "({ int p; do p = waitpid(-1, NULL, WNOHANG); \
+  while (p < 0 && errno == EINTR); p < 0 && errno != ECHILD ? -2 : p; })"]
+private opaque waitChild : BaseIO Int32
+
+@[extern c inline "kill(#1, SIGKILL)"]
+private opaque stop (pid : Int32) : BaseIO Int32
+
+private def living : IO (Array Int32) := do
+  repeat
+    let rc ← waitChild
+    if rc == -1 then return #[]
+    if rc == 0 then break
+    if rc < -1 then throw (IO.userError "waitpid failed")
+  let mut pids := #[]
+  let tasks : FilePath := "/proc/self/task"
+  for task in ← tasks.readDir do
+    let children := task.path / "children"
+    try
+      for token in (← IO.FS.readFile children).trimAscii.toString.splitOn " " do
+        if let some pid := token.toNat? then
+          if pid > 1 && pid < 2147483648 then pids := pids.push pid.toInt32
+    catch e =>
+      if ← children.pathExists then throw e
+  if pids.isEmpty && (← waitChild) != -1 then
+    throw (IO.userError "unable to enumerate test children")
+  return pids
+
+private def reap : IO Unit := do
+  let deadline := (← IO.monoMsNow) + 2000
+  repeat
+    if (← living).isEmpty then return
+    if (← IO.monoMsNow) ≥ deadline then break
+    IO.sleep 20
+  let leaked ← living
+  if leaked.isEmpty then return
+  repeat
+    let pids ← living
+    if pids.isEmpty || (← IO.monoMsNow) ≥ deadline + 2000 then break
+    -- The supervisor has no concurrent waiter. A child in this list still owns its PID.
+    for pid in pids do discard (stop pid)
+    IO.sleep 20
+  throw (IO.userError s!"surviving processes {leaked}, after cleanup {← living}")
+
+private def clean : Array (String × Option String) :=
+  #["TMUX", "TMUX_PANE", "LIBTMUX_SOCKET", "LIBTMUX_SOCKET_PATH", "LIBTMUX_SOCKET_NAME",
+    "LIBTMUX_TEST_TMUX", "TMUX_TMPDIR", "LIBTMUX_TEST_SANDBOX"].map (·, none)
+
+private def get (cmd : String) (args : Array String) : IO String := do
+  return (← IO.Process.run { cmd, args, env := clean }).trimAscii.toString
+
+private def check (root : FilePath) (expected : Option String) (seconds : Nat)
+    (command : List String) : IO Unit := do
+  let name := ((← IO.getEnv "LIBTMUX_TEST_TMUX").getD "").trimAscii.toString
+  let path ← get "which" #[if name.isEmpty then "tmux" else name]
+  let bin := (← IO.FS.realPath path).toString
+  let sandbox := root / "tmp"
+  let tmp := sandbox.toString
+  discard (get "mkdir" #["-m", "700", tmp])
+  let user ← get "id" #["-u"]
+  for dir in [root.toString, tmp] do
+    unless (← get "stat" #["-c", "%u:%a", dir]) == user ++ ":700" do
+      throw (IO.userError "expected a private, owned directory")
+  discard (get "ln" #["-s", bin, (root / "tmux").toString])
+  let path := root.toString ++ ":" ++ ((← IO.getEnv "PATH").getD "/usr/bin:/bin")
+  let env := clean ++ #[("PATH", some path), ("TMPDIR", some tmp), ("TMUX_TMPDIR", some tmp),
+    ("LIBTMUX_TEST_SANDBOX", some tmp), ("SHELL", some "/bin/sh"), ("LC_ALL", some "C.UTF-8")]
+  let text ← IO.Process.run { cmd := "timeout", args := #["-k", "2", "5", bin, "-V"], env }
+  let ["tmux", release] := text.trimAscii.toString.splitOn " "
+    | throw (IO.userError s!"unexpected release {repr text}")
+  unless text == s!"tmux {release}\n" && !release.isEmpty && expected.getD release == release do
+    throw (IO.userError s!"client {release} does not match {expected}")
+  IO.println s!"Testing {bin} ({release})"
+  (← IO.getStdout).flush
+  let args := if command.isEmpty then
+      [".lake/build/bin/tmuxTests"] ++
+        (if release == "3.3" then ["unsupported"] else ["live", release])
+    else command
+  let child ← IO.Process.spawn {
+    cmd := "timeout", stdin := .null, env
+    args := #["-k", "2", toString seconds] ++ args.toArray }
+  let rc ← child.wait
+  if rc != 0 then throw (IO.userError s!"{args} exited with {rc}")
+
+/-- Run one test under supervision with no inherited socket selectors. -/
+def main (args : List String) : IO Unit := do
+  let (expected, args) := match args with
+    | "--expect" :: version :: rest => (some version, rest)
+    | rest => (none, rest)
+  let (seconds, args) := match args with
+    | "--seconds" :: n :: rest => (n.toNat?.getD 0, rest)
+    | rest => (90, rest)
+  let cmd ← match args with
+    | "--" :: rest => pure rest
+    | [] => pure []
+    | _ => throw (IO.userError "usage: [--expect VERSION] [--seconds N] [-- COMMAND ...]")
+  if seconds == 0 then throw (IO.userError "expected a positive timeout")
+  if (← supervise) != 0 then throw (IO.userError "could not become a child subreaper")
+  let dir : FilePath := ← get "mktemp" #["-d", "/tmp/lt.XXXXXXXX"]
+  try
+    try check dir expected seconds cmd
+    finally
+      reap
+      let tmp := dir / "tmp"
+      if ← tmp.isDir then
+        let left ← tmp.readDir
+        unless left.isEmpty do throw (IO.userError s!"leaked files {left.map (·.fileName)}")
+  finally IO.FS.removeDirAll dir

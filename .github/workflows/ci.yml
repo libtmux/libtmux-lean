@@ -31,7 +31,7 @@ jobs:
         run: |
           if command -v tmux; then sudo apt-get remove -y tmux; fi
           if command -v tmux; then exit 1; fi
-          bash scripts/check.sh
+          lean --run scripts/Check.lean
 
   live:
     name: tmux ${{ matrix.release }}
@@ -71,9 +71,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y automake bison libevent-dev libncurses-dev
-          bash scripts/build-tmux.sh "$RELEASE" "$RUNNER_TEMP/server"
+          lean --run scripts/BuildTmux.lean "$RELEASE" "$RUNNER_TEMP/server"
           if [[ "$RELEASE" == 3.3 || "$RELEASE" == 3.3a ]]; then
-            bash scripts/build-tmux.sh 3.8a "$RUNNER_TEMP/client"
+            lean --run scripts/BuildTmux.lean 3.8a "$RUNNER_TEMP/client"
           fi
           lake --wfail build tmuxTests
       - name: Run isolated live checks
@@ -81,9 +81,10 @@ jobs:
           export LIBTMUX_TEST_TMUX="$RUNNER_TEMP/server/tmux"
           client=""
           if [[ -x "$RUNNER_TEMP/client/tmux" ]]; then client="$RUNNER_TEMP/client/tmux"; fi
-          bash scripts/matrix.sh "$RELEASE" "$client"
+          if [[ "$RELEASE" == 3.3a ]]; then lean --run scripts/Live.lean self-test; fi
+          lean --run scripts/Live.lean matrix "$RELEASE" "$client"
       - name: Install the proposed revision in a clean Lake project
         if: matrix.release == '3.3a' || matrix.release == '3.8a'
         run: |
           export LIBTMUX_TEST_TMUX="$RUNNER_TEMP/server/tmux"
-          bash scripts/consumer.sh "$REVISION"
+          lean --run scripts/Consumer.lean "$REVISION"

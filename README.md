@@ -52,7 +52,8 @@ $ lake --wfail update
 
 ## Count active panes
 
-Replace `Main.lean` with [this program](Examples/First.lean).
+Use the [example for `Main.lean`](Examples/First.lean) in place of the
+starter program.
 [`withPrivateServer`](Tmux/Internal/Engine.lean) starts one private daemon
 and runs `cat` in its initial pane. The library stops that daemon when the
 callback returns or fails. Existing sessions stay separate.
@@ -110,7 +111,8 @@ sessions share its window. Verify that a new read sees the title change
 and handle the error after the pane disappears.
 
 [Save and fetch a query](docs/queries.md) with
-[`Query.panes`](Tmux/Query/Predicate.lean). Import `Tmux.Proofs` for the
+[`Query.panes`](Tmux/Query/Predicate.lean). Import
+[`Tmux.Proofs`](Tmux/Proofs.lean) for the
 [normalization theorem](Tmux/Proofs/Query.lean). You can also
 [prove a selection is a singleton](docs/proofs.md) and check how a
 title with an embedded newline survives decoding.

@@ -62,8 +62,9 @@ After the supervisor's identification line, compare the observed width.
 The borrower uses one qualification client and one listing client for
 `project` after opening the connection. The
 [typed schema](../Tmux/Format.lean) supplies both the field order and the
-decoder. `Prod.mk` builds a pair. `<$>` and `<*>` combine it with the two
-decoders. Lean rejects a combination of fields with different sources.
+decoder. [`Prod.mk`](https://lean-lang.org/doc/reference/4.36.0/Basic-Types/Tuples/#Prod___mk)
+builds a pair. `<$>` and `<*>` combine it with the two decoders. Lean
+rejects a combination of fields with different sources.
 
 ## Decide when you need a graph
 

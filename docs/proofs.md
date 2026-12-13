@@ -115,6 +115,12 @@ models shell evaluation, the full tmux command parser or command success.
 
 Run the [axiom audit](../scripts/README.md#check-the-package-offline) to list the
 dependencies of the main laws and scan every theorem in the library.
-The only permitted axioms are `propext`, `Classical.choice` and
-`Quot.sound`. The offline suite also feeds the audit a deliberately
-admitted proof and checks that it fails for the expected reason.
+The audit permits three axioms. [`propext`](https://lean-lang.org/doc/reference/4.36.0/The-Type-System/Propositions/#propext)
+identifies equivalent propositions.
+[`Classical.choice`](https://lean-lang.org/doc/reference/4.36.0/Axioms/#standard-axioms)
+selects an element of a nonempty type.
+[`Quot.sound`](https://lean-lang.org/doc/reference/4.36.0/The-Type-System/Quotients/#Quot___sound)
+identifies related elements in a quotient.
+
+The offline suite also feeds the audit a deliberately admitted proof and
+checks that it fails for the expected reason.

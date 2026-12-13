@@ -40,7 +40,7 @@ the library while development continues.
 [[require]]
 name = "libtmux"
 git = "https://github.com/libtmux/libtmux-lean.git"
-rev = "4a6b506ae5097c1ea8dd51bf1d3f0598d22be30c"
+rev = "9b91c6d20471f72d99e8a028f59bd9ffcd269249"
 ```
 
 Resolve the revision. Commit `lean-toolchain` and `lake-manifest.json`

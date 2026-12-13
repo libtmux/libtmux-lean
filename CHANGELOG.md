@@ -32,6 +32,13 @@ If a later send fails, `Plan.run` keeps the ID from a successful split.
 The [command guide](docs/commands.md) shows how to inspect the result
 before deciding what to do next. (#4)
 
+#### Restore a checked window layout
+
+Save a layout and check that each pane still belongs in its slot before
+restoring the window. Inspect floating panes on tmux 3.7 and request modal
+focus on 3.8. The [layout example](Examples/Layout.lean) changes a split
+direction and restores it on a private server. (#6)
+
 ### Tests
 
 #### Run the package checks with Lean

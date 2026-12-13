@@ -55,6 +55,9 @@ one match, set its title once and handle a stale target.
 select captured rows and retain a snapshot for later target resolution.
 Import `Tmux.Proofs` for the local normalization theorem.
 
+[Split and send input](docs/commands.md) covers literal text, explicit keys,
+pane waits, sparse hooks and partial plan failures.
+
 ## Support
 
 This source package is under development. Borrowing an existing server

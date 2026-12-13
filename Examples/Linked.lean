@@ -23,6 +23,7 @@ private def labelPane (c : Connection) : TmuxIO Unit := do
   requireThat ((before.sessionsContaining row.id).size == 2) "missing link"
 
   c.setPaneTitle target "wide"
+  requireThat ((← c.clientCount) == launches + 2) "expected one probe and one title change"
   let after ← c.snapshot
   requireThat ((after.sessionsContaining row.id).size == 2) "lost link"
   requireThat (selected.first?.map (·.title) == some row.title && row.title != "wide")

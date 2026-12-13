@@ -43,3 +43,4 @@ sed -i '1a import Tmux.Proofs' Main.lean
 lake --wfail build
 python3 "$root/scripts/live.py" -- .lake/build/bin/downstream
 python3 "$root/scripts/live.py" -- lake env lean --run "$repo/Examples/Query.lean"
+python3 "$root/scripts/live.py" -- lake env lean --run "$repo/Examples/Commands.lean"

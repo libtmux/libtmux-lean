@@ -100,6 +100,13 @@ Each name now leads to the signature for the operation the example uses.
 The saved query examples also check that every predicate still selects
 the intended rows. (#15)
 
+#### Run four complete programs from the README
+
+Copy a complete `Main.lean` to [select a pane](README.md#run-an-example),
+fetch a saved query, split and label panes or watch output. Each program
+has its own expected result. The installed example checks run each block
+with the Git dependency shown in the README. (#16)
+
 ### Tests
 
 #### Run the package checks with Lean

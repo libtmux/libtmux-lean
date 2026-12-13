@@ -58,7 +58,7 @@ changed=$(mktemp)
 trap 'rm -f -- "$changed"' EXIT
 sed 's/"handling": "refuse"/"handling": "repair"/' capabilities.json >"$changed"
 negative 'capabilities differ' lake env lean --run scripts/Capabilities.lean --check "$changed"
-python3 scripts/remove-guards.py
+lean --run scripts/RemoveGuards.lean
 lake env lean --stdin -DwarningAsError=true <<'LEAN'
 import Tmux
 #check Tmux.Connection

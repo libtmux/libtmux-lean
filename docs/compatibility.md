@@ -84,10 +84,15 @@ cannot satisfy a wait. The library leaves the owner's hooks intact.
 
 ## Qualify the library
 
-[CI](../.github/workflows/ci.yml) builds a package without tmux and runs
-separate Ubuntu 24.04 x64 jobs against
-[pinned releases](../scripts/tmux-versions.txt). The live job verifies both the
-executable and the connected daemon.
+[CI](../.github/workflows/ci.yml) checks the package without tmux. Its two
+live jobs on Ubuntu 24.04 x64 cover the oldest supported release, 3.3a,
+and the newest pinned release, 3.8a. Each verifies the executable and the
+daemon and installs the proposed revision in a new Lake project.
+
+Use the [release runner](../scripts/README.md#reproduce-one-release-job)
+for the other [pinned releases](../scripts/tmux-versions.txt). When a
+change affects a version boundary, check the specific cases below.
+Passing both CI jobs alone cannot establish behavior between them.
 
 | Exact tmux releases | Cases at the boundary |
 | --- | --- |

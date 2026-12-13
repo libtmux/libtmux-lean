@@ -74,6 +74,31 @@ private def literalNames (c : Connection) : Scenario Unit := do
   verify ((← c.snapshot).windows.any fun win => win.id == w.id && win.name == "raw-main")
     "explicit FORMAT on a literal native command changed"
 
+/--
+tmux can resolve a vacant index as a window name or name prefix. The window ID
+still matches after a move within the session, so also check the observed slot.
+-/
+private def vacantSlot (c : Connection) : Scenario Unit := do
+  let s ← c.snapshot
+  let base ← c.windowRef s ⟨0⟩
+  let guest ← c.createSession { name := "guest", command := cat }
+  c.linkWindow base guest 7
+  let original ← slot c guest.id 7
+  c.moveWindow original guest 12
+  let expected := s!"{guest.id}:7"
+  for name in ["7", "7-edit"] do
+    c.renameWindow base name
+    let before ← c.snapshot
+    stale "unlink by numeric name" expected (c.unlinkWindow original)
+    stale "move by numeric name" expected (c.moveWindow original guest 20)
+    let after ← c.snapshot
+    verify (after.windowLinks.toArray == before.windowLinks.toArray)
+      "a stale index changed a live placement"
+  let current ← slot c guest.id 12
+  c.unlinkWindow current
+  verify ((← c.snapshot).windowsLinkedTo guest.id |>.none (·.id == base.id))
+    "the refreshed placement was not removed"
+
 /-- Move and relink physical windows without confusing a changed index with a changed identity. -/
 private def topology (c : Connection) : Scenario Unit := do
   let s ← c.snapshot
@@ -190,6 +215,7 @@ private def plans (c : Connection) : Scenario Unit := do
 /-- Exercise movement, deletion boundaries, plan receipts and exact version workarounds. -/
 public def lifecycle : Suite Unit := do
   scenario topology
+  scenario vacantSlot
   scenario literalNames
   scenario destinations
   scenario breakAndName

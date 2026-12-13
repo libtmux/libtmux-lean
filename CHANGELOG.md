@@ -89,6 +89,14 @@ with a backslash before tmux can overwrite a different name. Use the
 [exact name shown by tmux](docs/commands.md#choose-the-scope) to paste,
 rename or delete an existing buffer. (#24)
 
+#### Leave a moved window in its new slot
+
+If window `7-edit` moves from slot 7 to 12, `moveWindow` and
+`unlinkWindow` now return `Error.stale` for the old link. They leave
+slot 12 alone even when tmux matches the old index by name. Take a
+fresh snapshot and [resolve the current link](docs/commands.md#choose-the-scope)
+before changing it. (#26)
+
 ### Documentation
 
 #### Check the guides and their examples

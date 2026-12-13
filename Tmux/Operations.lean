@@ -74,14 +74,17 @@ def linkRef (c : Connection) (s : Snapshot) (link : WindowLink) : TmuxIO LinkRef
   return ⟨session, window, link.index⟩
 
 /--
-Guard the slot with its expected window ID in tmux's synchronous conditional before changing it.
+Check the session, index and window together in tmux's synchronous conditional.
+A vacant index can resolve to a window name or prefix, even for the same window
+after a move. Checking only the window ID would act on the new placement.
 -/
 private def changeLink (c : Connection) (b : Budget) (link : LinkRef)
     (destination : Option (SessionRef × Nat)) : TmuxIO Unit := do
   checkRef c link.session
   checkRef c link.window
   let source := s!"{link.session.id}:{link.index}"
-  let condition := "#{==:#{window_id}," ++ link.window.id.render ++ "}"
+  let condition := "#{==:#{session_id}:#{window_index}:#{window_id}," ++
+    source ++ ":" ++ link.window.id.render ++ "}"
   -- -F evaluates synchronously. All words in this branch are generated from numeric IDs.
   let change ← match destination with
     | none => pure s!"unlink-window -t '{source}'"
@@ -99,7 +102,8 @@ def unlinkWindow (c : Connection) (link : LinkRef) (options : RequestOptions := 
     TmuxIO Unit := do
   changeLink c (← budget options) link none
 
-/-- Move one checked session slot to an unused destination. -/
+/-- Move one checked session slot to an unused destination. If the source has moved,
+resolve a new {name}`LinkRef` from a fresh snapshot before moving it again. -/
 def moveWindow (c : Connection) (link : LinkRef) (session : SessionRef) (index : Nat)
     (options : RequestOptions := {}) : TmuxIO Unit := do
   changeLink c (← budget options) link (some (session, index))

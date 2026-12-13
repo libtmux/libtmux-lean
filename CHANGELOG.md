@@ -39,6 +39,14 @@ restoring the window. Inspect floating panes on tmux 3.7 and request modal
 focus on 3.8. The [layout example](Examples/Layout.lean) changes a split
 direction and restores it on a private server. (#6)
 
+### Bug fixes
+
+#### Refuse unsupported modal reads before IO
+
+Reading `Format.paneModal` on a daemon older than tmux 3.8 now returns
+`Error.unsupported` before starting a client. A combined projection
+gets the same error even when its other fields are available. (#8)
+
 ### Documentation
 
 #### Check the guides and their examples

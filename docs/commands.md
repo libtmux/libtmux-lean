@@ -115,6 +115,9 @@ any cleanup problems separately.
 - [`linkRef`](../Tmux/Operations.lean) binds a session, slot and expected
   window. `unlinkWindow` checks that slot again. `killWindow` removes every link
   to the window.
+- When `movePane`, `moveWindow` or `linkWindow` fails, `Error.stale` identifies
+  the missing source or destination. If tmux cannot identify either one, inspect
+  the [command failure](../Tmux/Error.lean) and acquire a new snapshot.
 - [`getOption`](../Tmux/Options.lean) returns `none` for a missing local value.
   Set `inheritValue` to include inherited values. An explicitly empty option is
   `some ""`.

@@ -13,6 +13,36 @@ private def slot (c : Connection) (session : SessionId) (index : Nat) : TmuxIO L
   let selected := (graph.windowLinksIn session).filter (·.index == index)
   c.linkRef graph (← TmuxIO.ofExcept (selected.one.mapError Error.selection))
 
+/-- Check the reported identity as well as the error category. The other target is still usable. -/
+private def stale (label expected : String) (action : TmuxIO Unit) : Scenario Unit := do
+  let .error (.stale actual) ← action.toBaseIO | throw (.invalid s!"{label} did not report stale")
+  verify (actual == expected) s!"{label} blamed {actual} instead of {expected}"
+
+/-- Remove one session, then try both directions of each operation across the lost boundary. -/
+private def destinations (c : Connection) : Scenario Unit := do
+  let old ← c.snapshot
+  let owner ← c.sessionRef old ⟨0⟩
+  let w ← c.windowRef old ⟨0⟩
+  let p ← c.paneRef old ⟨0⟩
+  let a ← slot c owner.id 0
+  let peer ← c.createSession { name := "peer", command := cat }
+  let both ← c.snapshot
+  let target ← c.windowRef both ⟨1⟩
+  let q ← c.paneRef both ⟨1⟩
+  let b ← slot c peer.id 0
+  c.killSession peer
+  let before ← c.clientCount
+  stale "move-pane destination" q.id.render (c.movePane p q .right)
+  stale "move-pane source" q.id.render (c.movePane q p .left)
+  stale "link-window destination" peer.id.render (c.linkWindow w peer 11)
+  stale "link-window source" target.id.render (c.linkWindow target owner 12)
+  stale "move-window destination" peer.id.render (c.moveWindow a peer 13)
+  stale "move-window source" s!"{peer.id}:0" (c.moveWindow b owner 14)
+  verify ((← c.clientCount) == before + 12) "a failed lookup launched another command"
+  let after ← c.snapshot
+  verify (after.panes.toArray == old.panes.toArray &&
+    after.windowLinks.toArray == old.windowLinks.toArray) "a surviving target changed"
+
 /-- Move and relink physical windows without confusing a changed index with a changed identity. -/
 private def topology (c : Connection) : Scenario Unit := do
   let s ← c.snapshot
@@ -129,6 +159,7 @@ private def plans (c : Connection) : Scenario Unit := do
 /-- Exercise movement, deletion boundaries, plan receipts and exact version workarounds. -/
 public def lifecycle : Suite Unit := do
   scenario topology
+  scenario destinations
   scenario breakAndName
   scenario plans
 

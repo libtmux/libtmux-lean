@@ -89,7 +89,7 @@ private def changeLink (c : Connection) (b : Budget) (link : LinkRef)
       checkRef c toSession
       pure s!"move-window -d -s '{source}' -t '{toSession.id}:{slot}'"
   let answer ← execute c b #[#["if-shell", "-F", "-t", source, condition, change,
-    "display-message -p moved-slot"]] true (some source)
+    "display-message -p moved-slot"]] true (some source) (destination.map (·.1.id.render))
   if answer == "moved-slot\n".toUTF8 then throw (.stale source)
   unless answer.isEmpty do throw (.protocol "unexpected output while changing a window link")
 
@@ -167,6 +167,7 @@ def movePane (c : Connection) (pane destination : PaneRef) (whereTo : Placement)
   if pane.id == destination.id then throw (.invalid "cannot move a pane beside itself")
   let args := #["move-pane", "-d", "-s", pane.id.render, "-t", destination.id.render]
   let _ ← execute c b #[args ++ whereTo.flags] true (some pane.id.render)
+    (some destination.id.render)
 
 /-- Move a pane into a new window. Exact 3.7 is refused before moving anything. -/
 def breakPane (c : Connection) (pane : PaneRef) (name : Option String := none)

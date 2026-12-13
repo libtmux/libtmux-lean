@@ -48,6 +48,11 @@ negative 'Type mismatch' lake env lean --stdin <<'LEAN'
 import Tmux.Pure
 example (w : Tmux.WindowId) : Tmux.PaneId := w
 LEAN
+negative 'Application type mismatch' lake env lean --stdin <<'LEAN'
+import Tmux.Pure
+#check Tmux.PanePred.textPrefix Tmux.PaneField.width "100"
+LEAN
+lake env lean -DwarningAsError=true scripts/Axioms.lean
 lake env lean --stdin -DwarningAsError=true <<'LEAN'
 import Tmux
 #check Tmux.Connection

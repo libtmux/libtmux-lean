@@ -1,0 +1,119 @@
+module
+
+public import Tests.Core
+
+/-! Saved query fixtures include independent, noncanonical JSON spellings. -/
+
+open Tmux
+namespace Tests
+
+private def document (pred : String) : String :=
+  "{\"model\":\"pane\",\"pred\":" ++ pred ++ ",\"v\":1}"
+
+private def reject (wire : String) : Suite Unit := do
+  match Query.decode wire with
+  | .error (.invalid msg) => check (msg.startsWith "$") "missing error path"
+  | _ => check false s!"expected invalid query {wire.take 70}"
+
+private def invalid : Suite Unit := do
+  for bad in ["", "{}", "[]", "{\"v\":1,\"v\":1}", "{\"v\":1,\"\\u0076\":1}",
+      "{\"v\":1,\"model\":\"pane\",\"pred\":[],\"host\":\"elsewhere\"}",
+      "{\"v\":2,\"model\":\"pane\",\"pred\":[\"links\",\"none\",false]}",
+      "{\"v\":1,\"model\":\"win\",\"pred\":[\"links\",\"none\",false]}",
+      (document "[\"links\",\"none\",false]") ++ "x"] do
+    reject bad
+  let repeated := "{\"v\":1,\"\\u0076\":1,\"model\":\"pane\",\"pred\":[\"links\",\"some\",true]}"
+  let .error (.invalid reason) := Query.decode repeated | throw (IO.userError "duplicate accepted")
+  check (reason.contains "duplicate key") "escaped duplicate diagnosed before object construction"
+  for p in ["[]", "[\"eval\",\"title\",\"x\"]", "[\"textEq\",\"path\",\"a\"]",
+      "[\"textPrefix\",\"width\",\"100\"]", "[\"natAtLeast\",\"width\",true]",
+      "[\"natAtLeast\",\"width\",-1]", "[\"natAtLeast\",\"width\",4294967296]",
+      "[\"natAtLeast\",\"width\",01]", "[\"natAtLeast\",\"width\",1.1]",
+      "[\"boolIs\",\"active\",1]", "[\"links\",\"some\",false,{}]",
+      "[\"clients\",\"exists\",\"x\"]", "[\"textEq\",\"title\",\"\\uDC00\"]",
+      "[\"textEq\",\"title\",\"\\uD800\\u0041\"]", "[\"textEq\",\"title\",\"a\n\"]",
+      "[\"negate\"]", "[\"both\",[\"links\",\"none\",true]]"] do
+    reject (document p)
+  let large := String.ofList (List.replicate 4097 'a')
+  reject (document ("[\"textEq\",\"title\",\"" ++ large ++ "\"]"))
+  reject (String.ofList (List.replicate 65537 ' '))
+  let mut deep := "[\"links\",\"every\",true]"
+  for _ in [:32] do deep := "[\"negate\"," ++ deep ++ "]"
+  reject (document deep)
+  let mut wide := "[\"links\",\"every\",true]"
+  let mut tree := PanePred.links .every true
+  for _ in [:8] do
+    tree := .both tree tree
+    wide := "[\"both\"," ++ wide ++ "," ++ wide ++ "]"
+  reject (document wide)
+  check (Query.panes tree).encode.toOption.isNone "encoder node limit"
+  check (Query.panes (.widthAtLeast 4294967296)).validate.toOption.isNone "encoder range"
+
+private def roundTrips (s : Snapshot) : Suite Unit := do
+  let predicates : List PanePred := [
+    .textEq .title "quote \"\\\t\r\n\x00,🙂", .textPrefix .title "d", .textEq .title "",
+    .natAtLeast .width 100, .natAtLeast .height 24, .boolIs .active true, .boolIs .dead false,
+    .sessions .some "dev", .links .every true, .clients .none "client-",
+    .negate (.negate (.widthAtLeast 0)), .both (.boolIs .active true) (.widthAtLeast 100),
+    .either (.titleStartsWith "log") (.clients .some "tty")]
+  for p in predicates do
+    let encoded ← must (Query.panes p).encode
+    let decoded ← must (Query.decode encoded)
+    check ((← must decoded.encode) == encoded) "v1 round trip"
+    let original := (s.panes.matching p).toArray
+    check ((decoded.evaluate s).toArray == original) "round trip meaning"
+    check ((s.panes.matching p.normalize).toArray == original) "normalization"
+  let q ← must (Query.decode (document " [ \"natAtLeast\", \"width\", 100 ] "))
+  check ((q.evaluate s).one matches .ok { title := "dev", .. }) "independent fixture"
+  let unicode ← must (Query.decode (document "[\"textEq\",\"title\",\"\\ud83d\\ude42\"]"))
+  check ((← must unicode.encode).contains "🙂") "surrogate pair"
+  check (q.explain.launches == 8 && q.explain.maximumLaunches == 16 &&
+    q.explain.remoteSteps.isEmpty && q.explain.fields.contains "pane_title") "acquisition cost"
+
+/-- Check relation semantics, bounds, wire decoding and local interpretation. -/
+public def queries : Suite Unit := do
+  let s ← must (Snapshot.ofListings fixture)
+  invalid
+  roundTrips s
+  let panes := s.panes
+  check ((panes.matching (.sessions .every "guest")).size == 1) "session quantifier"
+  check ((panes.matching (.links .some false)).size == 1) "slot quantifier"
+  check ((panes.matching (.links .none false)).size == 1) "negated slot quantifier"
+  check ((panes.matching (.clients .some "")).isEmpty &&
+    (panes.matching (.clients .every "")).size == 2 &&
+    (panes.matching (.clients .none "")).size == 2) "observed empty relation"
+  let detached : AttachedClient := ⟨"detached", 10, none⟩
+  let linked : AttachedClient := ⟨"tty", 20, some ⟨0⟩⟩
+  let observed ← must (Snapshot.ofListings { fixture with clients := #[detached, linked] })
+  check ((observed.panes.matching (.clients .some "tt")).size == 1) "client relationship"
+  let parent := observed.sessionFor? detached
+  check (!parent.any (·.name != "dev") && !parent.any (·.name == "dev")) "optional absence"
+  check ((observed.sessionFor? linked).any (·.name == "dev")) "present relation"
+
+private def fresh (c : Connection) : TmuxIO Nat := do
+  let start ← c.clientCount
+  let bad := Query.panes (.widthAtLeast 4294967296)
+  let .error (.invalid _) ← (bad.fetch c).toBaseIO | throw (.invalid "query bounds ignored")
+  unless (← c.clientCount) == start do throw (.invalid "invalid request launched a client")
+  let request := Query.panes ((PanePred.widthAtLeast 100).and (.boolIs .active true))
+  let rows ← request.fetch c
+  let row ← TmuxIO.ofExcept (rows.one.mapError Error.selection)
+  let target ← c.paneRef (rows.filter (·.active)).snapshot row.id
+  unless (← c.clientCount) == start + request.explain.launches do
+    throw (.invalid "unexpected fetch cost")
+  let offline ← TmuxIO.ofExcept (Snapshot.ofListings fixture)
+  let .error .wrongConnection ← (c.paneRef offline row.id).toBaseIO
+    | throw (.invalid "offline reference accepted")
+  c.setPaneTitle target "from-query"
+  let after ← c.fetch request
+  unless after.first?.map (·.title) == some "from-query" &&
+      rows.first?.map (·.title) == some row.title && row.title != "from-query" do
+    throw (.invalid "fetch reused or changed a snapshot")
+  return after.size
+
+/-- Run one request twice around a mutation made through its first result. -/
+public def liveQuery : Suite Unit := do
+  let count ← TmuxIO.run (withPrivateServer { command := .program "/bin/cat" #["-u"] } fresh)
+  check (count == 1) "fresh fetch and checked target"
+
+end Tests

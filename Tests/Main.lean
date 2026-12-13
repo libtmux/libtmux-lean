@@ -1,4 +1,4 @@
-import Tests.Core
+import Tests.Query
 import Tests.Process
 import Tests.Live
 
@@ -7,9 +7,9 @@ open Tests
 /-- Native test driver for `lake test`. -/
 def main (args : List String) : IO Unit := do
   let suite : Suite Unit ← match args with
-    | [] => pure core
+    | [] => pure (core *> queries)
     | ["process"] => pure process
-    | ["live", version] => pure (live version)
+    | ["live", version] => pure (live version *> liveQuery)
     | ["borrow", mode, path, exe, release] => pure (external mode path exe release)
     | ["unsupported"] => pure unsupported
     | ["fail"] => pure (check false "deliberate failure")

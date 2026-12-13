@@ -1,6 +1,6 @@
 module
 
-public import Tmux.Format
+public import Tmux.Query
 public import Tmux.Internal.Engine
 
 /-! Explicit acquisition, target resolution and the first structural operations. -/
@@ -31,14 +31,25 @@ private def acquire (c : Connection) (b : Budget) : TmuxIO Snapshot := do
   b.check "snapshot" .response
   return observed c graph start (← IO.monoMsNow)
 
-/-- Acquire sessions, placements, panes and clients. Retry one conflicting graph within the
-original deadline. A successful snapshot can span several different instants. -/
-def snapshot (c : Connection) (options : RequestOptions := {}) : TmuxIO Snapshot := do
-  let b ← budget options
+private def complete (c : Connection) (b : Budget) : TmuxIO Snapshot := do
   try acquire c b catch e =>
     match e with
     | .observation _ => acquire c b
     | _ => throw e
+
+/-- Acquire sessions, placements, panes and clients. Retry one conflicting graph within the
+original deadline. A successful snapshot can span several different instants. -/
+def snapshot (c : Connection) (options : RequestOptions := {}) : TmuxIO Snapshot := do
+  complete c (← budget options)
+
+/-- Check the request before any client launch. Keep the freshly acquired graph with the rows. -/
+def fetch (c : Connection) (request : Query α) (options : RequestOptions := {}) :
+    TmuxIO (Selection α) := do
+  let b ← budget options
+  TmuxIO.ofExcept request.validate
+  let rows := request.evaluate (← complete c b)
+  b.check "query" .response
+  return rows
 
 /-- Create a detached session and retain its returned identity. -/
 def createSession (c : Connection) (opts : SessionOptions) (options : RequestOptions := {}) :
@@ -74,3 +85,11 @@ def killPane (c : Connection) (pane : PaneRef) (options : RequestOptions := {}) 
   let _ ← execute c b #[#["kill-pane", "-t", pane.id.render]] true (some pane.id.render)
 
 end Tmux.Connection
+
+namespace Tmux
+
+/-- Run a reusable request against a connection. Each invocation reads a new snapshot. -/
+def Query.fetch (query : Query α) (c : Connection) (options : RequestOptions := {}) :
+    TmuxIO (Selection α) := c.fetch query options
+
+end Tmux

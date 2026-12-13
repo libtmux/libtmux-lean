@@ -24,3 +24,10 @@ Save a typed pane request, then call `Query.fetch` to read current rows.
 Use `Selection.matching` to apply the same criteria to an earlier snapshot
 without starting tmux. The [query guide](docs/queries.md) covers related
 sessions, request validation and the cost of a fresh read. (#3)
+
+#### Keep the result of a partial command plan
+
+Split a pane, send literal text and press Enter as separate operations.
+If a later send fails, `Plan.run` keeps the ID from a successful split.
+The [command guide](docs/commands.md) shows how to inspect the result
+before deciding what to do next. (#4)

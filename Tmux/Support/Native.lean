@@ -164,6 +164,11 @@ private def requireFlags (v : Version) (verb : String) (p : Parts) (literal : Bo
   | "delete-buffer" => if p.has 'b' then v.require .deleteNamed
   | "set-buffer" =>
     if p.has 'n' then v.require .renameBuffer
+    -- Since 3.7 tmux doubles backslashes on storage. In a rename, -b is a lookup.
+    let dest := if p.has 'n' then 'n' else 'b'
+    if v.atLeast (.stable 7) &&
+        p.values.any (fun (flag, value) => flag == dest && value.contains '\\') then
+      throw (.unsupported "literal buffer name" (toString v))
     -- tmux accepts zero bytes without creating a buffer or replacing the old contents.
     if p.operands == #[""] then throw (.invalid "empty buffer content")
   | "select-layout" =>

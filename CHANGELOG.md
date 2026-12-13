@@ -82,6 +82,13 @@ Use `build-#S` as a [session or window name](docs/commands.md#choose-a-session-o
 and the typed creation and rename calls keep the literal `#S`. Use
 `raw` when you want tmux to expand the session name. (#22)
 
+#### Protect existing paste buffers when a name would change
+
+On tmux 3.7 and later, `setBuffer` and `renameBuffer` reject a destination
+with a backslash before tmux can overwrite a different name. Use the
+[exact name shown by tmux](docs/commands.md#choose-the-scope) to paste,
+rename or delete an existing buffer. (#24)
+
 ### Documentation
 
 #### Check the guides and their examples

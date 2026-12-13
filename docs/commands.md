@@ -140,6 +140,11 @@ the returned ID and read a new snapshot to see the server's spelling.
   starting a client. tmux can accept an empty write and leave the previous text
   in place. To remove that text on tmux 3.4 or newer, call `deleteBuffer` with
   the exact name. Skip the paste when there is nothing to send.
+- On tmux 3.7 and later, choose a destination name without backslashes for
+  `setBuffer` and [`renameBuffer`](../Tmux/Buffers.lean). tmux doubles each
+  backslash when it stores a name, which can overwrite another buffer. These
+  calls return `Error.unsupported` before starting a client. Use the exact
+  name from `list-buffers` when reading, renaming or deleting an existing buffer.
 - [`pasteBuffer`](../Tmux/Buffers.lean) can delete an explicitly named buffer
   after a successful paste on 3.3a. `pasteText` requires 3.4 to clean up a
   temporary buffer even after an aborted paste.

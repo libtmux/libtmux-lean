@@ -1,13 +1,23 @@
 name = "libtmux"
 version = "0.0.0"
-description = "tmux client library for Lean 4 (package scaffold)"
+license = "MIT"
+description = "Typed tmux automation for Lean 4"
 keywords = ["tmux", "terminal", "terminal-automation"]
 homepage = "https://github.com/libtmux/libtmux-lean"
 defaultTargets = ["Tmux"]
 builtinLint = true
+testDriver = "tmuxTests"
 
 [leanOptions]
 linter.missingDocs = true
 
 [[lean_lib]]
 name = "Tmux"
+
+[[lean_lib]]
+name = "Tests"
+globs = ["Tests.+"]
+
+[[lean_exe]]
+name = "tmuxTests"
+root = "Tests.Main"

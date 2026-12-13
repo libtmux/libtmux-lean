@@ -85,6 +85,13 @@ signatures, docstrings and source ranges from Lean. Select the library
 and exporter revisions separately so a link opens the code a reader
 installed. (#12)
 
+#### Review the Lean site from a pull request
+
+Download the guides and API reference from the documentation workflow.
+The [build instructions](docs/libtmux.org.md) show how to check the Lake
+revision, source links and example together. Pull request builds leave
+publication disabled. (#13)
+
 ### Tests
 
 #### Run the package checks with Lean

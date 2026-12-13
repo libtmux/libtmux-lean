@@ -88,9 +88,10 @@ Floating panes may overlap, and their coordinates can be negative.
 encoding, then reads the target again. A changed set of pane IDs or a
 different assignment to pane indices raises a stale-target error.
 
-Use `windowLayout` again after a failure. Other clients can still change
-the window after the identity check. A timeout after submission leaves
-the outcome uncertain. Observe the window before choosing another action.
+Other clients can change the window after the identity check. A timeout
+after submission leaves the outcome uncertain. If the window still exists,
+call [`Connection.windowLayout`](../Tmux/WindowLayout.lean) again and
+inspect the current pane IDs before choosing another action.
 
 Use the native subprocess encoding for restores. Legacy floating layouts
 are read-only. `raw` accepts named layouts and directs custom layouts through

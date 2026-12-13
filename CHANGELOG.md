@@ -135,6 +135,13 @@ fetch a saved query, split and label panes or watch output. Each program
 has its own expected result. The installed example checks run each block
 with the Git dependency shown in the README. (#16)
 
+#### Find the right call for a running server
+
+The guides show how to [choose a tmux binary](docs/projections.md),
+[give a new window a literal name](docs/commands.md#choose-a-session-or-window-name)
+and [check the layout after a failed restore](docs/layouts.md#handle-changes-between-reads).
+Each links to the declaration used in that step. (#25)
+
 ### Tests
 
 #### Run the package checks with Lean

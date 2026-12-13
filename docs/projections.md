@@ -1,10 +1,13 @@
 # Read pane sizes from a running server
 
 Use [`withConnection`](../Tmux/Internal/Engine.lean) when another program
-owns the server. Supply its Unix socket path in `endpoint.path` and, if
-needed, its tmux executable in `executable`. Both the binary and the
-running daemon must be stable tmux 3.3a or later. A missing socket gives
-`Error.absent`. The borrower never starts a replacement daemon.
+owns the server. Supply its Unix socket path in `endpoint.path`. To
+select a particular tmux binary, set
+[`ConnectOptions.executable`](../Tmux/Internal/Engine.lean) to its path.
+
+Both the binary and the running daemon must be stable tmux 3.3a or later.
+A missing socket gives `Error.absent`. The borrower never starts a
+replacement daemon.
 
 ## Combine fields from one pane listing
 

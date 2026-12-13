@@ -112,9 +112,13 @@ any cleanup problems separately.
 
 ## Choose a session or window name
 
-Pass the name as text to `createSession`, `newWindow`, `renameSession` and
-`renameWindow`. For example, `"build-#S"` keeps the two characters `#S`.
-Use [`raw`](../Tmux/Operations.lean) only if you intend tmux to expand a
+To name a window when you create it, pass `{ name := some "build-#S" }`
+to [`Connection.newWindow`](../Tmux/Operations.lean). Omit
+[`WindowOptions.name`](../Tmux/Command.lean) to let tmux choose the name.
+
+The name `"build-#S"` keeps the two characters `#S`. The same rule applies
+to `createSession`, `renameSession` and `renameWindow`. Use
+[`raw`](../Tmux/Operations.lean) only if you intend tmux to expand a
 FORMAT expression.
 
 Native naming rules still apply. Older servers replace periods and colons in

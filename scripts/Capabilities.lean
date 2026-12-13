@@ -6,30 +6,37 @@ import Tmux
 open Lean Tmux
 open Tmux.Internal
 
+/-- Orders the feature rules defined in {module}`Tmux.Support`. -/
 private def capabilities : List Capability := [
   .deleteNamed, .renameBuffer, .rejectMissingChecksum, .mirroredLayout, .jsonLayout,
   .trimCapture, .lineFlags, .keyFormat, .paneBorder]
 
+/-- List exceptions separately so a single broken release does not change a version floor. -/
 private def defects : List Defect := [.jobOutput, .breakName, .splitPercent, .separators]
 
+/-- Omit the flags key for commands whose entire behavior is gated. -/
 private def command (item : String × List String) : Json :=
   let pair := ("command", toJson item.1)
   if item.2.isEmpty then Json.mkObj [pair]
   else Json.mkObj [pair, ("flags", toJson item.2)]
 
+/-- Write the shared fields of a capability or workaround once. -/
 private def entry (c : Claim) (details : List (String × Json)) : Json :=
   Json.mkObj ([("id", toJson c.id), ("name", toJson c.name), ("summary", toJson c.summary),
     ("handling", toJson "refuse"), ("apis", toJson c.apis),
     ("commands", toJson (c.commands.map command))] ++ details)
 
+/-- Uses the minimum release and error from {name}`Tmux.Version.require`. -/
 private def feature (cap : Capability) : Json :=
   let (first, claim) := capability cap
   entry claim [("since", toJson (toString first)), ("error", toJson "Tmux.Error.unsupported")]
 
+/-- Lists exact releases in {lit}`workarounds`, including patch exceptions. -/
 private def guardEntry (d : Defect) : Json :=
   let (affected, claim) := workaround d
   entry claim [("releases", toJson (affected.map toString))]
 
+/-- Assemble the deterministic root manifest. Exclude CI timestamps and local tool paths. -/
 private def manifest : Json :=
   Json.mkObj [
     ("schema", toJson "libtmux-capabilities/1"),

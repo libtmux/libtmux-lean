@@ -1,12 +1,14 @@
 # Select panes and save a request
 
-Use `snapshot.panes.filter` for a Lean function. Reuse the selection as
+Use [`snapshot.panes.filter`](../Tmux/Model.lean) for a Lean function.
+Reuse the selection as
 often as needed. Neither filtering nor iterating launches tmux. The first
 row is the first occurrence in listing order.
 
 Use `rows.one` when you need exactly one pane. It returns `.error .empty`
 for no rows and `.error (.many n)` for more than one. With `one?`, absence
-becomes `.ok none` and ambiguity remains an error.
+becomes `.ok none` and ambiguity remains an error. See the
+[cardinality table](architecture.md#choose-a-cardinality-rule) for all cases.
 
 ## Fetch and act
 
@@ -18,9 +20,47 @@ panes at least 100 cells wide. From a built checkout on Linux with tmux
 $ lean --run scripts/Live.lean -- lake env lean --run Examples/Query.lean
 ```
 
-The first `fetch` returns one pane. The caller passes `rows.snapshot` and
-the pane ID to `paneRef`, then changes the title. The second `fetch` reads
-the new value. The server stops before the program prints `wide`.
+<!-- example Examples/Query.lean -->
+```lean
+import Tmux
+
+/-! Reuse a checked request and compare two independent observations. -/
+
+open Tmux
+
+/-- Checks the effect of a title change with a second fetch. -/
+private def labelFromQuery (c : Connection) (request : Query Pane) :
+    TmuxIO String := do
+  let rows ← request.fetch c
+  let pane ← TmuxIO.ofExcept (rows.one.mapError Error.selection)
+  let target ← c.paneRef rows.snapshot pane.id
+  c.setPaneTitle target "wide"
+  let after ← request.fetch c
+  let current ← TmuxIO.ofExcept (after.one.mapError Error.selection)
+  return current.title
+
+/-- Runs the same saved request twice on a private server. -/
+def main : IO Unit := do
+  let wide := PanePred.natAtLeast .width 100
+  let request := Query.panes (.both (.boolIs .active true) wide)
+  let saved ← IO.ofExcept request.encode
+  let query ← IO.ofExcept (Query.decode saved)
+  let title ← TmuxIO.run <| withPrivateServer {
+    command := .program "/bin/cat" #["-u"]
+  } fun c => labelFromQuery c query
+  IO.println title
+```
+
+After both reads and cleanup, the program prints the new title.
+
+<!-- example Examples/Query.expected -->
+```text
+wide
+```
+
+The first [`fetch`](../Tmux/Connection.lean) returns one pane. The caller passes
+`rows.snapshot` and the pane ID to `paneRef`, then changes the title. The second
+`fetch` reads the new value.
 
 A cardinality error leaves the title alone. On a stale target, read a fresh
 snapshot and decide which pane to address. When a write has an uncertain
@@ -28,7 +68,8 @@ outcome, inspect the server before deciding whether to act again.
 
 ## Interpret a request locally
 
-`Query.evaluate` and `Selection.matching` need a complete observation.
+[`Query.evaluate` and `Selection.matching`](../Tmux/Query/Predicate.lean)
+need a complete observation.
 A projection from `Connection.project` returns an array and cannot stand
 in for a snapshot with empty relationships.
 
@@ -48,7 +89,8 @@ locally after the graph passes its checks. The reads span an interval.
 
 ## Exchange version 1 requests
 
-`Query.encode` and `Query.decode` use a Lean-specific JSON format.
+[`Query.encode` and `Query.decode`](../Tmux/Query.lean) use a Lean-specific
+JSON format.
 The following document selects widths at least 100.
 
 ```json
@@ -74,6 +116,6 @@ predicate tree to 255 nodes in 32 levels. `Query.decode` reports the path
 of an invalid value. A typed fetch checks these limits before launching
 a client. Keep closures, endpoints, commands and live references local.
 
-`Tmux.Proofs` proves that cancelling double negations preserves each
-predicate's result and the full selection over the same observation.
-It makes no claim about liveness or future queries.
+[`Tmux.Proofs`](../Tmux/Proofs/Query.lean) proves that cancelling double
+negations preserves each predicate's result and the full selection over the same
+observation. It makes no claim about liveness or future queries.

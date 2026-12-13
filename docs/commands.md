@@ -8,15 +8,57 @@ an explicit executable. The example owns the daemon.
 $ lean --run scripts/Live.lean -- lake env lean --run Examples/Commands.lean
 ```
 
-The example creates a right pane with `-l 40%`, sends `-status;` as one
-literal argument and sends Enter separately. It waits for two lines from
-the terminal and `cat`. After teardown it prints `Echo observed in %1`.
+[`splitAndSend`](../Tmux/Plan.lean) creates a right pane with `-l 40%`
+and sends `-status;` as one literal argument. The example sends Enter
+separately and waits for both the terminal echo and the line from `cat`.
 
-Use `Percent.checked` or `Cells.checked` for sizes read at runtime. tmux
-decides whether a valid size fits. `Program.shell` runs explicit shell
-source. `Program.program` passes an executable and arguments directly.
-Supply at least one argument because tmux interprets a lone word as shell
-source. `Program.default` uses the server's default.
+<!-- example Examples/Commands.lean -->
+```lean
+import Tmux
+
+/-! Keep a successful split when a later send fails. -/
+
+open Tmux
+
+/-- Reports the new ID on failure and waits for both echoes on success. -/
+private def send (c : Connection) : TmuxIO PaneId := do
+  let snapshot ← c.snapshot
+  let row ← TmuxIO.ofExcept (snapshot.panes.one.mapError Error.selection)
+  let target ← c.paneRef snapshot row.id
+  let (right, sent) ← c.splitAndSend target {
+    placement := .right
+    size := .percent (Percent.ofNat 40 (by decide))
+    command := .program "/bin/cat" #["-u"]
+  } "-status;"
+  match sent with
+  | .error e =>
+    TmuxIO.ofIO (IO.eprintln s!"Created {right.id} before input failed")
+    throw e
+  | .ok () =>
+    c.sendKeys right #[.enter]
+    let _ ← c.waitForText right "-status;\n-status;"
+    return right.id
+
+/-- Prints the ID only after observing the terminal and process echoes. -/
+def main : IO Unit := do
+  let pane ← TmuxIO.run <| withPrivateServer {
+    width := 180, command := .program "/bin/cat" #["-u"]
+  } send
+  IO.println s!"Echo observed in {pane}"
+```
+
+After teardown, the program prints the ID returned by the split.
+
+<!-- example Examples/Commands.expected -->
+```text
+Echo observed in %1
+```
+
+Use [`Percent.checked` or `Cells.checked`](../Tmux/Command.lean) for sizes read
+at runtime. tmux decides whether a valid size fits. `Program.shell` runs
+explicit shell source. `Program.program` passes an executable and arguments
+directly. Supply at least one argument because tmux interprets a lone word as
+shell source. `Program.default` uses the server's default.
 
 ## Keep the successful part
 
@@ -25,11 +67,11 @@ If the split succeeds but the send fails, keep the returned ID. Reobserve
 the same generation before deciding whether to send more input. Retrying
 the split can create another pane.
 
-`Plan.run` validates every step first. A split changes the target for
-later steps. Inspect `PlanReport.current` and `results` even when
-`failure?` returns an error. `applyTo` freezes each selected ID once.
-It preserves repeated intentional steps. By default the first failed
-target ends a batch. Use `.continueBatch` for independent targets.
+[`Plan.run`](../Tmux/Plan.lean) validates every step first. A split changes the
+target for later steps. Inspect `PlanReport.current` and `results` even when
+`failure?` returns an error. `applyTo` freezes each selected ID once. It
+preserves repeated intentional steps. By default the first failed target ends a
+batch. Use `.continueBatch` for independent targets.
 
 Plans on one connection run in sequence. Other clients and standalone
 operations can interleave. No grouping rolls back earlier changes.
@@ -39,24 +81,26 @@ any cleanup problems separately.
 
 ## Choose the scope
 
-- `linkRef` binds a session, slot and expected window. `unlinkWindow`
-  checks that slot again. `killWindow` removes every link to the window.
-- `getOption` returns `none` for a missing local value. Set `inheritValue`
-  to include inherited values. An explicitly empty option is `some ""`.
+- [`linkRef`](../Tmux/Operations.lean) binds a session, slot and expected
+  window. `unlinkWindow` checks that slot again. `killWindow` removes every link
+  to the window.
+- [`getOption`](../Tmux/Options.lean) returns `none` for a missing local value.
+  Set `inheritValue` to include inherited values. An explicitly empty option is
+  `some ""`.
 - `getHooks` distinguishes an absent override from an empty local array.
   Preserve the indices in each `HookEntry`. `.append` may fill a gap.
   `setHook` accepts trusted tmux program text.
-- `pasteBuffer` can delete an explicitly named buffer after a successful
-  paste on 3.3a. `pasteText` requires 3.4 to clean up a temporary buffer
-  even after an aborted paste.
+- [`pasteBuffer`](../Tmux/Buffers.lean) can delete an explicitly named buffer
+  after a successful paste on 3.3a. `pasteText` requires 3.4 to clean up a
+  temporary buffer even after an aborted paste.
 
 ## Interpret the output
 
-`captureBytes` returns tmux's printed grid with line endings. By default
-it reads the visible screen. `captureText` checks UTF-8. `waitForText`
-polls with `-J` to join soft wraps, checks the pane before and after
-each capture and uses one deadline. A match describes the screen only.
-It cannot prove that a command completed.
+[`captureBytes`](../Tmux/Capture.lean) returns tmux's printed grid with line
+endings. By default it reads the visible screen. `captureText` checks UTF-8.
+`waitForText` polls with `-J` to join soft wraps, checks the pane before and
+after each capture and uses one deadline. A match describes the screen only. It
+cannot prove that a command completed.
 
 Global and local hooks can print additional data. The capture and scalar
 readers check the hook arrays and an identity witness in one command
@@ -64,7 +108,7 @@ queue. Configured hooks still run. Ambiguous output raises a protocol
 error. The library assumes the built-in commands keep their native names.
 
 `processField` reads a process path or command once. It refuses the
-3.4 and 3.5 printers that can change bytes. `processFields` uses tmux
+3.4, 3.5 and 3.5a printers that can change bytes. `processFields` uses tmux
 argument escaping from 3.7. Process fields stay outside the counted core
 schema because a second lookup may differ.
 
@@ -77,4 +121,6 @@ programs and shell source can run code. Treat them as trusted input.
 
 See [the generated manifest](../capabilities.json) for the applicable
 stable releases. It describes the behavior required of the daemon. The
-client binary can have a different version.
+client binary can have a different version. See
+[the compatibility guide](compatibility.md) for how the client checks the daemon
+before dispatch.

@@ -1,8 +1,10 @@
 import Tmux
 
+/-! Select active panes from one immutable observation. -/
+
 open Tmux
 
-/-- Print the number of active panes in one fresh private server. -/
+/-- Prints the number of active panes in one fresh private server. -/
 def main : IO Unit := do
   let count ← TmuxIO.run <| withPrivateServer {
     command := .program "/bin/cat" #["-u"]

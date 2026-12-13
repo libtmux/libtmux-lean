@@ -3,11 +3,13 @@ process tree. This script runs from the checkout and never links the library. -/
 
 open System
 
+/-- Inherit the test log but close stdin. Surface a nonzero exit to the calling CI step. -/
 private def run (cmd : String) (args : Array String)
     (env : Array (String × Option String) := #[]) (cwd : Option FilePath := none) : IO Unit := do
   let rc ← (← IO.Process.spawn { cmd, args, env, cwd, stdin := .null }).wait
   unless rc == 0 do throw (IO.userError s!"{cmd} {args} exited with {rc}")
 
+/-- Build the Linux supervisor against the selected Lean runtime and the host's kernel headers. -/
 private def compile (dir : FilePath) : IO String := do
   let root := (← IO.Process.run { cmd := "lean", args := #["--print-prefix"] }).trimAscii.toString
   let lib := root ++ "/lib/lean"
@@ -18,25 +20,47 @@ private def compile (dir : FilePath) : IO String := do
     "-I", root ++ "/include", src, "-L", lib, "-Wl,-rpath," ++ lib, "-lleanshared", "-o", exe]
   return exe
 
+/--
+Check the supervised program's entire stdout after the supervisor's one identification line.
+An installed consumer reads both the example and its expected bytes from the Git dependency.
+-/
+private def exampleRun (exe name : String) (flags : Array String)
+    (env : Array (String × Option String)) (cwd : Option FilePath := none) : IO Unit := do
+  let dir : FilePath := if cwd.isSome then ".lake/packages/libtmux/Examples" else "Examples"
+  let expected ← IO.FS.readFile (cwd.getD "." / dir / (name ++ ".expected"))
+  let args := if name == "Linked" && cwd.isSome then #[".lake/build/bin/downstream"]
+    else #["lake", "env", "lean", "--run", (dir / (name ++ ".lean")).toString]
+  let result ← IO.Process.output { cmd := exe, args := flags ++ args, cwd, env }
+  IO.print result.stdout
+  IO.eprint result.stderr
+  let first :: rest := result.stdout.splitOn "\n" | throw (IO.userError "no supervisor output")
+  unless result.exitCode == 0 && first.startsWith "Testing " &&
+      String.intercalate "\n" rest == expected do
+    throw (IO.userError s!"{name} exited with {result.exitCode}, expected {repr expected}")
+
+/--
+Inject ambient selectors before supervision and run the exact client and daemon checks for one tag.
+-/
 private def matrix (exe release : String) (cross : List String) : IO Unit := do
   let poison := #["TMUX", "TMUX_PANE", "LIBTMUX_SOCKET", "LIBTMUX_SOCKET_NAME",
     "LIBTMUX_SOCKET_PATH"].map (·, some "poison")
-  let check := fun args => run exe (#["--expect", release, "--"] ++ args) poison
+  let flags := #["--expect", release, "--"]
+  let check := fun args => run exe (flags ++ args) poison
   check #[]
   check (#["lean", "--run", "scripts/Replacement.lean"] ++ (cross.filter (· != "")).toArray)
   if release != "3.3" then
-    check #["lake", "env", "lean", "--run", "Examples/Linked.lean"]
+    exampleRun exe "Linked" flags poison
   if release == "3.3a" || release == "3.8a" then
-    for name in ["Query", "Commands", "Layout"] do
-      check #["lake", "env", "lean", "--run", s!"Examples/{name}.lean"]
+    for name in ["First", "Query", "Commands", "Layout"] do
+      exampleRun exe name flags poison
     check #[".lake/build/bin/tmuxTests", "process"]
 
+/-- Launch only installed downstream code and isolate each example in a fresh process tree. -/
 private def installed (exe : String) (dir : FilePath) : IO Unit := do
-  let check := fun args => run exe (#["--"] ++ args) #[] (some dir)
-  check #[".lake/build/bin/downstream"]
-  for name in ["Query", "Commands", "Layout"] do
-    check #["lake", "env", "lean", "--run", s!".lake/packages/libtmux/Examples/{name}.lean"]
+  for name in ["Linked", "First", "Query", "Commands", "Layout"] do
+    exampleRun exe name #["--"] #[] (some dir)
 
+/-- Require a supervisor failure with the expected diagnostic before trusting a cleanup test. -/
 private def negative (exe script diagnostic : String) : IO Unit := do
   let result ← IO.Process.output {
     cmd := exe, args := #["--", "/bin/sh", "-c", script] }
@@ -44,6 +68,7 @@ private def negative (exe script diagnostic : String) : IO Unit := do
     throw (IO.userError s!"expected {diagnostic}, got {result.stdout} {result.stderr}")
   IO.println s!"Confirmed failure with {diagnostic}"
 
+/-- Leave a file and an adopted child in separate sandboxes, then test a failing process exit. -/
 private def selfTest (exe : String) : IO Unit := do
   negative exe "touch \"$TMPDIR/leftover\"" "leaked files"
   negative exe "sleep 20 >/dev/null 2>&1 &" "after cleanup #[]"

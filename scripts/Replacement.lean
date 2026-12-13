@@ -1,18 +1,23 @@
 /-! A separate owner checks what the test client actually changed, including a socket
-replacement between qualification and dispatch. Run under `scripts/Live.lean`. -/
+replacement between qualification and dispatch. Run under {lit}`scripts/Live.lean`. -/
 
 open System
 
+/-- Use a short client deadline even while waiting for an owned server to start. -/
 private def call (cmd : String) (args : Array String) : IO String :=
   IO.Process.run { cmd := "timeout", args := #["-k", "1", "4", cmd] ++ args }
 
+/-- Compare the complete printed reply, including the final newline. -/
 private def check (actual expected : String) : IO Unit := do
   if actual != expected then
     throw (IO.userError s!"expected {repr expected}, got {repr actual}")
 
+/-- Issue one argv request on the owner's already running server with startup disabled. -/
 private abbrev Client := Array String → IO String
+/-- Keep the foreground server handle until its exit status has been collected. -/
 private abbrev Daemon := IO.Process.Child { stdin := .null, stdout := .null }
 
+/-- Poll only the retained child. A zero budget performs a single liveness check. -/
 private def exited (daemon : Daemon) (ms : Nat) : IO Bool := do
   let deadline := (← IO.monoMsNow) + ms
   repeat
@@ -21,6 +26,7 @@ private def exited (daemon : Daemon) (ms : Nat) : IO Bool := do
     IO.sleep 20
   return false
 
+/-- Require survival throughout the borrowed scope, then stop only this owner's retained child. -/
 private def stop (daemon : Daemon) : IO Unit := do
   if ← exited daemon 0 then throw (IO.userError "borrower stopped the daemon")
   daemon.kill
@@ -29,6 +35,7 @@ private def stop (daemon : Daemon) : IO Unit := do
   let done ← exited daemon 2000
   throw (IO.userError s!"daemon required SIGKILL, reaped {done}")
 
+/-- Check the daemon PID and first pane ID before exposing an independent witness to the test. -/
 private def server (exe : String) (socket : FilePath) (body : Client → IO Unit) : IO Unit := do
   let daemon : Daemon ← IO.Process.spawn {
     cmd := exe, stdin := .null, stdout := .null
@@ -48,6 +55,7 @@ private def server (exe : String) (socket : FilePath) (body : Client → IO Unit
     body request
   finally stop daemon
 
+/-- Replace the public socket name at dispatch while preserving the executable's PID. -/
 private def wrapper (dir : FilePath) : IO FilePath := do
   let file := dir / "client"
   -- The last exec preserves the client's process identity during the forced race.
@@ -63,6 +71,9 @@ exec \"$CLIENT\" \"$@\"
   discard (call "chmod" #["700", file.toString])
   return file
 
+/--
+Detect hook side effects during qualification and check both servers after swapping reused IDs.
+-/
 private def witness (dir : FilePath) (newer : Option String) : IO Unit := do
   let exe := (← IO.FS.realPath (← call "which" #["tmux"]).trimAscii.toString).toString
   let ["tmux", release] := (← call exe #["-V"]).trimAscii.toString.splitOn " "

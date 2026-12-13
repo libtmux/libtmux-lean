@@ -13,28 +13,40 @@
 [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Use Lean to select panes in a tmux snapshot and run commands against their IDs.
-The [Lake package](lakefile.toml) is `libtmux`. Import `Tmux` for live operations
-or `Tmux.Pure` for offline work.
+The [Lake package](lakefile.toml) is `libtmux`. Import `Tmux` for live
+operations or `Tmux.Pure` for offline work.
 
 ## Count active panes
 
-Use Lean 4.36.0 and stable tmux 3.3a or later on Linux. From a checkout,
-build the library and run [the example](Examples/First.lean).
+Use Lean 4.36.0 and stable tmux 3.3a or later on Linux. Follow the
+[setup instructions](.github/CONTRIBUTING.md#set-up-lean), then build
+the package in a checkout.
 
 ```console
-$ lake build
+$ lake --wfail build
 ```
+
+Run [the example](Examples/First.lean) under the
+[Linux test supervisor](scripts/README.md#run-live-tests).
 
 ```console
 $ lean --run scripts/Live.lean -- lake env lean --run Examples/First.lean
 ```
 
+### [`withPrivateServer`](Tmux/Internal/Engine.lean)
+
+The callback receives a connection to a private server. The library stops
+that server when the callback returns or fails.
+
+<!-- example Examples/First.lean -->
 ```lean
 import Tmux
 
+/-! Select active panes from one immutable observation. -/
+
 open Tmux
 
-/-- Print the number of active panes in one fresh private server. -/
+/-- Prints the number of active panes in one fresh private server. -/
 def main : IO Unit := do
   let count ← TmuxIO.run <| withPrivateServer {
     command := .program "/bin/cat" #["-u"]
@@ -44,25 +56,45 @@ def main : IO Unit := do
   IO.println count
 ```
 
-[`withPrivateServer`](Tmux/Internal/Engine.lean) starts one private daemon.
-[`snapshot`](Tmux/Connection.lean) reads the server. Filtering runs locally.
-The program prints `1` after cleanup. A failed operation raises an IO error.
+After the supervisor identifies tmux, the program prints one line.
 
-[Update a linked pane](Examples/Linked.lean) shows how to require exactly
-one match, set its title once and handle a stale target.
+<!-- example Examples/First.expected -->
+```text
+1
+```
 
-[Save and fetch a query](docs/queries.md) explains how typed predicates
-select captured rows and retain a snapshot for later target resolution.
-Import `Tmux.Proofs` for the local normalization theorem.
+### [`Connection.snapshot`](Tmux/Connection.lean)
 
-[Split and send input](docs/commands.md) covers literal text, explicit keys,
-pane waits, sparse hooks and partial plan failures.
+The snapshot combines four server listings. Each
+[`Selection.filter`](Tmux/Model.lean) reads the captured values locally.
+A failed operation raises an IO error through [`TmuxIO.run`](Tmux/Error.lean).
 
-[Restore a layout](docs/layouts.md) checks live pane assignments and keeps
-floating placement separate from modal state.
+## Update one shared pane
+
+[Select a single pane](docs/architecture.md#select-one-pane) even when two
+sessions share its window. Verify that a new read sees the title change
+and handle the error after the pane disappears.
+
+[Save and fetch a query](docs/queries.md) with
+[`Query.panes`](Tmux/Query/Predicate.lean). Import `Tmux.Proofs` for the
+[normalization theorem](Tmux/Proofs/Query.lean).
+
+## Run a sequence of commands
+
+[Split and send input](docs/commands.md) with
+[`Connection.splitAndSend`](Tmux/Plan.lean). Keep the new pane's ID even
+when sending text fails.
+
+[Restore a layout](docs/layouts.md) with
+[`Connection.applyLayout`](Tmux/WindowLayout.lean). Check the assignment
+of pane IDs before restoring a saved layout.
 
 ## Support
 
-This source package is under development. Borrowing an existing server
-requires an explicit socket that can be hard-linked into a private temporary
-directory. See [Contributing](.github/CONTRIBUTING.md) for tests and setup.
+- See the [compatibility guide](docs/compatibility.md) before borrowing
+  a server. Its socket must support a hard link into a private directory.
+- This [MIT-licensed](LICENSE) package is under development. Use an exact
+  Git revision. Registry releases and a hosted reference are pending.
+- Arbitrary FORMAT parsing and remote filtering are outside this package.
+  See [Contributing](.github/CONTRIBUTING.md) to run the checks or make
+  a change.

@@ -3,8 +3,8 @@
 Build the `libtmux` package with Lean and its bundled build tool, Lake.
 The default target builds `Tmux`. The offline suite exercises `Tmux.Pure`.
 Live tests use Linux, stable tmux 3.3a or later, `cc`, Linux headers,
-GNU coreutils and `which`. The scripts under [`scripts/`](../scripts)
-run separately from the Lake library.
+GNU coreutils and `which`. The [script manual](../scripts/README.md)
+covers each program outside the library.
 
 ## Set up Lean
 
@@ -32,7 +32,8 @@ $ mise exec lean -- lake env lean --version
 ## Check the package
 
 Run the following checks from the repository root. Regenerate the committed
-[manifest](../lake-manifest.json) from the [Lake configuration](../lakefile.toml).
+[manifest](../lake-manifest.json) from the
+[Lake configuration](../lakefile.toml).
 
 ```console
 $ lake --wfail update
@@ -60,7 +61,8 @@ $ lake --wfail lint --builtin-only --linters=.missingDocs
 Check that a separate Lean process can import the compiled module.
 
 ```console
-$ printf 'import Tmux\n#check Tmux.Connection\n' | lake env lean -DwarningAsError=true --stdin
+$ printf 'import Tmux\n#check Tmux.Connection\n' | \
+    lake env lean -DwarningAsError=true --stdin
 ```
 
 Check the patch for whitespace errors.
@@ -73,6 +75,11 @@ When changing the Lean release, update both toolchain pins and regenerate
 the manifest. Review the diff before committing it. See the
 [Lake reference for the pinned release][lake]
 for package configuration and dependency resolution.
+
+Run the [documentation checks](../scripts/README.md#check-the-documentation)
+when editing any declaration, example or Markdown page. The pinned release
+checks references in Verso docstrings. See [Writing](WRITING.md) for
+linking, tested examples and the formatting rules.
 
 [lake]: https://lean-lang.org/doc/reference/4.36.0/Build-Tools-and-Distribution/Lake/
 
@@ -142,15 +149,61 @@ in a new Lake project, pass its full Git revision.
 $ lean --run scripts/Consumer.lean "$(git rev-parse HEAD)"
 ```
 
-The [Batteries package][batteries] and [Aesop workflow][aesop] show how
-Lean projects declare test drivers in TOML and run Lake with `--wfail`.
-The [Import Graph workflow][graph] also runs a package-specific check after
-Lean Action sets up the toolchain.
-
 [action]: https://github.com/leanprover/lean-action/tree/ba3fdfe5c4476c925da13bf11a005ddb47e47aee
-[batteries]: https://github.com/leanprover-community/batteries/blob/7ff8340f517efe4a0ffb8c43926d8e464bfe982b/lakefile.toml
-[aesop]: https://github.com/leanprover-community/aesop/blob/b6c08e4ab3d2e53692e6ff1d59c05756b30633a7/.github/workflows/build.yml
-[graph]: https://github.com/leanprover-community/import-graph/blob/8ed31b1765ebc5b43f2076e6c166c578db04cc12/.github/workflows/build.yml
+
+## Add a test or a guide
+
+Choose the boundary you need to exercise. Each layer can catch a mistake
+that the other layers accept.
+
+- [Lean's test tree][leantests] separates elaboration, rejection and execution.
+  Put type mistakes in [Diagnostics.lean](../Tests/Diagnostics.lean) with
+  `#guard_msgs`. Match the specific error in a separate compiler process
+  when checking imports or exit status. Use [pure tests](../Tests/Core.lean)
+  for values and malformed bytes. Compare [native output](../Tests/Wire.lean)
+  on an isolated server for claims about tmux.
+- [Batteries][batteries] and [Aesop][aesop] use a Lake test driver and a
+  separate test library with module globs. Add a module under `Tests/`
+  and register its counted suite in [Tests.Main](../Tests/Main.lean).
+  The glob includes modules in the test library. The driver chooses which
+  assertions actually run. Keep live effects out of the default suite.
+- [mathlib's Lake configuration][mathlib] enables script documentation
+  checks. Follow its [script index][scripts] pattern in our
+  [manual](../scripts/README.md). The parser also checks private helpers,
+  record fields, constructors, tests and examples.
+- [Verso's user guide][verso] validates release entries during assembly.
+  Our [guide check](../scripts/Documentation.lean) rejects stale examples
+  and missing local links before the live suite compares the displayed
+  output with a real process. Use
+  [checked references](WRITING.md#document-lean-code) for related Lean
+  declarations.
+- [doc-gen4][docgen] recommends an isolated documentation build. Keep site
+  tooling outside the [consumer manifest](../lake-manifest.json). Verify
+  the [reference](../docs/libtmux.org.md) at the same Git revision as the
+  examples.
+
+The formatting checks use the [pinned Std guide][style] and
+[DocLint.lean](../scripts/DocLint.lean). [Canolean 0.1.1][canolean] refuses
+`#guard_msgs` and `run_cmd` in this tree. To evaluate coverage with that
+version installed, build the library first, then use read-only mode.
+
+```console
+$ canolean --check --ext verso --lake Tmux.lean Tmux Tests Examples scripts
+```
+
+Exit 2 indicates a formatter error, including unsupported syntax. Before
+adopting a new version, format a disposable checkout twice. Require an
+unchanged second pass, preserved comments and a clean package check.
+
+[leantests]: https://github.com/leanprover/lean4/blob/v4.36.0/tests/README.md
+[batteries]: https://github.com/leanprover-community/batteries/blob/v4.36.0/lakefile.toml
+[aesop]: https://github.com/leanprover-community/aesop/blob/v4.36.0/lakefile.toml
+[mathlib]: https://github.com/leanprover-community/mathlib4/blob/v4.36.0/lakefile.lean
+[scripts]: https://github.com/leanprover-community/mathlib4/blob/v4.36.0/scripts/README.md
+[verso]: https://github.com/leanprover/verso/blob/v4.36.0/doc/UsersGuide/Releases/Assemble.lean
+[docgen]: https://github.com/leanprover/doc-gen4/blob/v4.36.0/README.md
+[style]: https://github.com/leanprover/lean4/blob/v4.36.0/doc/std/style.md
+[canolean]: https://docs.rs/canolean/0.1.1/canolean/
 
 ## Isolate tmux
 

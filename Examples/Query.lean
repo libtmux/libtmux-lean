@@ -1,8 +1,12 @@
 import Tmux
 
+/-! Reuse a checked request and compare two independent observations. -/
+
 open Tmux
 
-private def labelFromQuery (c : Connection) (request : Query Pane) : TmuxIO String := do
+/-- Checks the effect of a title change with a second fetch. -/
+private def labelFromQuery (c : Connection) (request : Query Pane) :
+    TmuxIO String := do
   let rows ← request.fetch c
   let pane ← TmuxIO.ofExcept (rows.one.mapError Error.selection)
   let target ← c.paneRef rows.snapshot pane.id
@@ -11,9 +15,10 @@ private def labelFromQuery (c : Connection) (request : Query Pane) : TmuxIO Stri
   let current ← TmuxIO.ofExcept (after.one.mapError Error.selection)
   return current.title
 
-/-- Save a request, decode it, then fetch before and after a mutation. -/
+/-- Runs the same saved request twice on a private server. -/
 def main : IO Unit := do
-  let request := Query.panes (.both (.boolIs .active true) (.natAtLeast .width 100))
+  let wide := PanePred.natAtLeast .width 100
+  let request := Query.panes (.both (.boolIs .active true) wide)
   let saved ← IO.ofExcept request.encode
   let query ← IO.ofExcept (Query.decode saved)
   let title ← TmuxIO.run <| withPrivateServer {

@@ -79,8 +79,18 @@ remote HTTP destinations. Open those separately during review.
 $ lean --run scripts/Documentation.lean
 ```
 
-Edit the example first. Use this command to replace only the marked code,
-then review the diff and rerun the example on a private server.
+Run the [offline tests](../Tests/Query.lean) from the repository root
+after editing the [query guide](../docs/queries.md). They decode its
+complete JSON request and each inline predicate array, then compare the
+results with the intended typed predicates.
+
+```console
+$ lake --wfail test
+```
+
+For a Lean example, edit its source first. Use this command to replace
+only the marked code, then review the diff and rerun the example on a
+private server.
 
 ```console
 $ lean --run scripts/Documentation.lean --write

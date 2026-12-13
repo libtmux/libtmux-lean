@@ -52,6 +52,28 @@ private def invalid : Suite Unit := do
   check (Query.panes tree).encode.toOption.isNone "encoder node limit"
   check (Query.panes (.widthAtLeast 4294967296)).validate.toOption.isNone "encoder range"
 
+/--
+Read the guide from the package root on each run. Check both the complete request
+and the predicate arrays in the prose against independent typed expectations.
+A valid JSON example can still select the wrong panes.
+-/
+private def guideRequests : Suite Unit := do
+  let path := "docs/queries.md"
+  let [_, block] := (← IO.FS.readFile path).splitOn "```json\n"
+    | throw (IO.userError s!"{path}: expected one JSON example")
+  let [request, body] := block.splitOn "\n```"
+    | throw (IO.userError s!"{path}: expected the closing fence")
+  let examples := (body.splitOn "`").filter (·.startsWith "[\"")
+  let inputs := request :: examples.map document
+  let expected : List PanePred := [
+    .widthAtLeast 100, .textPrefix .title "dev", .boolIs .dead false,
+    .links .some true, .negate (.boolIs .dead true)]
+  check (inputs.length == expected.length) s!"{path}: query example count"
+  for wire in inputs, pred in expected do
+    let decoded ← must (Query.decode wire)
+    check ((← must decoded.encode) == (← must (Query.panes pred).encode))
+      s!"{path}: unexpected predicate in {wire}"
+
 /-- Check encoding, local interpretation and normalization against the same stored observation. -/
 private def roundTrips (s : Snapshot) : Suite Unit := do
   let predicates : List PanePred := [
@@ -78,6 +100,7 @@ private def roundTrips (s : Snapshot) : Suite Unit := do
 public def queries : Suite Unit := do
   let s ← must (Snapshot.ofListings fixture)
   invalid
+  guideRequests
   roundTrips s
   let panes := s.panes
   check ((panes.matching (.sessions .every "guest")).size == 1) "session quantifier"

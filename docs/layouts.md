@@ -54,8 +54,9 @@ Restored 2 panes
 
 ## Read the geometry
 
-`windowLayout` reads the stored tree from one active pane. The result records
-the wire version and original text. [`Layout.parse`](../Tmux/Layout.lean) also
+[`Connection.windowLayout`](../Tmux/WindowLayout.lean) reads the stored
+tree from one active pane. The result records the wire version and original
+text. [`Layout.parse`](../Tmux/Layout.lean) also
 works offline through `import Tmux.Pure`. It accepts up to 65,536 bytes, 32
 levels and 256 leaves.
 

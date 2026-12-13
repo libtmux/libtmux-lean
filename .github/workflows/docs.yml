@@ -45,7 +45,7 @@ concurrency:
 
 jobs:
   build:
-    uses: libtmux/docs/.github/workflows/port-docs.yml@1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8
+    uses: libtmux/docs/.github/workflows/port-docs.yml@1581e5bf924f7040b8a735b1941c7d21457eb5ec
     with:
       port: lean
       publish-previews: false
@@ -71,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
-    uses: libtmux/docs/.github/workflows/reusable-deploy.yml@1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8
+    uses: libtmux/docs/.github/workflows/reusable-deploy.yml@1581e5bf924f7040b8a735b1941c7d21457eb5ec
     with:
       port: lean
       path-prefix: lean/${{ matrix.version }}

@@ -62,14 +62,15 @@ Cancelled before dispatch. Title unchanged.
 
 ## Recover after dispatch
 
-Check the [failure stage and uncertainty](../Tmux/Error.lean) before
-deciding what to do next. A cancellation can interrupt a client after
-the server has accepted its command.
+Check [`Failure.stage`](../Tmux/Error.lean) and
+[`Failure.uncertain`](../Tmux/Error.lean) before deciding what to do
+next. A cancellation can interrupt a client after the server has accepted
+its command.
 
 | Observation | Next action |
 | --- | --- |
 | The write was cancelled before dispatch | Decide whether the caller still wants the operation. |
-| `failure.uncertain` is true or the client lost its reply | Read the current graph. Reconcile a title or a created ID before another write. |
+| The outcome is uncertain or the client lost its reply | Read the current graph. Reconcile a title or a created ID before another write. |
 | A split succeeded but the send failed | Keep the ID from the [plan report](commands.md#keep-the-successful-part). |
 | The connection is closed or its generation changed | Reconnect and select targets from a new observation. |
 | A control stream lost bytes | Report the gap and follow the [stream recovery steps](control.md). |
@@ -77,10 +78,16 @@ the server has accepted its command.
 ## Account for cleanup
 
 [`withPrivateServerReport`](../Tmux/Internal/Engine.lean) waits for
-teardown after the callback. Keep `report.body` if you need the value
-even on a cleanup failure. `report.cleanup` lists the independent
-diagnostics. `report.result` returns an error whenever cleanup failed.
-Inspect those diagnostics locally before sharing them.
+teardown after the callback. The returned
+[`ScopeReport`](../Tmux/Internal/Engine.lean) separates the two outcomes.
+
+- [`ScopeReport.body`](../Tmux/Internal/Engine.lean) keeps the result of
+  setup and the callback, even when cleanup fails.
+- [`ScopeReport.cleanup`](../Tmux/Internal/Engine.lean) lists the cleanup
+  failures. Inspect these diagnostics locally before sharing them.
+- [`ScopeReport.result`](../Tmux/Internal/Engine.lean) returns the body
+  result on a clean exit. Otherwise it reports the cleanup error and
+  preserves any earlier failure.
 
 The same rule applies to [`pasteTextReport`](../Tmux/Buffers.lean).
 A successful paste can outlive a failed deletion of the temporary named

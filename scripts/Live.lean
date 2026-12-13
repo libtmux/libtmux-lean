@@ -27,14 +27,14 @@ private def matrix (exe release : String) (cross : List String) : IO Unit := do
   if release != "3.3" then
     check #["lake", "env", "lean", "--run", "Examples/Linked.lean"]
   if release == "3.3a" || release == "3.8a" then
-    for name in ["Query", "Commands"] do
+    for name in ["Query", "Commands", "Layout"] do
       check #["lake", "env", "lean", "--run", s!"Examples/{name}.lean"]
     check #[".lake/build/bin/tmuxTests", "process"]
 
 private def installed (exe : String) (dir : FilePath) : IO Unit := do
   let check := fun args => run exe (#["--"] ++ args) #[] (some dir)
   check #[".lake/build/bin/downstream"]
-  for name in ["Query", "Commands"] do
+  for name in ["Query", "Commands", "Layout"] do
     check #["lake", "env", "lean", "--run", s!".lake/packages/libtmux/Examples/{name}.lean"]
 
 private def negative (exe script diagnostic : String) : IO Unit := do

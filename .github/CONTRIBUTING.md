@@ -150,7 +150,8 @@ client and daemon pairs.
 
 To verify a pushed commit in a new Lake project, pass its full Git revision.
 The [consumer checks](../scripts/README.md#check-a-consumer) also run the
-README's exact dependency and verify installation without tmux.
+programs in the README against its pinned dependency and verify that
+the offline package installs without tmux.
 
 ```console
 $ lean --run scripts/Consumer.lean "$(git rev-parse HEAD)"

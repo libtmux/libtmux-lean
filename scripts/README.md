@@ -63,7 +63,10 @@ $ lake env lean -DwarningAsError=true scripts/Axioms.lean
 
 [DocLint.lean](DocLint.lean) uses the pinned Lean parser to find missing
 module, declaration, constructor and field docs in library code, scripts,
-examples and tests. It checks whitespace, line length and final newlines.
+examples and tests. The module introduction must precede the first
+declaration, including an anonymous example. A later section comment
+cannot replace it. The checker also verifies whitespace, line length
+and final newlines.
 The parser runs when Lean elaborates the file. No `--run` is needed.
 
 ```console
@@ -71,9 +74,12 @@ $ lean -DwarningAsError=true scripts/DocLint.lean
 ```
 
 [Documentation.lean](Documentation.lean) compares marked Lean fences with
-[the examples](../Examples), follows relative links and Markdown headings,
-checks explicit link labels and checks this script inventory. It skips
-remote HTTP destinations. Open those separately during review.
+[the examples](../Examples). Each program must be followed by its own
+expected output. Swapping two output markers fails before `--write` can
+change either example. The checker also follows relative links and Markdown
+headings in the guides and [changelog](../CHANGELOG.md). It checks explicit
+link labels and this script inventory. Open remote HTTP destinations
+separately during review.
 
 ```console
 $ lean --run scripts/Documentation.lean
@@ -224,7 +230,9 @@ The 3.3a and 3.8a jobs repeat this test in the [consumer](#check-a-consumer).
 
 After building the driver, run [Compare.lean](Compare.lean) with the
 [same supervisor](#run-live-tests) and `LIBTMUX_TEST_TMUX` setting.
-It takes no arguments. The matrix runs it on every supported release.
+It takes no arguments. Both live CI jobs run the comparison. When
+checking another supported release, the [release runner](#reproduce-one-release-job)
+includes the same comparison.
 
 ```console
 $ lean --run scripts/Live.lean -- lake env lean --run scripts/Compare.lean
@@ -324,12 +332,18 @@ or requiring tmux. CI removes tmux before running it.
 $ lean --run scripts/Consumer.lean "$(git rev-parse HEAD)" --pure
 ```
 
-Verify the exact dependency and `Main.lean` from the
+Verify the exact Git dependency and every program in the
 [README](../README.md#install-from-git) independently of the branch tip.
 
 ```console
 $ lean --run scripts/Consumer.lean --readme
 ```
+
+The check uses the same temporary project for each example. It writes the
+displayed program to `Main.lean` and the following output to `Main.expected`.
+Lake rebuilds the executable before each run. The supervisor checks its
+exit status, the entire output and cleanup. An old dependency can have
+different examples, so compare against the output the reader sees.
 
 The internal `installed` and `readme` modes of `Live.lean` expect this
 prepared project. A missing Git revision fails during dependency resolution.

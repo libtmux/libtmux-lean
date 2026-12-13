@@ -67,11 +67,38 @@ Then [run the example](../scripts/README.md#run-live-tests). Use one
 outside the fence. Wrap displayed commands and example code at 80 columns.
 Wrap Markdown prose near 80. Use American spelling and sentence case.
 
-Use exactly one `toml` dependency fence and one `lean` program in the
-README. Pin a full public Git commit with the API the program uses.
-[Run both blocks](../scripts/README.md#check-a-consumer) before changing
-the pin. Keep the installation widget's revision tied to the source
-selected by the documentation build.
+## Structure the README
+
+Open with the project name, CI and license badges, the package and its
+imports. State the minimum stable tmux version before setup. Keep one
+`toml` dependency block pinned to a public Git commit. The site's
+installation widget uses the revision selected by the documentation build.
+
+Start each task heading with a link to the API. Follow it with what
+the call does. Show selection, a saved query, a dependent plan, a batch
+and control mode.
+
+Two tasks may share a program when one uses the other's result. Start
+each `lean` block with its imports. Follow it with exactly one `text` block
+containing the expected output, then a short note linking to the guide.
+
+[Run every program](../scripts/README.md#check-a-consumer) with the
+README's dependency before changing the pin. Close with the support
+status and exclusions. List only packages a reader can obtain today.
+Link to the registry and published reference once they are available.
+
+## Write a changelog entry
+
+In the [changelog](../CHANGELOG.md), put new entries under `Unreleased`.
+Name the task or failure a caller will recognize. Describe the result,
+any version boundary and how to try it. Link to a guide or runnable example
+and end the entry with the pull request number in parentheses.
+
+Use the [documentation check](../scripts/README.md#check-the-documentation)
+to follow local links. Open external destinations separately. Leave dates
+and version numbers for the release.
+
+## Check the meaning of saved queries
 
 In the [saved query guide](../docs/queries.md#exchange-version-1-requests),
 write one complete JSON request and keep each inline predicate array on
@@ -102,8 +129,11 @@ A syntactically valid change can reverse the meaning of a predicate.
 
 ## Document Lean code
 
-Introduce each module with `/-! ... -/` after its imports. Explain what the
-reader can obtain there. Put `/-- ... -/` before each declaration, including
+Introduce each module with `/-! ... -/` after its imports and before the
+first declaration or example. Explain what the reader can obtain there.
+Keep section comments beside the code they explain.
+
+Put `/-- ... -/` before each declaration, including
 private helpers, script entry points, test functions, constructors and
 fields. State the behavior that the type leaves implicit.
 

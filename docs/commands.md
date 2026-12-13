@@ -8,50 +8,71 @@ an explicit executable. The example owns the daemon.
 $ lean --run scripts/Live.lean -- lake env lean --run Examples/Commands.lean
 ```
 
-[`splitAndSend`](../Tmux/Plan.lean) creates a right pane with `-l 40%`
-and sends `-status;` as one literal argument. The example sends Enter
-separately and waits for both the terminal echo and the line from `cat`.
+[`Plan.run`](../Tmux/Plan.lean) creates a right pane with `-l 40%` and
+sends `-status;` as one literal argument. Enter is a separate step. The
+program waits for both the terminal echo and the line from `cat`.
+
+[`Connection.applyTo`](../Tmux/Plan.lean) runs a title change on each
+pane in the next snapshot. Check each result before counting successes.
+The last read verifies both titles.
 
 <!-- example Examples/Commands.lean -->
 ```lean
 import Tmux
 
-/-! Keep a successful split when a later send fails. -/
+/-! Send input after a split, then label both panes in a batch. -/
 
 open Tmux
 
-/-- Reports the new ID on failure and waits for both echoes on success. -/
+/-- Keep the new pane ID if a later step fails. -/
 private def send (c : Connection) : TmuxIO PaneId := do
-  let snapshot ← c.snapshot
-  let row ← TmuxIO.ofExcept (snapshot.panes.one.mapError Error.selection)
-  let target ← c.paneRef snapshot row.id
-  let (right, sent) ← c.splitAndSend target {
+  let before ← c.snapshot
+  let row ← TmuxIO.ofExcept (before.panes.one.mapError Error.selection)
+  let start ← c.paneRef before row.id
+  let split : SplitOptions := {
     placement := .right
     size := .percent (Percent.ofNat 40 (by decide))
     command := .program "/bin/cat" #["-u"]
-  } "-status;"
-  match sent with
-  | .error e =>
-    TmuxIO.ofIO (IO.eprintln s!"Created {right.id} before input failed")
+  }
+  let plan : Plan := ⟨start, #[.split split, .text "-status;", .keys #[.enter]]⟩
+  let report ← plan.run c
+  if let some e := report.failure? then
+    if report.current.id != start.id then
+      TmuxIO.ofIO (IO.eprintln s!"Created {report.current.id} before failure")
     throw e
-  | .ok () =>
-    c.sendKeys right #[.enter]
-    let _ ← c.waitForText right "-status;\n-status;"
-    return right.id
+  let _ ← c.waitForText report.current "-status;\n-status;"
+  return report.current.id
 
-/-- Prints the ID only after observing the terminal and process echoes. -/
+/-- Check each attempted target and read the two titles back from tmux. -/
+private def labelBoth (c : Connection) : TmuxIO Nat := do
+  let rows := (← c.snapshot).panes
+  let reports ← c.applyTo rows #[.title "ready"]
+  for report in reports do
+    if let some e := report.failure? then throw e
+  let after ← c.snapshot
+  unless reports.size == 2 && after.panes.size == 2 &&
+      after.panes.all (·.title == "ready") do
+    throw (.protocol "expected two labeled panes")
+  return reports.size
+
+/-- Report the echoed input and batch size after the server stops. -/
 def main : IO Unit := do
-  let pane ← TmuxIO.run <| withPrivateServer {
+  let (pane, count) ← TmuxIO.run <| withPrivateServer {
     width := 180, command := .program "/bin/cat" #["-u"]
-  } send
+  } fun c => do
+    let pane ← send c
+    return (pane, ← labelBoth c)
   IO.println s!"Echo observed in {pane}"
+  IO.println s!"Labeled {count} panes"
 ```
 
-After teardown, the program prints the ID returned by the split.
+After teardown, the program prints the new pane ID and the number of
+panes labeled by the batch.
 
 <!-- example Examples/Commands.expected -->
 ```text
 Echo observed in %1
+Labeled 2 panes
 ```
 
 For sizes read at runtime, use [`Percent.checked`](../Tmux/Command.lean)
@@ -65,16 +86,23 @@ shell source. `Program.default` uses the server's default.
 
 ## Keep the successful part
 
-`splitAndSend` returns a new reference and a separate input result.
+For just the split and the text,
+[`Connection.splitAndSend`](../Tmux/Plan.lean) returns a new reference and
+a separate input result.
 If the split succeeds but the send fails, keep the returned ID. Reobserve
 the same generation before deciding whether to send more input. Retrying
 the split can create another pane.
 
 [`Plan.run`](../Tmux/Plan.lean) validates every step first. A split changes the
-target for later steps. Inspect `PlanReport.current` and `results` even when
-`failure?` returns an error. `applyTo` freezes each selected ID once. It
-preserves repeated intentional steps. By default the first failed target ends a
-batch. Use `.continueBatch` for independent targets.
+target for later steps. Inspect [`PlanReport.current`](../Tmux/Plan.lean)
+and [`PlanReport.results`](../Tmux/Plan.lean) even when
+[`PlanReport.failure?`](../Tmux/Plan.lean) returns an error.
+
+[`Connection.applyTo`](../Tmux/Plan.lean) freezes each selected ID once.
+It preserves repeated intentional steps. By default the first failed target
+ends a batch. Use [`OnFailure.continueBatch`](../Tmux/Plan.lean) for
+independent targets. If the batch stops early, only attempted targets
+have reports.
 
 Plans on one connection run in sequence. Other clients and standalone
 operations can interleave. No grouping rolls back earlier changes.

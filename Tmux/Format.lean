@@ -19,11 +19,15 @@ inductive Source where
   | clients
 deriving Repr, DecidableEq
 
-/-- A sequence of reviewed stable fields. Combine compatible schemas with `<$>` and `<*>`. -/
+/--
+A sequence of reviewed stable fields. Combine compatible schemas with {lit}`<$>` and {lit}`<*>`.
+-/
 structure Schema (source : Source) (α : Type) where
+  /-- Restricts the counted codec to fields with repeatable native expansions. -/
   private mk ::
   /-- Required native field names in wire order. -/
   fields : Array String
+  /-- Read one row at the given column, using the row number for diagnostics. -/
   private read : Nat → Array Protocol.Cell → Nat → Except Error α
 
 variable {k : Source} {α β : Type}
@@ -39,9 +43,11 @@ def combine (f : Schema k (α → β)) (next : Unit → Schema k α) : Schema k 
       let fn ← f.read i row j
       return fn (← arg.read i row (j + f.fields.size))⟩
 
+/-- Project each decoded row without changing the native FORMAT. -/
 instance : Functor (Schema k) where
   map := mapped
 
+/-- Concatenate compatible FORMAT fields and advance by the first decoder's exact column count. -/
 instance : Seq (Schema k) where
   seq := combine
 
@@ -67,6 +73,7 @@ def Schema.command (s : Schema k α) : Array String :=
     | .clients => #["list-clients"]
   args ++ #["-F", s.render]
 
+/-- Tie a native field name to its accepted values and report the payload offset on failure. -/
 private def field (token expected : String) (parse : String → Option α) :
     Schema k α :=
   ⟨#[token], fun row cells i => do
@@ -76,6 +83,7 @@ private def field (token expected : String) (parse : String → Option α) :
     let some value := parse text | throw failure
     return value⟩
 
+/-- Reject empty values and spellings other than tmux's exact flag digits. -/
 private def boolean (token : String) : Schema k Bool :=
   field token "0 or 1" fun s =>
     match s with
@@ -83,12 +91,15 @@ private def boolean (token : String) : Schema k Bool :=
     | "0" => some false
     | _ => none
 
+/-- Keep unavailable numeric fields distinct from an observed zero. -/
 private def number (token : String) : Schema k Nat :=
   field token "canonical unsigned decimal" (fun s => decimal? s)
 
+/-- Require the field's expected session, window or pane sigil. -/
 private def target (kind : Kind) (token : String) : Schema k (Id kind) :=
   field token "canonical target ID" (Id.parse? kind)
 
+/-- Read the same session-relative slot from both window and pane listings. -/
 private def link : Schema k WindowLink :=
   WindowLink.mk <$> target .session "session_id" <*> target .window "window_id" <*>
     number "window_index" <*> boolean "window_active"
@@ -102,7 +113,7 @@ def windows : Schema .windows (WindowLink × Window) :=
   (fun l name width height => (l, Window.mk l.windowId name width height)) <$>
     link <*> field "window_name" "UTF-8" some <*> number "window_width" <*> number "window_height"
 
-/-- Unique identity within a daemon, as seen by `list-panes`. -/
+/-- Unique identity within a daemon, as seen by {lit}`list-panes`. -/
 def paneId : Schema .panes PaneId := target .pane "pane_id"
 
 /-- Pane title, including an empty title. -/

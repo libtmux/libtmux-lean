@@ -8,12 +8,15 @@ public section
 namespace Tmux.Connection
 open Internal
 
+/-- Reject empty names and NUL before entering tmux's shared paste buffer namespace. -/
 private def bufferName (name : String) : TmuxIO Unit := do
   if name.isEmpty || name.contains '\x00' then throw (.invalid "invalid buffer name")
 
+/-- Keep option-like content after the argument terminator so the payload stays literal. -/
 private def writeBuffer (name content : String) :=
   #["set-buffer", "-b", name, "--", content]
 
+/-- Name both the destination and the buffer, with optional deletion after a successful paste. -/
 private def paste (id : PaneId) (name : String) (deleteAfter : Bool) :=
   #["paste-buffer", "-t", id.render, "-b", name] ++ (if deleteAfter then #["-d"] else #[])
 
@@ -47,6 +50,10 @@ def pasteBuffer (c : Connection) (target : PaneRef) (name : String) (deleteAfter
   bufferName name
   let _ ← execute c b #[paste target.id name deleteAfter] true (some target.id.render)
 
+/--
+Check every stage before creating a unique temporary buffer and retain cleanup failures even if the
+creation reply is lost.
+-/
 private def staged (c : Connection) (b : Budget) (target : PaneRef) (content : String)
     (cleanup : IO.Ref (Array String)) : TmuxIO Unit := do
   checkRef c target

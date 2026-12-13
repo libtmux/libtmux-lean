@@ -7,11 +7,14 @@ public import Tests.Check
 open Tmux
 namespace Tests
 
+/-- Keep input deterministic by running a known program in the initial pane. -/
 private def owned : PrivateOptions := { command := .program "/bin/cat" #["-u"] }
 
+/-- Abort a live scenario at the first failed ownership or identity check. -/
 private def expect (condition : Bool) (label : String) : TmuxIO Unit := do
   unless condition do throw (.invalid label)
 
+/-- Open two handles on the same daemon and require each to reject the other's targets. -/
 private def verifyBorrow (c : Connection) (s : Snapshot) (target : PaneRef) :
     TmuxIO Connection := do
   withConnection { endpoint := c.endpoint } fun other => do
@@ -24,6 +27,7 @@ private def verifyBorrow (c : Connection) (s : Snapshot) (target : PaneRef) :
     let _ ← other.paneRef own target.id
     return other
 
+/-- Validate an owned observation, mutate one target and check cancellation and disappearance. -/
 private def inspect (c : Connection) (expected : String) : TmuxIO Connection := do
   expect (toString c.daemon.version == expected && toString c.clientVersion == expected)
     "release mismatch"

@@ -73,11 +73,13 @@ structure HookEntry where
   program : String
 deriving DecidableEq, Repr
 
+/-- Resolve a scoped reference before spelling a native target argument. -/
 private def targetScope (c : Connection) {k : Kind} (r : Ref k) (mode : Array String) :
     TmuxIO (Array String × Option String) := do
   checkRef c r
   return (mode ++ #["-t", r.id.render], some r.id.render)
 
+/-- Keep global and local flags distinct and return the target used in command diagnostics. -/
 private def location (c : Connection) : OptionScope → TmuxIO (Array String × Option String)
   | .server => pure (#["-s"], none)
   | .globalSession => pure (#["-g"], none)
@@ -86,20 +88,24 @@ private def location (c : Connection) : OptionScope → TmuxIO (Array String × 
   | .window r => targetScope c r #["-w"]
   | .pane r => targetScope c r #["-p"]
 
+/-- Restrict hook queries to their supported scopes. -/
 private def hookLocation (c : Connection) : HookScope → TmuxIO (Array String × Option String)
   | .global => pure (#["-g"], none)
   | .session r => targetScope c r #[]
 
+/-- Reject an invalid option name before constructing its command. -/
 private def validName (name : String) : TmuxIO Unit := do
   if name.isEmpty || name == "@" ||
       !name.toList.all (fun c => c.isAlphanum || "@-_.".contains c) then
     throw (.invalid "expected one native option name")
 
+/-- Render a complete hook array name or one explicit sparse index. -/
 private def hookName (hook : Hook) (index : Option Nat) : String :=
   match index with
   | some n => s!"{hook.token}[{n}]"
   | none => hook.token
 
+/-- Recognize empty overrides and preserve the server's indices when decoding hook output. -/
 private def parseHooks (hook : Hook) (bytes : ByteArray) :
     Except Error (Option (Array HookEntry)) := do
   if bytes.isEmpty then return none
@@ -119,7 +125,7 @@ private def parseHooks (hook : Hook) (bytes : ByteArray) :
 
 namespace Connection
 
-/-- Set one option without requesting FORMAT expansion. Set `append` to use native append
+/-- Set one option without requesting FORMAT expansion. Set {lit}`append` to use native append
 semantics, including an inherited value where tmux provides one. -/
 def setOption (c : Connection) (scope : OptionScope) (name value : String) (append := false)
     (options : RequestOptions := {}) : TmuxIO Unit := do
@@ -137,8 +143,11 @@ def unsetOption (c : Connection) (scope : OptionScope) (name : String)
   let (flags, id) ← location c scope
   let _ ← execute c b #[#["set-option", "-u"] ++ flags ++ #["--", name]] true id
 
-/-- Read a native printed option, optionally including inherited values. `none` means no
-value in scope and `some ""` means an explicitly empty value. -/
+/--
+Read a native printed option. With inheritance disabled, {name}`Option.none` means the
+scope has no local value. An empty override produces {lean}`some ""` instead.
+Use {name}`Connection.unsetOption` to restore inheritance.
+-/
 def getOption (c : Connection) (scope : OptionScope) (name : String) (inheritValue := false)
     (options : RequestOptions := {}) : TmuxIO (Option String) := do
   let b ← budget options

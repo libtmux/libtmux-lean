@@ -31,6 +31,7 @@ inductive ProcessField where
   /-- Foreground command name, as reported by tmux. -/
   | command
 
+/-- Map the closed process field catalog to one native callback per requested value. -/
 private def fieldName : ProcessField → String
   | .path => "pane_current_path"
   | .command => "pane_current_command"
@@ -75,6 +76,9 @@ def text (label : String) (bytes : ByteArray) : Except Error String := do
   let some value := String.fromUTF8? bytes | throw (.decode ⟨label, 0, "UTF-8", 0⟩)
   return value
 
+/--
+Generate a printed capture for one explicit pane without changing the server's paste buffers.
+-/
 private def captureArgs (id : String) (opts : CaptureOptions) : Array String := Id.run do
   let mut args := #["capture-pane", "-p", "-t", id]
   if opts.joinWrapped then args := args.push "-J"
@@ -112,19 +116,24 @@ end Internal
 namespace Connection
 open Internal
 
-/-- Return the client-printed capture, including row endings. On an unisolated stream
-use `raw` only if the caller can interpret owner messages. -/
+/--
+Read the visible terminal grid, including row endings. A hook that can add text to this
+client's stream makes the output ambiguous. Use {name}`Connection.raw` only if the caller
+can distinguish the owner's messages from the pane contents.
+-/
 def captureBytes (c : Connection) (pane : PaneRef) (opts : CaptureOptions := {})
     (options : RequestOptions := {}) : TmuxIO ByteArray := do
   capture c (← budget options) pane opts
 
-/-- Decode an isolated capture as UTF-8. -/
+/-- Decode {name}`Connection.captureBytes` as UTF-8. Invalid text raises {name}`Error.decode`. -/
 def captureText (c : Connection) (pane : PaneRef) (opts : CaptureOptions := {})
     (options : RequestOptions := {}) : TmuxIO String := do
   TmuxIO.ofExcept (text "capture-pane" (← c.captureBytes pane opts options))
 
 /-- Poll joined screen text with a single monotonic deadline. This never attaches a
-client. A retained dead pane cannot satisfy the condition from its old screen. -/
+client. A retained dead pane cannot satisfy the condition from its old screen.
+A match establishes only what {name}`Connection.captureText` could read from the screen.
+It does not establish completion of the foreground process. -/
 def waitForText (c : Connection) (pane : PaneRef) (needle : String)
     (options : RequestOptions := {}) : TmuxIO String := do
   let b ← budget options

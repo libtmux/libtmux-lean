@@ -9,6 +9,7 @@ public section
 namespace Tmux.Connection
 open Internal
 
+/-- Read exactly one active pane's stored layout and require a matching parent and wire version. -/
 private def readLayout (c : Connection) (w : WindowRef) (b : Budget) : TmuxIO Layout := do
   checkRef c w
   let schema := Format.windowLayout
@@ -27,6 +28,9 @@ def windowLayout (c : Connection) (window : WindowRef) (options : RequestOptions
     TmuxIO Layout := do
   readLayout c window (← budget options)
 
+/--
+Compare assignments by native index in version 2 and by traversal order in the legacy format.
+-/
 private def identityOrder (l : Layout) : Array (PaneId × Nat) :=
   let entries := l.panes.map fun p =>
     match p.metadata with

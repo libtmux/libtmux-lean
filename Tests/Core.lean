@@ -7,6 +7,7 @@ public import Tests.Check
 open Tmux
 namespace Tests
 
+/-- Order stable, patched and prerelease clients and reject malformed release text. -/
 private def versions : Suite Unit := do
   let ordered := ["next-3.7", "3.7-rc", "3.7-rc2", "3.7-rc12", "3.7", "3.7a", "3.10"]
   for (x, y) in ordered.zip ordered.tail do
@@ -23,6 +24,7 @@ private def versions : Suite Unit := do
     check (Id.parse? .pane x).isNone s!"bad ID {x}"
   check (Id.parse? .pane "%4294967295" == some ⟨4294967295⟩) "uint32 maximum"
 
+/-- Split native records at byte boundaries and check strict decoding and error locations. -/
 private def framing : Suite Unit := do
   let schema := Prod.mk <$> Format.paneId <*> Format.paneTitle
   check (schema.render == "#{n:pane_id}:#{pane_id},#{n:pane_title}:#{pane_title},") "FORMAT order"
@@ -58,6 +60,7 @@ public def fixture : Listings :=
   ⟨#[⟨⟨0⟩, "dev"⟩, ⟨⟨1⟩, "guest"⟩], #[(a, w), (b, ⟨⟨5⟩, "guest", 80, 20⟩), (c, w)],
     #[⟨a, p⟩, ⟨b, ⟨⟨5⟩, ⟨5⟩, "log", 80, 20, true, false⟩⟩, ⟨c, p⟩], #[]⟩
 
+/-- Check physical identity and selection against a hand-built linked window. -/
 private def graph : Suite Unit := do
   let s ← must (Snapshot.ofListings fixture)
   check (s.panes.size == 2 && s.paneOccurrences.size == 3) "physical and contextual counts"

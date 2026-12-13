@@ -7,12 +7,14 @@ public import Tests.Scenario
 open Tmux
 namespace Tests
 
+/-- Exercise separators, control bytes, quoting, multibyte characters and trailing newlines. -/
 private def corpus : List String :=
   ["", "\t", "\n", "\n1:\n,\n", "x\ry", "a\x1bb", "\x07", "~", "~path", "\"", "'", "\\",
    "\\n", "#", " ", ";", "final;", "\\;", "#{pane_id}", "#{x} \"quoted\" \\ end\na\tb\n",
    "🍵,中文 é", "$$ %%", "a\x01b", "field:1,2,data|", "line\n\n", "a,:\n\tb", "\x08", "\x0b",
    "\x0c", "\"quoted\"", "~foo bar", "‘x’"]
 
+/-- Use native output for each sample to expose printer transformations and escape differences. -/
 private def samples (c : Connection) : Scenario Unit := do
   let v := c.daemon.version
   let transforming := v.atLeast (.stable 4) && !v.atLeast (.stable 6)
@@ -36,6 +38,7 @@ private def samples (c : Connection) : Scenario Unit := do
       verify ((Protocol.argument escaped).toOption == some value.toUTF8)
         s!"argument {repr value} escaped to {repr (String.fromUTF8? escaped)}"
 
+/-- Inspect pane coordinates after applying each mirrored layout at its release boundary. -/
 private def mirrored (c : Connection) : Scenario Unit := do
   let graph ← c.snapshot
   let window ← c.windowRef graph ⟨0⟩

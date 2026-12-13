@@ -33,6 +33,7 @@ public structure Limits where
   /-- Maximum UTF-8 bytes in one decoded string. -/
   text : Nat := 4096
 
+/-- Choose the lowercase hexadecimal digit used in a Unicode escape. -/
 private def nibble (n : Nat) : Char := Char.ofNat (if n < 10 then n + 48 else n + 87)
 
 /-- Quote a Unicode string, escaping every ASCII control character. -/
@@ -46,42 +47,56 @@ public def quote (s : String) : String := Id.run do
     else out := out.push c
   return out.push '"'
 
+/-- Keep path-aware parsing state separate from the requested resource limits. -/
 private structure Input where
+  /-- Decoded input after the byte limit has been checked. -/
   chars : Array Char
+  /-- Budgets shared by the whole value, including nested arrays and objects. -/
   limits : Limits
+  /-- Zero-based character index into the decoded input. -/
   pos : Nat := 0
+  /-- Total number of scalars and containers already visited. -/
   nodes : Nat := 0
 
+/-- Combine position updates with the first parse error. -/
 private abbrev Read := StateT Input (Except Error)
 
+/-- Report both a logical field path and the position where the value became invalid. -/
 private def bad (path reason : String) : Read α := do
   throw (.invalid s!"{path} at character {(← get).pos}: {reason}")
 
+/-- Inspect a possible next character without advancing at end of input. -/
 private def peek : Read (Option Char) := do
   let s ← get
   return s.chars[s.pos]?
 
+/-- Advance one character after a successful match. -/
 private def advance : Read Unit := modify fun s => { s with pos := s.pos + 1 }
 
+/-- Require a character and preserve the current path in any end-of-input error. -/
 private def takeChar (path : String) : Read Char := do
   let some c ← peek | bad path "unexpected end"
   advance
   return c
 
+/-- Consume a punctuation character only when present. -/
 private def eat (c : Char) : Read Bool := do
   if (← peek) != some c then return false
   advance
   return true
 
+/-- Require the delimiter selected by the enclosing JSON construct. -/
 private def expect (path : String) (c : Char) : Read Unit := do
   unless ← eat c do bad path s!"expected '{c}'"
 
+/-- Skip only the whitespace permitted by the JSON grammar. -/
 private def spaces : Read Unit := do
   for _ in [:(← get).chars.size] do
     let some c ← peek | break
     if ![' ', '\n', '\r', '\t'].contains c then break
     advance
 
+/-- Parse exactly four hexadecimal digits of one UTF-16 code unit. -/
 private def hex4 (path : String) : Read Nat := do
   let mut v := 0
   for _ in [:4] do
@@ -91,6 +106,7 @@ private def hex4 (path : String) : Read Nat := do
     else bad path "invalid Unicode escape"
   return v
 
+/-- Decode JSON escapes and combine surrogate pairs before comparing object keys. -/
 private def escaped (path : String) : Read Char := do
   match ← takeChar path with
   | '"' => return '"'
@@ -112,6 +128,7 @@ private def escaped (path : String) : Read Char := do
     return Char.ofNat (0x10000 + (n - 0xd800) * 1024 + (lo - 0xdc00))
   | _ => bad path "unknown string escape"
 
+/-- Enforce the decoded UTF-8 budget and reject unescaped control characters. -/
 private def string (path : String) : Read String := do
   expect path '"'
   let bound := (← get).limits.text
@@ -125,6 +142,7 @@ private def string (path : String) : Read String := do
     if out.utf8ByteSize > bound then break
   bad path "string too long"
 
+/-- Accept the bounded integral subset without fractional or exponent notation. -/
 private def integer (path : String) : Read Value := do
   let neg ← eat '-'
   let mut digits := ""
@@ -138,6 +156,7 @@ private def integer (path : String) : Read Value := do
     bad path "noncanonical or excessive integer"
   return .number (if neg then -(Int.ofNat n) else Int.ofNat n)
 
+/-- Parse nested containers under independent depth, total value and member limits. -/
 private def readValue (path : String) : Nat → Read Value
   | 0 => bad path "excessive nesting"
   | depth + 1 => do

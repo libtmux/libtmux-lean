@@ -10,7 +10,9 @@ namespace Tmux
 
 /-- A shared cancellation signal. Cancellation never rolls back a tmux command. -/
 structure CancelToken where
+  /-- Gives each new token a fresh signal shared by every copy. -/
   private mk ::
+  /-- Shared across copies of the token so a waiting operation can observe cancellation. -/
   private flag : IO.Ref Bool
 
 /-- Allocate an independent, initially clear signal. -/
@@ -79,6 +81,9 @@ def isolatedEnv : Array (String × Option String) :=
   #["TMUX", "TMUX_PANE", "LIBTMUX_SOCKET", "LIBTMUX_SOCKET_PATH",
     "LIBTMUX_SOCKET_NAME"].map (·, none)
 
+/--
+Keep at most the requested byte count but continue draining until the supervisor closes the pipe.
+-/
 private def drain (handle : IO.FS.Handle) (limit : Nat) (excess : IO.Ref Bool) :
     IO ByteArray := do
   let mut kept := ByteArray.empty
@@ -94,6 +99,7 @@ private def drain (handle : IO.FS.Handle) (limit : Nat) (excess : IO.Ref Bool) :
 abbrev Pipes : IO.Process.StdioConfig :=
   { stdin := .null, stdout := .piped, stderr := .piped }
 
+/-- Collect both reader results and the direct child's exit within the cleanup deadline. -/
 private def harvest (child : IO.Process.Child Pipes) (out err : Task (Except IO.Error ByteArray))
     (untilMs : Nat) : TmuxIO Output := do
   repeat

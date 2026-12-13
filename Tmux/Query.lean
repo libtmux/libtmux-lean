@@ -47,24 +47,30 @@ public def explain (_ : Query α) : Explanation :=
     maximumLaunches := 16
     minimum := Version.minimum }
 
+/-- Choose the stable wire spelling of a relation quantifier. -/
 private def quantifierName : Quantifier → String
   | .some => "some"
   | .every => "every"
   | .none => "none"
 
+/-- Limit the UTF-8 size of a literal before quoting it in the request. -/
 private def literal (path text : String) : Except Error String := do
   if text.utf8ByteSize > 4096 then throw (.invalid s!"{path}: literal too long")
   return quote text
 
+/-- Encode one field comparison in the versioned predicate representation. -/
 private def triple (op field value : String) : String :=
   "[" ++ quote op ++ "," ++ quote field ++ "," ++ value ++ "]"
 
+/-- Share a node count across all branches of a request, including related rows. -/
 private abbrev Visit := StateT Nat (Except Error)
 
+/-- Fail at the path that exceeds the total predicate budget. -/
 private def visit (path : String) : Visit Unit := do
   if (← get) ≥ 255 then throw (.invalid s!"{path}: too many predicates")
   modify (· + 1)
 
+/-- Emit the closed predicate tree with a separate limit on nesting. -/
 private def emit (path : String) (p : PanePred) : Nat → Visit String
   | 0 => throw (.invalid s!"{path}: predicate too deep")
   | depth + 1 => do
@@ -100,6 +106,7 @@ public def validate (query : Query α) : Except Error Unit :=
   match query with
   | .panes p => (encode (.panes p)).map fun _ => ()
 
+/-- Accept only the supported wire names for to-many predicates. -/
 private def quantifier (path name : String) : Except Error Quantifier :=
   match name with
   | "some" => .ok .some
@@ -107,6 +114,7 @@ private def quantifier (path name : String) : Except Error Quantifier :=
   | "none" => .ok .none
   | _ => .error (.invalid s!"{path}[1]: unknown quantifier")
 
+/-- Build typed constructors from the validated operator and field pair at each path. -/
 private def decodePred (path : String) (value : Value) : Nat → Visit PanePred
   | 0 => throw (.invalid s!"{path}: predicate too deep")
   | depth + 1 => do

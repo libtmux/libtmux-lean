@@ -8,7 +8,7 @@ public section
 open Tmux
 namespace Tests
 
-/-- A counted live workload, lifted into the package test driver by `scenario`. -/
+/-- A counted live workload, with a counter shared by the live checks in one server scope. -/
 abbrev Scenario := StateT Nat TmuxIO
 
 /-- Fail immediately on the first unexpected observation. -/

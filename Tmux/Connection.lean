@@ -9,6 +9,9 @@ public section
 namespace Tmux.Connection
 open Internal
 
+/--
+Decode the selected schema from bounded native output and charge parsing to the same deadline.
+-/
 private def listing (c : Connection) (b : Budget) {k : Format.Source}
     (schema : Format.Schema k α) : TmuxIO (Array α) := do
   let bytes ← execute c b #[schema.command] false
@@ -21,6 +24,7 @@ def project (c : Connection) {k : Format.Source} (schema : Format.Schema k α)
     (options : RequestOptions := {}) : TmuxIO (Array α) := do
   listing c (← budget options) schema
 
+/-- Time four server listings and bind a consistent graph to this connection's generation. -/
 private def acquire (c : Connection) (b : Budget) : TmuxIO Snapshot := do
   let start ← IO.monoMsNow
   let sessions ← listing c b Format.sessions
@@ -31,18 +35,30 @@ private def acquire (c : Connection) (b : Budget) : TmuxIO Snapshot := do
   b.check "snapshot" .response
   return observed c graph start (← IO.monoMsNow)
 
+/-- Retry only a conflicting observation, once and within its original budget. -/
 private def complete (c : Connection) (b : Budget) : TmuxIO Snapshot := do
   try acquire c b catch e =>
     match e with
     | .observation _ => acquire c b
     | _ => throw e
 
-/-- Acquire sessions, placements, panes and clients. Retry one conflicting graph within the
-original deadline. A successful snapshot can span several different instants. -/
+/--
+Read sessions, window links, panes and attached clients across the daemon. This uses
+four listings and one qualification client per listing. A conflict can repeat that
+pass once within the original deadline. The acquisition interval can span several
+server states.
+
+Filter {name}`Snapshot.panes` locally. Call {name}`Connection.paneRef` with this
+snapshot and a selected ID before issuing a pane command.
+-/
 def snapshot (c : Connection) (options : RequestOptions := {}) : TmuxIO Snapshot := do
   complete c (← budget options)
 
-/-- Check the request before any client launch. Keep the freshly acquired graph with the rows. -/
+/--
+Validate the request before any client launch and evaluate it against a fresh
+{name}`Connection.snapshot`. Resolve targets from the returned {name}`Selection.snapshot`.
+See {name}`Query.explain` for acquisition cost and ordering.
+-/
 def fetch (c : Connection) (request : Query α) (options : RequestOptions := {}) :
     TmuxIO (Selection α) := do
   let b ← budget options
@@ -67,8 +83,13 @@ def linkWindow (c : Connection) (window : WindowRef) (session : SessionRef) (ind
   let _ ← execute c b #[#["link-window", "-d", "-s", window.id.render,
     "-t", s!"{session.id}:{index}"]] true (some window.id.render)
 
-/-- Set a literal title once. Refuse an empty title on 3.7 and backslashes from 3.7
-because those daemons cannot preserve them. A fresh snapshot verifies the result. -/
+/--
+Send one literal title change using a {name}`PaneRef`. Empty titles on 3.7 and
+backslashes from 3.7 are refused because those daemons change the supplied value.
+
+The original observation stays unchanged. Read another {name}`Connection.snapshot`
+to verify the effect after a lost reply. A removed pane yields {name}`Error.stale`.
+-/
 def setPaneTitle (c : Connection) (pane : PaneRef) (title : String)
     (options : RequestOptions := {}) : TmuxIO Unit := do
   let b ← budget options

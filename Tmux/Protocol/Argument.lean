@@ -2,11 +2,12 @@ module
 
 public import Tmux.Error
 
-/-! Inverse of the reviewed tmux `q/a` argument escapes. Operate on bytes until a
+/-! Inverse of the reviewed tmux {lit}`q/a` argument escapes. Operate on bytes until a
 field declares that its result should be UTF-8. -/
 
 namespace Tmux.Protocol
 
+/-- Translate one named tmux argument escape. Octal sequences consume three digits separately. -/
 private def unescape : UInt8 → Option UInt8
   | 97 => some 7
   | 98 => some 8

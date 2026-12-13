@@ -81,8 +81,9 @@ inductive PanePlacement where
   | floating (geometry : Geometry) (z : Nat)
 deriving Repr, BEq
 
-/-- One validated layout. `source` is the exact captured text for a later restore. -/
+/-- One validated layout. {lit}`source` is the exact captured text for a later restore. -/
 structure Layout where
+  /-- Preserves the validated relationship between the tree, stacking order and wire text. -/
   private mk ::
   /-- The actual wire version. -/
   encoding : LayoutEncoding
@@ -110,28 +111,44 @@ def checksum (payload : String) : UInt16 :=
   payload.toUTF8.data.foldl (fun acc byte =>
     ((acc >>> 1) ||| (acc <<< 15)) + byte.toUInt16) 0
 
+/-- Identify layout failures separately from FORMAT framing errors. -/
 private def invalid (message : String) := Error.invalid ("layout: " ++ message)
 
+/--
+Keep native children together until validation separates floating leaves from the tiled tree.
+-/
 private inductive Cell where
+  /--
+  Carry a version 2 stacking index when present. Legacy stacking arrives in a separate suffix.
+  -/
   | leaf (p : LayoutPane) (z : Option Nat)
+  /-- Preserve the original bounds while validating the child partition. -/
   | branch (g : Geometry) (horizontal : Bool) (children : Array Cell)
 
+/-- Bounded input cursor for a legacy layout's checksummed payload. -/
 private structure Input where
+  /-- Characters after the four-digit checksum and comma. -/
   data : Array Char
+  /-- Zero-based character offset in the payload. -/
   pos : Nat := 0
 
+/-- Propagate the first invalid token without returning a partial layout. -/
 private abbrev Read := StateT Input (Except Error)
 
+/-- Inspect the delimiter without consuming the next cell. -/
 private def peek : Read (Option Char) := do
   let input ← get
   return input.data[input.pos]?
 
+/-- Move past one validated character. -/
 private def advance : Read Unit := modify fun i => { i with pos := i.pos + 1 }
 
+/-- Consume one required delimiter or report its expected position. -/
 private def take (c : Char) : Read Unit := do
   unless (← peek) == some c do throw (invalid s!"expected {c} at {(← get).pos}")
   advance
 
+/-- Read a canonical unsigned 32-bit component, rejecting empty input and padding. -/
 private def number : Read Nat := do
   let mut word := ""
   for _ in [:10] do
@@ -142,6 +159,7 @@ private def number : Read Nat := do
   let some n := decimal? word | throw (invalid s!"expected decimal at {(← get).pos}")
   return n
 
+/-- Permit negative positions for floating panes while rejecting negative zero. -/
 private def offset : Read Int := do
   if (← peek) == some '-' then
     advance
@@ -150,6 +168,7 @@ private def offset : Read Int := do
     return -Int.ofNat n
   return Int.ofNat (← number)
 
+/-- Read the dimensions and offsets shared by legacy leaves and internal splits. -/
 private def rectangle : Read Geometry := do
   let w ← number
   take 'x'
@@ -159,6 +178,7 @@ private def rectangle : Read Geometry := do
   take ','
   return ⟨w, h, x, ← offset⟩
 
+/-- Descend through brace or bracket groups under the depth and child-count limits. -/
 private def legacyCell : Nat → Read Cell
   | 0 => throw (invalid "nesting limit")
   | depth + 1 => do
@@ -178,6 +198,7 @@ private def legacyCell : Nat → Read Cell
     take (if across then '}' else ']')
     return .branch g across children
 
+/-- Read the root, any 3.7 stacking suffix and the exact end of the payload. -/
 private def legacy : Read (Cell × Array LayoutPane) := do
   let root ← legacyCell 32
   let mut floats := #[]
@@ -193,6 +214,7 @@ private def legacy : Read (Cell × Array LayoutPane) := do
   if (← peek).isSome then throw (invalid "trailing input")
   return (root, floats)
 
+/-- Verify all four hexadecimal digits against the payload before parsing its geometry. -/
 private def parseLegacy (s : String) : Except Error (Cell × Array LayoutPane) := do
   let header := (s.take 4).toString
   unless header.length == 4 && (s.drop 4).startsWith "," do
@@ -209,29 +231,36 @@ private def parseLegacy (s : String) : Except Error (Cell × Array LayoutPane) :
   return (← legacy.run { data := payload.toList.toArray }).1
 
 open Internal.Json
+/-- Retain the JSON members after the shared reader has rejected duplicate keys. -/
 private abbrev Fields := Array (String × Value)
 
+/-- Distinguish an omitted member from one present with the wrong type. -/
 private def lookup (fields : Fields) (name : String) : Option Value :=
   (fields.find? (·.1 == name)).map Prod.snd
 
+/-- Reject extra JSON keys so an unknown layout extension cannot silently lose semantics. -/
 private def keys (fields : Fields) (allowed : List String) : Except Error Unit := do
   for (key, _) in fields do
     unless allowed.contains key do throw (invalid s!"unknown member {key}")
 
+/-- Check the nonnegative signed integer range used for pane indices. -/
 private def nat (n : Int) : Except Error Nat := do
   if n < 0 || n > 2147483647 then throw (invalid "out of range index")
   return n.toNat
 
+/-- Require an integer even when the expected value might be zero. -/
 private def intField (fields : Fields) (name : String) : Except Error Int := do
   let some (.number n) := lookup fields name | throw (invalid s!"expected numeric {name}")
   return n
 
+/-- Preserve absence while checking the type and range of any supplied index. -/
 private def optionalIndex (fields : Fields) (name : String) : Except Error (Option Nat) := do
   match lookup fields name with
   | none => return none
   | some (.number n) => return some (← nat n)
   | _ => throw (invalid s!"bad index {name}")
 
+/-- Interpret version 2 leaves and splits without accepting fields from the other cell shape. -/
 private def jsonCell (v : Value) : Nat → Except Error Cell
   | 0 => throw (invalid "nesting limit")
   | depth + 1 => do
@@ -259,6 +288,9 @@ private def jsonCell (v : Value) : Nat → Except Error Cell
       return .branch g (kind == "h") (← children.mapM (fun child => jsonCell child depth))
     | _ => throw (invalid "unknown cell type")
 
+/--
+Require an explicit version 2 envelope and limit cell recursion independently of JSON nesting.
+-/
 private def parseJson (s : String) : Except Error Cell := do
   let .object obj ← Internal.Json.parse s { depth := 68, nodes := 8192 }
     | throw (invalid "expected an object")
@@ -284,15 +316,23 @@ cell between consecutive tiles. No floating geometry participates. -/
   if across then return x == g.left + g.width + 1
   return y == g.top + g.height + 1
 
+/-- Track identity, stacking and focus across the whole tree while checking each split locally. -/
 private structure Seen where
+  /-- Leaves in traversal order, including each floating ID exactly once. -/
   panes : Array LayoutPane := #[]
+  /-- Floating leaves before ordering by their z positions. -/
   floating : Array FloatingPane := #[]
+  /-- Assigned version 2 pane indices for uniqueness and continuity checks. -/
   indexes : Array Nat := #[]
+  /-- Positions in the most recently focused pane list. -/
   recent : Array Nat := #[]
+  /-- Whether a preceding leaf has already claimed focus. -/
   active : Bool := false
 
+/-- Accumulate global layout invariants while traversing native cells. -/
 private abbrev Check := StateT Seen (Except Error)
 
+/-- Record one identity and return a tile only for a nonfloating leaf. -/
 private def visit (p : LayoutPane) (z : Option Nat) : Check (Option Tile) := do
   let state ← get
   if state.panes.size ≥ 256 then throw (invalid "pane limit")
@@ -312,6 +352,7 @@ private def visit (p : LayoutPane) (z : Option Nat) : Check (Option Tile) := do
     return none
   return some (.pane p)
 
+/-- Remove floating leaves and check each remaining split against its parent's rectangle. -/
 private def partition (stack : Array LayoutPane) (cell : Cell) : Nat → Check (Option Tile)
   | 0 => throw (invalid "nesting limit")
   | depth + 1 => do
@@ -327,9 +368,11 @@ private def partition (stack : Array LayoutPane) (cell : Cell) : Nat → Check (
       if let #[only] := children then return some only
       return some (.split g across children)
 
+/-- Check coverage from a chosen base after duplicate positions have been excluded. -/
 private def contiguous (indexes : Array Nat) (base : Nat) : Bool :=
   indexes.all fun n => n ≥ base && n < base + indexes.size
 
+/-- Reconcile the wire format, geometry and global pane inventory before exposing a layout. -/
 private def assemble (s : String) : Except Error Layout := do
   if s.utf8ByteSize > 65536 then throw (invalid "byte limit")
   let isJson := s.startsWith "{"
@@ -352,6 +395,7 @@ Further bounds and partition checks are performed during assembly. -/
   layout.panes.size > 0 ∧ (layout.panes.toList.map (·.id)).Nodup ∧
     ∀ p ∈ layout.panes.toList, p.geometry.valid = true
 
+/-- Check the observable inventory invariant on the exposed pane records. -/
 instance (layout : Layout) : Decidable layout.WellFormed := by
   unfold WellFormed
   infer_instance

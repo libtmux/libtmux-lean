@@ -113,6 +113,7 @@ def Failure.describe (f : Failure) : String :=
     (f.exitCode.map (fun n => s!" (exit {n})")).getD "" ++
     if f.uncertain then " (outcome unknown)" else ""
 
+/-- Summarize the failed operation while leaving structured evidence available for recovery. -/
 instance : ToString Error where
   toString
     | .invalid msg => "invalid request: " ++ msg

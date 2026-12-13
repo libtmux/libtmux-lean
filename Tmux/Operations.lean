@@ -15,6 +15,7 @@ structure NativeOutput where
 
 /-- A particular placement of an observed window in one session. -/
 structure LinkRef where
+  /-- Captures the session and window references together with their observed slot. -/
   private mk ::
   /-- Owning session. -/
   session : SessionRef
@@ -72,6 +73,9 @@ def linkRef (c : Connection) (s : Snapshot) (link : WindowLink) : TmuxIO LinkRef
   unless s.windowLinks.toArray.contains link do throw (.stale "window link")
   return ⟨session, window, link.index⟩
 
+/--
+Guard the slot with its expected window ID in tmux's synchronous conditional before changing it.
+-/
 private def changeLink (c : Connection) (b : Budget) (link : LinkRef)
     (destination : Option (SessionRef × Nat)) : TmuxIO Unit := do
   checkRef c link.session
@@ -108,6 +112,9 @@ def newWindow (c : Connection) (session : SessionRef) (opts : WindowOptions := {
   let cmd ← TmuxIO.ofExcept (Command.newWindow session.id opts)
   return issued c (← submit c b cmd (some session.id.render))
 
+/--
+Check the reference and pass its exact target to a command whose successful result carries no data.
+-/
 private def targetUnit (c : Connection) {k : Kind} (r : Ref k) (verb : String)
     (args : Array String) (options : RequestOptions) : TmuxIO Unit := do
   let b ← budget options

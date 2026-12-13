@@ -7,6 +7,9 @@ public import Tests.Scenario
 open Tmux
 namespace Tests
 
+/--
+Use a captured version 2 leaf with explicit focus and native index as an independent fixture.
+-/
 private def single := "{\"V\":2,\"L\":{\"t\":\"p\",\"w\":80,\"h\":24,\"x\":0,\"y\":0," ++
   "\"a\":true,\"i\":0,\"I\":\"%0\"}}"
 
@@ -41,6 +44,7 @@ public def layoutCodec : Suite Unit := do
       String.ofList (List.replicate 65537 'x')] do
     check (!(Layout.parse bad).isOk) "accepted malformed layout"
 
+/-- Change the split axis, restore it, then replace a pane and check that restoration refuses. -/
 private def restore (c : Connection) : Scenario Unit := do
   let s ← c.snapshot
   let w ← c.windowRef s ⟨0⟩
@@ -84,6 +88,7 @@ private def restore (c : Connection) : Scenario Unit := do
     "layout assigned an unrelated pane"
   verify ((← c.windowLayout w).source == changed.source) "stale restore had an effect"
 
+/-- Compare the decoded stack against native coordinates and test modal eligibility separately. -/
 private def floating (c : Connection) : Scenario Unit := do
   let s ← c.snapshot
   let w ← c.windowRef s ⟨0⟩

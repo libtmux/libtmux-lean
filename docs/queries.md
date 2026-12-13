@@ -1,0 +1,79 @@
+# Select panes and save a request
+
+Use `snapshot.panes.filter` for a Lean function. Reuse the selection as
+often as needed. Neither filtering nor iterating launches tmux. The first
+row is the first occurrence in listing order.
+
+Use `rows.one` when you need exactly one pane. It returns `.error .empty`
+for no rows and `.error (.many n)` for more than one. With `one?`, absence
+becomes `.ok none` and ambiguity remains an error.
+
+## Fetch and act
+
+[The complete example](../Examples/Query.lean) saves a request for active
+panes at least 100 cells wide. From a built checkout on Linux with tmux
+3.3a or later, run the example on a private socket.
+
+```console
+$ python3 scripts/live.py -- lake env lean --run Examples/Query.lean
+```
+
+The first `fetch` returns one pane. The caller passes `rows.snapshot` and
+the pane ID to `paneRef`, then changes the title. The second `fetch` reads
+the new value. The server stops before the program prints `wide`.
+
+A cardinality error leaves the title alone. On a stale target, read a fresh
+snapshot and decide which pane to address. When a write has an uncertain
+outcome, inspect the server before deciding whether to act again.
+
+## Interpret a request locally
+
+`Query.evaluate` and `Selection.matching` need a complete observation.
+A projection from `Connection.project` returns an array and cannot stand
+in for a snapshot with empty relationships.
+
+- `sessions` compares name prefixes in distinct sessions containing a pane.
+- `links` tests window activity at each placement in a session.
+- `clients` compares the names of attached clients in those sessions.
+
+For an empty relation, `some` is false and `every` and `none` are true.
+`Snapshot.sessionFor?` gives `none` for a detached client. A test that
+requires a parent fails on absence. Negating that test includes absence.
+
+`Query.explain` lists all requested fields. A fetch reads sessions, window
+placements, pane appearances and clients. Each listing uses a qualification
+client and a data client, for eight subprocesses after connection setup.
+One retry on inconsistent rows can raise that to sixteen. Predicates run
+locally after the graph passes its checks. The reads span an interval.
+
+## Exchange version 1 requests
+
+`Query.encode` and `Query.decode` use a Lean-specific JSON format.
+The following document selects widths at least 100.
+
+```json
+{"v":1,"model":"pane","pred":["natAtLeast","width",100]}
+```
+
+The three keys are required in any order. Duplicate or extra members fail.
+Each predicate is an array starting with a case-sensitive operator token.
+
+| Operator | Second element | Third element |
+| --- | --- | --- |
+| `textEq` or `textPrefix` | `title` | Unicode string |
+| `natAtLeast` | `width` or `height` | Integer from 0 through 4294967295 |
+| `boolIs` | `active` or `dead` | Boolean |
+| `sessions` or `clients` | `some`, `every` or `none` | Name prefix |
+| `links` | `some`, `every` or `none` | Boolean activity |
+| `both` or `either` | Predicate | Predicate |
+| `negate` | Predicate | Omit |
+
+String comparisons use exact Lean strings. Bound the encoded UTF-8
+document to 65536 bytes, each decoded literal to 4096 bytes and each
+predicate tree to 255 nodes in 32 levels. `Query.decode` reports the path
+of an invalid value. A typed fetch checks these limits before launching
+a client. Keep closures, endpoints, commands and live references local.
+
+`Tmux.Proofs` proves that cancelling double negations preserves each
+predicate's result and the full selection over the same observation.
+It makes no claim about liveness or future queries.

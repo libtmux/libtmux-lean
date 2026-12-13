@@ -51,6 +51,10 @@ The program prints `1` after cleanup. A failed operation raises an IO error.
 [Update a linked pane](Examples/Linked.lean) shows how to require exactly
 one match, set its title once and handle a stale target.
 
+[Save and fetch a query](docs/queries.md) explains how typed predicates
+select captured rows and retain a snapshot for later target resolution.
+Import `Tmux.Proofs` for the local normalization theorem.
+
 ## Support
 
 This source package is under development. Borrowing an existing server

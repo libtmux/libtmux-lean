@@ -21,8 +21,9 @@ private def paste (id : PaneId) (name : String) (deleteAfter : Bool) :=
   #["paste-buffer", "-t", id.render, "-b", name] ++ (if deleteAfter then #["-d"] else #[])
 
 /-- Store nonempty text in a named buffer, overwriting any previous contents.
-An empty string raises {name}`Error.invalid` before dispatch. To remove a buffer on
-tmux 3.4 or newer, use {lit}`deleteBuffer`. -/
+An empty string raises {name}`Error.invalid` before dispatch. On tmux 3.7 and later,
+a backslash in the name raises {name}`Error.unsupported` because tmux would store
+a different name. Use {lit}`deleteBuffer` to remove a buffer on tmux 3.4 or newer. -/
 def setBuffer (c : Connection) (name content : String) (options : RequestOptions := {}) :
     TmuxIO Unit := do
   let b ← budget options
@@ -36,7 +37,9 @@ def deleteBuffer (c : Connection) (name : String) (options : RequestOptions := {
   bufferName name
   let _ ← execute c b #[#["delete-buffer", "-b", name]] true
 
-/-- Rename exactly this buffer without falling back to the top buffer. Requires 3.4. -/
+/-- Rename exactly this buffer without falling back to the top buffer. Requires 3.4.
+Use the observed source name verbatim. As with {name}`setBuffer`, tmux 3.7 and later
+cannot preserve a backslash in the destination name. -/
 def renameBuffer (c : Connection) (name newName : String) (options : RequestOptions := {}) :
     TmuxIO Unit := do
   let b ← budget options

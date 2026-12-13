@@ -30,6 +30,28 @@ private def emptyWrites (c : Connection) (p : PaneRef) : Scenario Unit := do
   verify ((← c.raw #["show-buffer", "-b", "sentinel"]).stdout == "keep".toUTF8)
     "empty buffer changed existing bytes"
 
+/-- tmux 3.7 started escaping backslashes when storing a name, but looks up sources verbatim. -/
+private def bufferNames (c : Connection) : Scenario Unit := do
+  let dest := "work\\path"
+  if c.daemon.version.atLeast (.stable 7) then
+    c.setBuffer "source" "keep"
+    let feature := "literal buffer name"
+    refused c (c.setBuffer dest "data") feature
+    refused c (c.renameBuffer "source" dest) feature
+    refused c (c.raw #["setb", "-ab" ++ dest, "data"]) feature
+    refused c (c.rawBatch #[#["setb", "-b", "first", "partial"],
+      #["setb", "-bsource", "-n" ++ dest]]) feature
+    verify ((← names c) == ["source"]) "unexpected buffer or partial batch"
+    -- An observed name is still a valid source. The daemon should report its absence.
+    verify ((← (c.renameBuffer dest "safe").toBaseIO) matches .error (.command ..))
+      "refused a literal source lookup"
+  else
+    c.setBuffer dest "data"
+    verify ((← names c) == [dest]) "literal buffer name changed"
+    if c.supports .renameBuffer then
+      c.renameBuffer dest "new\\name"
+      verify ((← names c) == ["new\\name"]) "literal buffer rename changed"
+
 /-- Check explicit deletion and staging cleanup without disturbing an unrelated buffer. -/
 private def buffers (c : Connection) : Scenario Unit := do
   let p ← initialPane c
@@ -135,5 +157,6 @@ public def runSettings : Suite Unit := do
   scenario settings
   scenario hooks
   scenario buffers
+  scenario bufferNames
 
 end Tests

@@ -53,6 +53,12 @@ import Tmux.Pure
 #check Tmux.PanePred.textPrefix Tmux.PaneField.width "100"
 LEAN
 lake env lean -DwarningAsError=true scripts/Axioms.lean
+lake env lean --run scripts/Capabilities.lean --check capabilities.json
+changed=$(mktemp)
+trap 'rm -f -- "$changed"' EXIT
+sed 's/"handling": "refuse"/"handling": "repair"/' capabilities.json >"$changed"
+negative 'capabilities differ' lake env lean --run scripts/Capabilities.lean --check "$changed"
+python3 scripts/remove-guards.py
 lake env lean --stdin -DwarningAsError=true <<'LEAN'
 import Tmux
 #check Tmux.Connection

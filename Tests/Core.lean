@@ -87,6 +87,20 @@ private def graph : Suite Unit := do
     if o.link.index == 2 then { o with pane := { o.pane with width := 5 } } else o
   check (Snapshot.ofListings { fixture with panes := conflict }).toOption.isNone
     "conflicting duplicates"
+  let moved := fixture.panes.map fun o =>
+    if o.link.index == 2 then { o with link := { o.link with index := 7 } } else o
+  check (Snapshot.ofListings { fixture with panes := moved } matches
+    .error (.observation "pane link changed")) "renumbered slot between reads"
+  let duplicate := fixture.windows.map fun (link, window) =>
+    ({ link with index := 0 }, window)
+  check (Snapshot.ofListings { fixture with windows := duplicate } matches
+    .error (.observation "duplicate window slot")) "index reused within a session"
+  let attached : AttachedClient := ⟨"control", 1234, some ⟨7⟩⟩
+  check (Snapshot.ofListings { fixture with clients := #[attached] } matches
+    .error (.observation "unknown client session")) "missing client session"
+  let clients := #[{ attached with sessionId := none }, ⟨"tty", 1235, some ⟨1⟩⟩]
+  let withClients ← must (Snapshot.ofListings { fixture with clients })
+  check (withClients.attachedClients.toArray == clients) "client order and genuine absence"
 
 /-- Exercise pure contracts and negative cases. -/
 public def core : Suite Unit := do

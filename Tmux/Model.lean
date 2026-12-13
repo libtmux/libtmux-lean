@@ -75,7 +75,7 @@ structure WindowLink where
   index : Nat
   /-- Whether this window is current in this session. -/
   active : Bool
-deriving Repr, DecidableEq, BEq
+deriving Repr, DecidableEq, BEq, ReflBEq, LawfulBEq
 
 /-- A physical window. Its index and active state belong to a {name}`WindowLink`. -/
 structure Window where
@@ -206,23 +206,28 @@ structure Snapshot where
 
 namespace Snapshot
 
-/-- Validate all four listings. Offline rows can be queried but cannot issue commands. -/
-def ofListings (data : Listings) : Except Error Snapshot := do
-  let ss ← Internal.Table.normalize Session.id data.sessions
-  let ws ← Internal.Table.normalize Window.id (data.windows.map Prod.snd)
-  let ps ← Internal.Table.normalize Pane.id (data.panes.map PaneOccurrence.pane)
-  let mut slots : Std.HashMap (SessionId × Nat) WindowLink := {}
-  let mut linked : Std.HashMap SessionId Unit := {}
-  if ss.rows.size != data.sessions.size then throw (.observation "duplicate session")
-  for (l, w) in data.windows do
-    unless ss.index.contains l.sessionId && l.windowId == w.id do
-      throw (.observation "invalid window link")
-    let slot := (l.sessionId, l.index)
-    if slots.contains slot then throw (.observation "duplicate window slot")
-    slots := slots.insert slot l
-    linked := linked.insert l.sessionId ()
-  unless linked.size == ss.rows.size do throw (.observation "session without links")
-  let mut seen : Std.HashMap ((SessionId × Nat) × PaneId) Unit := {}
+/-- A slot is unique in a session. The window it links can still occur elsewhere. -/
+private abbrev Slot := SessionId × Nat
+
+/-- Check each session's coverage while indexing its occupied slots. -/
+private structure Placements where
+  /-- Context retained for checking the subsequent pane listing. -/
+  slots : Std.HashMap Slot WindowLink := {}
+  /-- Sessions that have appeared in the window listing. -/
+  linked : Std.HashMap SessionId Unit := {}
+
+/-- Reject an unmatched parent or an occupied slot before extending the index. -/
+private def place (ss : Internal.Table SessionId Session) (index : Placements)
+    (pair : WindowLink × Window) : Except Error Placements := do
+  let (l, w) := pair
+  unless ss.index.contains l.sessionId && l.windowId == w.id do
+    throw (.observation "invalid window link")
+  let slot := (l.sessionId, l.index)
+  if index.slots.contains slot then throw (.observation "duplicate window slot")
+  return ⟨index.slots.insert slot l, index.linked.insert l.sessionId ()⟩
+
+/-- Count every physical pane once per link, including windows shared across sessions. -/
+private def expected (data : Listings) (ps : Internal.Table PaneId Pane) : Except Error Nat := do
   let mut counts : Std.HashMap WindowId Nat := {}
   for p in ps.rows do counts := counts.insert p.windowId (counts.getD p.windowId 0 + 1)
   let mut total := 0
@@ -230,16 +235,38 @@ def ofListings (data : Listings) : Except Error Snapshot := do
     let count := counts.getD w.id 0
     if count == 0 then throw (.observation "window without panes")
     total := total + count
-  for o in data.panes do
-    let slot := (o.link.sessionId, o.link.index)
-    unless slots[slot]? == some o.link && o.pane.windowId == o.link.windowId do
-      throw (.observation "pane link changed")
-    if seen.contains (slot, o.pane.id) then throw (.observation "duplicate pane in a slot")
-    seen := seen.insert (slot, o.pane.id) ()
+  return total
+
+/-- A physical pane can appear only once at each observed placement. -/
+private abbrev Appearances := Std.HashMap (Slot × PaneId) Unit
+
+/-- Require the complete observed link, including its active flag, to match the window listing. -/
+private def observe (index : Placements) (seen : Appearances) (o : PaneOccurrence) :
+    Except Error Appearances := do
+  let slot := (o.link.sessionId, o.link.index)
+  unless index.slots[slot]? == some o.link && o.pane.windowId == o.link.windowId do
+    throw (.observation "pane link changed")
+  if seen.contains (slot, o.pane.id) then throw (.observation "duplicate pane in a slot")
+  return seen.insert (slot, o.pane.id) ()
+
+/-- An unattached client has no parent to resolve. -/
+private def known (ss : Internal.Table SessionId Session) (client : AttachedClient) : Bool :=
+  match client.sessionId with
+  | some id => ss.index.contains id
+  | none => true
+
+/-- Validate all four listings. Offline rows can be queried but cannot issue commands. -/
+def ofListings (data : Listings) : Except Error Snapshot := do
+  let ss ← Internal.Table.normalize Session.id data.sessions
+  let ws ← Internal.Table.normalize Window.id (data.windows.map Prod.snd)
+  let ps ← Internal.Table.normalize Pane.id (data.panes.map PaneOccurrence.pane)
+  if ss.rows.size != data.sessions.size then throw (.observation "duplicate session")
+  let index ← data.windows.foldlM (place ss) {}
+  unless index.linked.size == ss.rows.size do throw (.observation "session without links")
+  let total ← expected data ps
+  let seen ← data.panes.foldlM (observe index) {}
   unless total == seen.size do throw (.observation "incomplete pane coverage")
-  for client in data.clients do
-    if let some id := client.sessionId then
-      unless ss.index.contains id do throw (.observation "unknown client session")
+  unless data.clients.all (known ss) do throw (.observation "unknown client session")
   return ⟨none, none, ss, ws, ps, data.windows.map Prod.fst, data.panes, data.clients⟩
 
 /-- Test membership in this observation, without querying a server. -/

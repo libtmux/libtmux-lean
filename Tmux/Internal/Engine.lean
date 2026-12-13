@@ -2,6 +2,7 @@ module
 
 public import Tmux.Command
 public import Tmux.Process
+public import Tmux.Support.Native
 
 /-! A scoped Linux connection. Every client uses a pinned Unix socket and `-N`. -/
 
@@ -64,6 +65,7 @@ structure Connection where
   private token : IO.Ref Unit
   private closed : IO.Ref Bool
   private lock : Std.BaseMutex
+  private sequences : Std.BaseMutex
   private count : IO.Ref Nat
 
 /-- A typed target issued for one connection and daemon generation. -/
@@ -93,7 +95,8 @@ private def checkPath (p : System.FilePath) : TmuxIO Unit := do
 private def clientVersion (exe : String) (b : Budget) : TmuxIO Version := do
   let reply ← run exe #["-V"] "-V" b false .qualify
   let some text := String.fromUTF8? reply.stdout | throw (.identity "client version encoding")
-  unless reply.status == 0 && reply.stderr.isEmpty && text.startsWith "tmux " && text.endsWith "\n" do
+  unless reply.status == 0 && reply.stderr.isEmpty &&
+      text.startsWith "tmux " && text.endsWith "\n" do
     throw (.launch "-V" "could not determine tmux executable version")
   let some v := Version.parse? ((text.drop 5).dropEnd 1).toString
     | throw (.identity "invalid client version")
@@ -151,7 +154,7 @@ private def connect (exe : String) (endpoint : Endpoint) (pin : System.FilePath)
   if let some pid := owner then
     unless daemon.pid == pid.toNat do throw (.identity "unexpected foreground daemon")
   return ⟨endpoint, daemon, client, exe, pin, ← IO.mkRef (), ← IO.mkRef false,
-    ← Std.BaseMutex.new, ← IO.mkRef 1⟩
+    ← Std.BaseMutex.new, ← Std.BaseMutex.new, ← IO.mkRef 1⟩
 
 /-- Issue a target only for a checked observation or creation result. -/
 def issued (c : Connection) {k : Kind} (id : Id k) : Ref k := ⟨id, c.token⟩
@@ -185,6 +188,22 @@ def withClient (c : Connection) (b : Budget) (verb : String)
     c.count.modify (· + 1)
     body c.executable (baseArgs c.pin)
 
+/-- Preserve dependency order across overlapping plans submitted on this connection. -/
+def serialized (c : Connection) (b : Budget) (body : TmuxIO α) : TmuxIO α :=
+  b.locked c.sequences "plan" body
+
+private def evidence (c : Connection) (id : Option String) (f : Failure) : Failure :=
+  { f with
+    target := id
+    daemon := some (c.daemon.pid, c.daemon.started, toString c.daemon.version) }
+
+private def annotate (c : Connection) (id : Option String) : Error → Error
+  | .deadline f => .deadline (evidence c id f)
+  | .cancelled f => .cancelled (evidence c id f)
+  | .overflow f => .overflow (evidence c id f)
+  | .uncertain f reason => .uncertain (evidence c id f) reason
+  | e => e
+
 /-- Compile each native item independently so literal separators cannot add another operation. -/
 def groupArgs (items : Array (Array String)) : Except Error (Array String) := do
   if items.isEmpty then throw (.invalid "empty native group")
@@ -197,16 +216,17 @@ def groupArgs (items : Array (Array String)) : Except Error (Array String) := do
 /-- Run prevalidated native items with a shared status. -/
 def execute (c : Connection) (b : Budget) (items : Array (Array String))
     (effect : Bool) (target : Option String := none) : TmuxIO ByteArray := do
-  let argv ← TmuxIO.ofExcept (groupArgs items)
+  let checked ← TmuxIO.ofExcept (items.mapM (fun item => Native.prepare c.daemon.version item))
+  let argv ← TmuxIO.ofExcept (groupArgs checked)
   let verb := argv[0]?.getD "tmux"
   withClient c b verb fun exe flags => do
-    let reply ← run exe (flags ++ argv) verb b effect
+    let reply ← try run exe (flags ++ argv) verb b effect catch e => throw (annotate c target e)
     if reply.status != 0 then
       let text := (String.fromUTF8? reply.stderr).getD ""
       if let some id := target then
         if text.startsWith "can't find " || text.startsWith "no such " ||
             text.startsWith "no sessions" then throw (.stale id)
-      let f : Failure := {
+      let f := evidence c target {
         command := verb, stage := .response,
         exitCode := some reply.status, stderr := reply.stderr }
       if effect && (reply.status == 255 || text.startsWith "server exited" ||
@@ -223,9 +243,9 @@ def submit (c : Connection) (b : Budget) (cmd : Command α) (id : Option String 
   | .ok x => return x
   | .error e =>
     if !cmd.effect then throw e
-    throw (.uncertain {
+    throw (.uncertain (evidence c id {
       command := cmd.words[0]?.getD "tmux", stage := .response,
-      exitCode := some 0, uncertain := true } (toString e))
+      exitCode := some 0, uncertain := true }) (toString e))
 
 end Internal
 
@@ -300,9 +320,12 @@ private def scope (privateOpts : Option PrivateOptions) (opts : ConnectOptions)
     let client ← clientVersion opts.executable b
     let mut endpoint := opts.endpoint
     let mut owner := none
-    if privateOpts.isSome then
+    if let some config := privateOpts then
       endpoint := ⟨dir / "s"⟩
       checkPath endpoint.path
+      let session ← TmuxIO.ofExcept (Command.newSession
+        ⟨config.initialSession, config.width, config.height, config.command⟩)
+      let _ ← TmuxIO.ofExcept (Native.prepare client session.words)
       b.check "start daemon"
       let child : IO.Process.Child DaemonIO ← IO.toEIO (fun e => .launch "server" e.toString)
         (IO.Process.spawn { DaemonIO with

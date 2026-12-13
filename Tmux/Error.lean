@@ -47,6 +47,10 @@ structure Failure where
   stderr : ByteArray := .empty
   /-- Whether the effect must be reconciled before a retry. -/
   uncertain : Bool := false
+  /-- Native ID if the failed operation was targeted. -/
+  target : Option String := none
+  /-- Qualified daemon PID, start time and release when available. -/
+  daemon : Option (Nat × Nat × String) := none
 
 /-- A failure at an exact byte boundary. Row numbers start at zero. -/
 structure DecodeError where

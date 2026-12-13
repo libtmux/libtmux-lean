@@ -73,9 +73,6 @@ def setPaneTitle (c : Connection) (pane : PaneRef) (title : String)
     (options : RequestOptions := {}) : TmuxIO Unit := do
   let b ← budget options
   checkRef c pane
-  let v := c.daemon.version
-  if (v == .stable 7 && title.isEmpty) || (v.atLeast (.stable 7) && title.contains '\\') then
-    throw (.unsupported "literal title" (toString v))
   submit c b (← TmuxIO.ofExcept (Command.setPaneTitle pane.id title)) (some pane.id.render)
 
 /-- Remove a pane from its window, including every linked appearance. -/

@@ -86,10 +86,10 @@ After an approved publication, check `manifest/lean.json`, the merged
 version selector, canonical URLs, search and source links. Verify the
 public destination before adding a site badge or registry link.
 
-[setup]: https://github.com/libtmux/docs/blob/9d3f6533fbff045843b321dc071dfa8d8d396db8/.github/CONTRIBUTING.md#rebuild-the-lean-reference-and-the-lake-example
-[commands]: https://github.com/libtmux/docs/blob/9d3f6533fbff045843b321dc071dfa8d8d396db8/scripts/README.md#lean-library-builds
-[adapter]: https://github.com/libtmux/docs/blob/9d3f6533fbff045843b321dc071dfa8d8d396db8/packages/api-model/src/languages/lean.ts
-[pages]: https://github.com/libtmux/docs/blob/9d3f6533fbff045843b321dc071dfa8d8d396db8/site/test/lean-pages.test.ts
-[build]: https://github.com/libtmux/docs/blob/9d3f6533fbff045843b321dc071dfa8d8d396db8/.github/workflows/port-docs.yml
-[publisher]: https://github.com/libtmux/docs/blob/9d3f6533fbff045843b321dc071dfa8d8d396db8/.github/workflows/reusable-deploy.yml
-[versions]: https://github.com/libtmux/docs/blob/9d3f6533fbff045843b321dc071dfa8d8d396db8/scripts/publish-plan.mjs
+[setup]: https://github.com/libtmux/docs/blob/1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8/.github/CONTRIBUTING.md#rebuild-the-lean-reference-and-the-lake-example
+[commands]: https://github.com/libtmux/docs/blob/1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8/scripts/README.md#lean-library-builds
+[adapter]: https://github.com/libtmux/docs/blob/1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8/packages/api-model/src/languages/lean.ts
+[pages]: https://github.com/libtmux/docs/blob/1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8/site/test/lean-pages.test.ts
+[build]: https://github.com/libtmux/docs/blob/1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8/.github/workflows/port-docs.yml
+[publisher]: https://github.com/libtmux/docs/blob/1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8/.github/workflows/reusable-deploy.yml
+[versions]: https://github.com/libtmux/docs/blob/1ae3b27dad0e6f2384ef880216d5be9d4dd7c6c8/scripts/publish-plan.mjs

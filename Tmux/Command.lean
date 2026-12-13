@@ -29,7 +29,7 @@ def Program.words : Program → Except Error (Array String)
 
 /-- Settings for a detached session with explicit terminal dimensions. -/
 structure SessionOptions where
-  /-- A server-local name. -/
+  /-- A server-local name. A hash is literal, including in {lit}`#S`. -/
   name : String
   /-- Initial columns. -/
   width : Nat := 80
@@ -49,6 +49,11 @@ structure Command (α : Type) where
   effect : Bool
   /-- Read a successful reply. -/
   decode : ByteArray → Except Error α
+
+/-- Protect data in arguments where tmux performs one FORMAT expansion.
+Other arguments, including the name supplied to break-pane, already take plain text. -/
+def Internal.literalFormat (text : String) : String :=
+  text.replace "#" "##"
 
 namespace Command
 
@@ -70,7 +75,7 @@ def map (f : α → β) (cmd : Command α) : Command β :=
 def title (s : String) : Except Error String :=
   if s.toList.any (fun c => c.toNat < 32 || c.toNat == 127) then
     .error (.invalid "control character in a pane title")
-  else .ok (s.replace "#" "##")
+  else .ok (Internal.literalFormat s)
 
 /-- Check the exact single-line ID returned by a creation command. -/
 def created (k : Kind) (bytes : ByteArray) : Except Error (Id k) := do
@@ -84,8 +89,9 @@ def created (k : Kind) (bytes : ByteArray) : Except Error (Id k) := do
 def newSession (opts : SessionOptions) : Except Error (Command SessionId) := do
   if opts.name.isEmpty || opts.width == 0 || opts.height == 0 then
     throw (.invalid "session requires a name and positive dimensions")
-  let cmd := #["new-session", "-d", "-P", "-F", "#{session_id}", "-s", opts.name,
-    "-x", toString opts.width, "-y", toString opts.height, "--"] ++ (← opts.command.words)
+  let cmd := #["new-session", "-d", "-P", "-F", "#{session_id}",
+    "-s", Internal.literalFormat opts.name, "-x", toString opts.width, "-y", toString opts.height,
+    "--"] ++ (← opts.command.words)
   return ⟨cmd, true, created .session⟩
 
 /-- Change the title of an explicitly named pane. -/
@@ -175,7 +181,7 @@ end Command
 
 /-- Settings for a new window. -/
 structure WindowOptions where
-  /-- Omit for native naming. -/
+  /-- Optional window name. Hashes stay literal. Omit for native naming. -/
   name : Option String := none
   /-- Omit to let tmux assign the next free slot. -/
   index : Option Nat := none
@@ -239,7 +245,7 @@ def splitPane (pane : PaneId) (opts : SplitOptions) : Except Error (Command Pane
 def newWindow (session : SessionId) (opts : WindowOptions) : Except Error (Command WindowId) := do
   let target := session.render ++ ":" ++ (opts.index.map toString).getD ""
   let select := if opts.select then #[] else #["-d"]
-  let name := (opts.name.map (fun t => #["-n", t])).getD #[]
+  let name := (opts.name.map (fun t => #["-n", Internal.literalFormat t])).getD #[]
   let args := #["new-window", "-t", target, "-P", "-F", "#{window_id}"] ++
     select ++ name ++ #["--"] ++ (← opts.command.words)
   return ⟨args, true, created .window⟩

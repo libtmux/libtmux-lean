@@ -110,6 +110,18 @@ A timeout or cancellation after dispatch leaves an uncertain outcome.
 `withPrivateServerReport` and `pasteTextReport` keep the body result and
 any cleanup problems separately.
 
+## Choose a session or window name
+
+Pass the name as text to `createSession`, `newWindow`, `renameSession` and
+`renameWindow`. For example, `"build-#S"` keeps the two characters `#S`.
+Use [`raw`](../Tmux/Operations.lean) only if you intend tmux to expand a
+FORMAT expression.
+
+Native naming rules still apply. Older servers replace periods and colons in
+session names with underscores. Some operations double backslashes in the
+stored name. See the [version checks](compatibility.md) for tmux 3.7. Keep
+the returned ID and read a new snapshot to see the server's spelling.
+
 ## Choose the scope
 
 - [`linkRef`](../Tmux/Operations.lean) binds a session, slot and expected

@@ -4,17 +4,25 @@ import Lean.Data.Json
 
 open System Lean
 
+/--
+Match both the installed repository's origin and the dependency URL against the public source.
+-/
 private def repo := "https://github.com/libtmux/libtmux-lean.git"
 
+/-- Discard path and checkout overrides that could silently use the developer's local build. -/
 private def clean : Array (String × Option String) :=
   #["LEAN_PATH", "LEAN_SRC_PATH", "LAKE_PACKAGES_DIR", "LAKE_HOME", "LEAN_SYSROOT",
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"].map (·, none)
 
+/-- Run one step in the consumer's directory and report the failing command and status. -/
 private def launch (dir : FilePath) (cmd : String) (args : Array String) : IO Unit := do
   let child ← IO.Process.spawn { cmd, args, cwd := some dir, env := clean, stdin := .null }
   let rc ← child.wait
   if rc != 0 then throw (IO.userError s!"{cmd} {args} returned {rc}")
 
+/--
+Cross-check the resolved revision against Git and Lake. Reject transitive runtime dependencies.
+-/
 private def verify (dir : FilePath) (rev : String) : IO Unit := do
   let git := fun args => IO.Process.run {
     cmd := "git", args, cwd := some (dir / ".lake/packages/libtmux"), env := clean }
@@ -29,6 +37,9 @@ private def verify (dir : FilePath) (rev : String) : IO Unit := do
       throw (IO.userError s!"unexpected dependency {key}")
   IO.println s!"Installed libtmux {rev}"
 
+/--
+Build an executable and an external theorem from the installed code, then run isolated examples.
+-/
 private def downstream (root : FilePath) (rev : String) : IO Unit := do
   IO.FS.writeFile (root / "lean-toolchain") (← IO.FS.readFile "lean-toolchain")
   launch root "lake" #["new", "downstream", "exe"]

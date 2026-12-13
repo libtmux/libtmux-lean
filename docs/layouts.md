@@ -8,14 +8,56 @@ $ lean --run scripts/Live.lean -- lake env lean --run Examples/Layout.lean
 ```
 
 The example splits a private window horizontally, saves its layout and
-changes to a vertical split. It restores the saved layout, checks a fresh
-read and prints `Restored 2 panes` after the server stops.
+changes to a vertical split. [`applyLayout`](../Tmux/WindowLayout.lean)
+restores the saved layout. The program verifies a fresh read.
+
+<!-- example Examples/Layout.lean -->
+```lean
+import Tmux
+
+/-! Save and restore a tiled window on a private server. -/
+
+open Tmux
+
+/-- Checks that restoration recovers the original split direction. -/
+private def restore (c : Connection) : TmuxIO Nat := do
+  let graph ← c.snapshot
+  let pane ← TmuxIO.ofExcept (graph.panes.one.mapError Error.selection)
+  let first ← c.paneRef graph pane.id
+  let window ← c.windowRef graph pane.windowId
+  let _ ← c.splitPane first {
+    placement := .right
+    command := .program "/bin/cat" #["-u"]
+  }
+  let saved ← c.windowLayout window
+  c.selectLayout window .evenVertical
+  c.applyLayout window saved.source
+  let restored ← c.windowLayout window
+  unless restored.source == saved.source do
+    throw (.protocol "unexpected layout after restore")
+  return restored.panes.size
+
+/-- Prints the restored pane count after server cleanup. -/
+def main : IO Unit := do
+  let n ← TmuxIO.run <| withPrivateServer {
+    command := .program "/bin/cat" #["-u"]
+  } restore
+  IO.println s!"Restored {n} panes"
+```
+
+After the server stops, expect the restored pane count.
+
+<!-- example Examples/Layout.expected -->
+```text
+Restored 2 panes
+```
 
 ## Read the geometry
 
 `windowLayout` reads the stored tree from one active pane. The result records
-the wire version and original text. `Layout.parse` also works offline through
-`import Tmux.Pure`. It accepts up to 65,536 bytes, 32 levels and 256 leaves.
+the wire version and original text. [`Layout.parse`](../Tmux/Layout.lean) also
+works offline through `import Tmux.Pure`. It accepts up to 65,536 bytes, 32
+levels and 256 leaves.
 
 Coordinates count terminal cells from the upper left, starting at zero.
 One column or row separates neighboring tiles. `Layout.tiles` excludes floating
@@ -45,4 +87,6 @@ the outcome uncertain. Observe the window before choosing another action.
 Use the native subprocess encoding for restores. Legacy floating layouts
 are read-only. `raw` accepts named layouts and directs custom layouts through
 the validation path. Missing or invalid checksums never reach the parser
-on tmux 3.3a.
+on tmux 3.3a. See
+[the compatibility table](compatibility.md#check-each-operation) for the release
+boundaries.

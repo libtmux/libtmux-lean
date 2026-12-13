@@ -1,48 +1,166 @@
-# Writing
+# Writing for Lean users
 
-Follow the [libtmux writing guide][org] for voice, Markdown and reviews.
-See [Contributing](CONTRIBUTING.md) for setup and checks.
+A reader should be able to choose a pane, issue one command and explain
+what happens if the pane disappears. Start with that task. Use the
+[organization guide][org] for shared voice, Markdown and review conventions.
+Use [Contributing](CONTRIBUTING.md) for setup and commands.
 
-## Write for Lean users
+## Write a recipe
 
-- Start with the reader's task. Use tmux's terms for servers, sessions,
-  windows and panes. Write `tmux` in lowercase. Use Lean, Lake and Elan for
-  the tools and backticks for commands, package names, modules and identifiers.
-- Distinguish the Lake package name from the modules a caller imports. Show
-  only imports and declarations verified in this port.
-- Put runnable examples in `lean` fences, starting with their imports.
-  Explain the result a caller sees, how errors surface and who owns any
-  resources. Show cleanup for examples that start a server.
-- Give each shell command its own `console` fence with a `$ ` prompt. Keep
-  setup commands separate from Lean code.
-- Use `/-- ... -/` to document a declaration and `/-! ... -/` to introduce
-  a module. Reserve inline comments for constraints the types leave implicit,
-  such as tmux protocol ordering and resource lifetimes.
+Name the result in the heading. State the minimum stable tmux version,
+whether the example needs a server and who owns it. Start at a checkout or
+a new Lake project. Make that choice explicit before the first command.
 
-## Write package READMEs
+For an example that mutates a pane, answer these questions in the text.
 
-Keep the root and published package READMEs short. Use the logo where
-applicable, a title, badges and a one-sentence summary. Link CI and the
-license when available. Add registry and libtmux.org badges only after the
-destinations serve this package.
+1. **What did we observe?** State the scope, order and identity unit.
+   [One pane can appear twice](../docs/architecture.md#select-one-pane).
+   The indexed placement belongs to the session. The pane belongs to the
+   window.
+2. **When does IO run?** [`Selection.filter`](../Tmux/Model.lean) reuses
+   captured values. [`Query.fetch`](../Tmux/Connection.lean) reads a fresh
+   graph. State subprocess costs when an operation can repeat a read.
+3. **What result is enough?** A first row, a required singleton and an
+   optional singleton have
+   [different failure modes](../docs/architecture.md#choose-a-cardinality-rule).
+   Show what the caller can do with each error.
+4. **What could already have happened?** A split can succeed before a send
+   fails. Show how to
+   [keep the created ID](../docs/commands.md#keep-the-successful-part). Tell the
+   reader how to observe the outcome of a cancelled command.
+5. **What remains after return?** Distinguish the lifetime of a borrowed
+   daemon, an owned server, an immutable snapshot and an effectful target.
+   Include both success and failure cleanup.
 
-Use task headings. For each example, link the API name to its reference
-and explain its job. Show the source CI executes, starting with imports,
-then the result and a guide link. Have the example create and remove its
-private tmux server through the library. Cover queries, plans, batches and
-control mode when the package offers them.
+Prefer concrete observations. For example, “The second fetch prints
+`wide`” gives a reader a result to compare. “The query works” leaves
+the reader guessing.
 
-Keep paragraphs to three lines. State minimum versions and link published
-packages to their source, reference, registry and changelog where available.
-Close with omissions and support status. Keep proposed features, toolchain
-patches, build details and CI matrices in contributor or design documents.
+## Keep examples executable
 
-## Describe the change
+Write a complete Lean program in [`Examples/`](../Examples). Give it the
+imports a consumer needs, a module introduction and a documented `main`.
+Use the public API. Keep live examples self-contained with
+[`withPrivateServer`](../Tmux/Internal/Engine.lean) and deterministic pane
+programs. Avoid depending on a login shell or a user's configuration.
 
-Use a short imperative subject with a scope and type, such as
-`Lake(build): Pin the Lean toolchain`. Explain the reason under `why:` and
-list the changes under `what:`. Keep each commit focused on one subject.
-Follow the [organization's commit and pull request conventions][commits].
+Put its exact stdout in a neighboring `.expected` file, including the last
+newline. The supervisor prints a separate identification line. Register
+the program in the checkout and installed runs in
+[Live.lean](../scripts/Live.lean). Exercise negative cases in
+[the test driver](../Tests/Main.lean).
+
+Place `<!-- example Examples/First.lean -->` above its `lean` fence and
+`<!-- example Examples/First.expected -->` above its `text` fence, changing
+the paths for your example. Keep each marker and its opening fence on
+consecutive lines. Follow [the README](../README.md) for placement.
+
+From the repository root, generate the two blocks and review the diff.
+
+```console
+$ lean --run scripts/Documentation.lean --write
+```
+
+Then [run the example](../scripts/README.md#run-live-tests). Use one
+`console` fence per shell command with a `$ ` prompt. Keep explanations
+outside the fence. Wrap displayed commands and example code at 80 columns.
+Wrap Markdown prose near 80. Use American spelling and sentence case.
+
+## Link to the next action
+
+- Link the first use of a public name to its reference. Until a reference
+  is published, link to the defining Lean file. Use the declaration's
+  actual namespace, including a final `?` or `!`.
+- Link each recipe to the next decision. A reader who loses a reply needs
+  the section on recovering the result.
+- Use relative paths to tracked files and explicit heading fragments in
+  this checkout. Keep destinations on one line. Use reference labels for
+  long URLs. Cite upstream code at a tag or a full commit.
+- Keep the root [README](../README.md) short. Put installation, a working
+  result, task links and support status there. Put the matrix in
+  [Compatibility](../docs/compatibility.md) and the site handoff in
+  [the publication guide](../docs/libtmux.org.md).
+- Link badges only to working destinations. Omit registry and documentation
+  badges until those services actually serve this package.
+
+## Document Lean code
+
+Introduce each module with `/-! ... -/` after its imports. Explain what the
+reader can obtain there. Put `/-- ... -/` before each declaration, including
+private helpers, script entry points, test functions, constructors and
+fields. State the behavior that the type leaves implicit.
+
+For records, specify units, defaults that change behavior and the meaning
+of absence. For example, `none` can mean that a local option has no override.
+An explicitly empty string is a value. For parsers, identify the byte unit,
+accepted domain and failure location.
+
+The [Lake options](../lakefile.toml) enable Verso in documentation comments.
+Use the roles below in Lean source. See
+[the selection implementation](../Tmux/Model.lean) and
+[Lean's documentation syntax][docstrings].
+
+| Intent | Source inside a docstring | Check |
+| --- | --- | --- |
+| Related declaration | `` {name}`Selection.one?` `` | Lean resolves the declaration. |
+| Lean expression | `` {lean}`some ""` `` | Lean elaborates the term. |
+| Literal flag | `` {lit}`-J` `` | The flag appears as written. |
+
+Use a qualified name when a short name is ambiguous. Use `{lit}` only for
+literal content. Fix a broken Lean link by finding the right declaration.
+The [diagnostic checks](../scripts/Check.lean) include a misspelled name.
+
+Document what a theorem quantifies over and what it assumes. For example,
+the [normalization proof](../Tmux/Proofs/Query.lean) holds on a fixed graph.
+A later read can see a different graph. Describe independent native
+conformance cases alongside claims about the wire format.
+
+Use `--` for an invariant a maintainer could otherwise lose. Explain why
+the [probe](../Tmux/Internal/Engine.lean) expects a failure or why the
+[decoder](../Tmux/Protocol.lean) accepts a newline in a payload. Remove
+line-by-line narration, commented code and temporary review notes.
+
+Follow [Std style][style]. Indent bodies by two spaces and continued
+declaration headers by four. Keep source within 100 characters, use LF,
+end with a newline and remove trailing whitespace. The project checks
+these mechanical rules. Review identifiers, indentation and term layout
+by hand.
+
+## Document tests and scripts
+
+Explain the bug a test would catch. Check a failure by category and, where
+important, the diagnostic. [`#guard_msgs`](../Tests/Diagnostics.lean)
+checks that a caller sees the wrong field or ID. For live tests, record
+the operation's effect independently and check cleanup after failure.
+
+Every file under [`scripts/`](../scripts/README.md) needs a guide entry
+linking to its source. Include the working directory, prerequisites,
+arguments, environment variables, output, failure interpretation and any
+files or processes it creates. Document internal modes at the supported
+entry point. Keep helper programs out of the library's import graph.
+
+## Review from a fresh checkout
+
+- Run [the offline checks](../scripts/README.md#check-the-package-offline).
+  Confirm that a missing docstring, wrong field and failing assertion
+  each fail for their own reason.
+- Follow a recipe without using the author's shell history or existing
+  server. Compare the actual stdout with the guide. Repeat with a
+  [fresh Git dependency](../scripts/README.md#check-a-consumer).
+- Exercise the smallest counterexample to each claim. Try zero and two
+  matches, a renamed window, a discarded reference, an older daemon and
+  cancellation after dispatch. Check the state left behind.
+- Follow local links and open external citations. For a site change,
+  inspect headings, signatures, code blocks, distinct `one` and `one?`
+  anchors, source ranges and the rendered Lake revision on a narrow screen.
+- Give the change a scoped imperative subject, such as
+  `Docs(test): Check every example's output`. Explain the reason under
+  `why:` and the observable changes under `what:`. Follow the
+  [commit and pull request conventions][commits] and
+  [contribution policy][policy].
 
 [org]: https://github.com/libtmux/.github/blob/main/WRITING.md
 [commits]: https://github.com/libtmux/.github/blob/main/WRITING.md#commits-and-pull-requests
+[policy]: https://github.com/libtmux/.github/blob/main/AI_POLICY.md
+[style]: https://github.com/leanprover/lean4/blob/v4.36.0/doc/std/style.md
+[docstrings]: https://github.com/leanprover/lean4/blob/v4.36.0/src/Lean/DocString/Syntax.lean

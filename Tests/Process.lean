@@ -7,6 +7,7 @@ public import Tests.Check
 open Tmux Tmux.Internal
 namespace Tests
 
+/-- Launch a controlled shell fixture through the same binary transport used for tmux clients. -/
 private def pipe (script : String) (options : RequestOptions := {}) (effect := false) :
     TmuxIO Output := do
   run "/bin/sh" #["-c", script] "fixture" (← budget options) effect

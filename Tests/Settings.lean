@@ -7,11 +7,13 @@ public import Tests.Scenario
 open Tmux
 namespace Tests
 
+/-- Read names with a native listing independent of the buffer commands under test. -/
 private def names (c : Connection) : TmuxIO (List String) := do
   let output ← c.raw #["list-buffers", "-F", "#{buffer_name}"]
   let some text := String.fromUTF8? output.stdout | throw (.protocol "buffer names")
   return (text.splitOn "\n").filter (!·.isEmpty)
 
+/-- Check explicit deletion and staging cleanup without disturbing an unrelated buffer. -/
 private def buffers (c : Connection) : Scenario Unit := do
   let p ← initialPane c
   c.setBuffer "sentinel" "keep"
@@ -48,6 +50,7 @@ private def buffers (c : Connection) : Scenario Unit := do
   let _ ← c.waitForText p "keep"
   verify ((← names c).isEmpty) "explicit named paste and delete"
 
+/-- Compare local, inherited, empty and unset options on their actual targets. -/
 private def settings (c : Connection) : Scenario Unit := do
   let s ← c.snapshot
   let session ← c.sessionRef s ⟨0⟩
@@ -81,6 +84,7 @@ private def settings (c : Connection) : Scenario Unit := do
       refused c (c.raw #["set", "-pt%0", border, "fg=red"]) "pane-border-style-per-pane"
     verify ((← c.getOption (.window w) border true) == before) "window default changed"
 
+/-- Invoke a sparse hook and distinguish an empty local override from an absent one. -/
 private def hooks (c : Connection) : Scenario Unit := do
   let s ← c.snapshot
   let session ← c.sessionRef s ⟨0⟩

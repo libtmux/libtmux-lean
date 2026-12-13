@@ -127,7 +127,11 @@ def and (p q : PanePred) : PanePred := .both p q
 
 end PanePred
 
-/-- Interpret closed criteria over the same rows and the same snapshot as `filter`. -/
+/--
+Evaluate a {name}`PanePred` using only the associated snapshot, preserving row order and
+origin. Use {name}`Selection.filter` for arbitrary local functions. Only expressions in
+the closed language can be encoded for reuse.
+-/
 @[expose] def Selection.matching (s : Selection Pane) (p : PanePred) : Selection Pane :=
   s.filter fun row => p.eval s.snapshot row
 

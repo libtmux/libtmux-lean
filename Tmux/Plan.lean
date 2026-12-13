@@ -62,6 +62,7 @@ def PlanReport.failure? (r : PlanReport) : Option Error := do
   | .ok _ => none
   | .error e => some e
 
+/-- Bind one step to the current pane while retaining any ID returned by a split. -/
 private def compileStep (p : PaneId) (step : PaneStep) :
     Except Error (Command (Option PaneId)) := do
   match step with
@@ -70,6 +71,7 @@ private def compileStep (p : PaneId) (step : PaneStep) :
   | .text t => return (Command.sendText p t).map (fun _ => none)
   | .keys ks => return (← Command.sendKeys p ks).map (fun _ => none)
 
+/-- Preflight every step against the same daemon before the first operation can run. -/
 private def validate (c : Connection) (plan : Plan) : TmuxIO Unit := do
   checkRef c plan.start
   if plan.steps.isEmpty then throw (.invalid "empty plan")
@@ -77,6 +79,7 @@ private def validate (c : Connection) (plan : Plan) : TmuxIO Unit := do
     let cmd ← TmuxIO.ofExcept (compileStep plan.start.id step)
     let _ ← TmuxIO.ofExcept (Native.prepare c.daemon.version cmd.words)
 
+/-- Advance the current target only after a successful split and stop at the first failed step. -/
 private def dispatch (c : Connection) (b : Budget) (plan : Plan) : TmuxIO PlanReport := do
   let mut current := plan.start
   let mut results := #[]
@@ -100,7 +103,11 @@ def Plan.run (plan : Plan) (c : Connection) (options : RequestOptions := {}) :
 
 namespace Connection
 
-/-- Split once, then send literal input. A send failure retains the new pane reference. -/
+/--
+Split once, then send literal input. If the split succeeds, keep the returned {name}`PaneRef`
+even if the send fails. Repeating a split after a lost reply can create another pane.
+For a longer dependent sequence, use {name}`Plan.run` and inspect {name}`PlanReport.failure?`.
+-/
 def splitAndSend (c : Connection) (pane : PaneRef) (opts : SplitOptions) (value : String)
     (options : RequestOptions := {}) : TmuxIO (PaneRef × Except Error Unit) := do
   let report ← Plan.run ⟨pane, #[.split opts, .text value]⟩ c options

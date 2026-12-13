@@ -1,179 +1,171 @@
-# Lean client design
+# Update a pane shared by two sessions
 
-Suppose you want to label the only active pane at least 100 cells wide.
-Two sessions share its window. A server-wide listing can return the pane
-twice. Counting those rows would reject a unique match. Sending a command
-for each row would change the same pane twice.
-
-The [Lake package](../lakefile.toml) provides an empty `Tmux` module.
-**The client API below is a proposal.** No tmux operation ships yet.
-The [compatibility plan](compatibility.md) defines the evidence needed for
-support. The [site plan](libtmux.org.md) covers the public reference.
+A window can appear in more than one session. The native
+[`list-panes -a` traversal][list-panes] visits every link to that window.
+The same pane can therefore occupy two rows. Count physical panes when
+deciding how many commands to send.
 
 ## Select one pane
 
-An isolated tmux exercise produced these rows from `list-panes -a`.
-The [listing code][list-panes] visits each session's window links.
+[Build the library](../.github/CONTRIBUTING.md#check-the-package), then run
+[the linked-window example](../Examples/Linked.lean) on Linux with stable
+tmux 3.3a or later.
 
-| Session | Index | Window | Pane | Width in cells | Active in window |
-| --- | ---: | --- | --- | ---: | --- |
-| `$0` | 0 | `@0` | `%0` | 180 | Yes |
-| `$1` | 0 | `@1` | `%1` | 80 | Yes |
-| `$1` | 7 | `@0` | `%0` | 180 | Yes |
+```console
+$ lean --run scripts/Live.lean -- lake env lean --run Examples/Linked.lean
+```
 
-1. Acquire a `Snapshot` through `connection.snapshot`. This step performs IO.
-   Retain all three links and both distinct panes.
-2. Apply `snapshot.panes.filter` with the Boolean predicate
-   `fun p => p.active && decide (p.width ≥ 100)`. This reads captured values.
-3. Require `one`. The only matching pane is `%0`.
-4. Resolve `connection.paneRef snapshot pane.id`. Reject a foreign observation,
-   an unknown ID or a known change of server generation.
-5. Call `connection.setPaneTitle` on the reference. A fresh read can confirm
-   the new title. The earlier observation keeps its original title.
+The first session has a wide window. The second has its own window and a
+link to the first at index 7. Each window contains one active pane.
 
-A separate Lean experiment exercised this sequence on the candidate releases
-from 3.3a through 3.8a. Each run issued one title command. Its supervisor
-owned the server. A production connection still needs to keep a replacement
-server from receiving a command intended for the previous one.
+| Session | Index | Window | Pane | Width in cells |
+| --- | ---: | --- | --- | ---: |
+| `$0` | 0 | `@0` | `%0` | 180 |
+| `$1` | 0 | `@1` | `%1` | 80 |
+| `$1` | 7 | `@0` | `%0` | 180 |
 
-## Keep links and identities separate
+[`Snapshot.panes`](../Tmux/Model.lean) contains `%0` and `%1`, in that
+order. Only `%0` meets the width condition. Use `paneOccurrences` for all
+three rows and `sessionsContaining` for the sessions that share `%0`.
 
-Use distinct `SessionId`, `WindowId` and `PaneId` types with strict parsers for
-`$N`, `@N` and `%N`. Names and indices can change. IDs identify objects for
-their lifetime on one daemon. A new daemon at the same path can reuse `%0`.
+<!-- example Examples/Linked.lean -->
+```lean
+import Tmux
 
-A `WindowLink` carries the session, window, index and active-window flag.
-The pane belongs to the window. Follow links to find the sessions containing
-it. Unlinking a window requires a placement. Killing a window affects every
-session that links it. An `AttachedClient` describes a real tmux client.
-The library's `Connection` owns its transport and selects an endpoint.
+/-! Resolve a shared pane once and reject a stale target. -/
 
-Record the acquisition interval, connection, generation and coverage.
-Normalize repeated entities in first-seen order. Keep contextual occurrences
-available separately. If required rows disagree or a parent disappears,
-retry the entire read within a budget or report an inconsistent observation.
-Dropping rows could make a negative query succeed incorrectly.
+open Tmux
 
-Several commands can observe different instants. A well-formed snapshot
-establishes consistency of the stored graph. A later action can still lose
-its target. Keep partial projections distinct from the complete graph so
-an unloaded relationship cannot look empty.
+/-- Stops the program on an unexpected observation. -/
+private def requireThat (condition : Bool) (reason : String) : TmuxIO Unit := do
+  unless condition do throw (.invalid reason)
 
-## Separate selection from acquisition
+/-- Labels one pane, then checks the error after removal. -/
+private def labelPane (c : Connection) : TmuxIO Unit := do
+  let initial ← c.snapshot
+  let window ← TmuxIO.ofExcept (initial.windows.one.mapError Error.selection)
+  let original ← c.windowRef initial window.id
+  let guest ← c.createSession {
+    name := "guest", width := 80
+    command := .program "/bin/cat" #["-u"]
+  }
+  c.linkWindow original guest 7
 
-An ordered `Selection α` holds an `Array α` and shares its source snapshot.
-Filtering, counting, iterating and checking uniqueness launch no clients.
-Use `toArray.map` to project plain values. Preserve order and origin across
-filters. Sort explicitly for a stable choice across separate observations.
+  let before ← c.snapshot
+  let launches ← c.clientCount
+  let selected := before.panes.filter fun p =>
+    p.active && decide (p.width ≥ 100)
+  let row ← TmuxIO.ofExcept (selected.one.mapError Error.selection)
+  let target ← c.paneRef before row.id
+  requireThat ((← c.clientCount) == launches) "selection launched a client"
+  requireThat (before.paneOccurrences.size == 3 && before.panes.size == 2)
+    "wrong cardinality"
+  requireThat ((before.sessionsContaining row.id).size == 2) "missing link"
 
-| Operation | No rows | One row | Several rows |
+  c.setPaneTitle target "wide"
+  requireThat ((← c.clientCount) == launches + 2)
+    "expected one probe and one title change"
+  let after ← c.snapshot
+  requireThat ((after.sessionsContaining row.id).size == 2) "lost link"
+  requireThat (selected.first?.map (·.title) == some row.title &&
+    row.title != "wide")
+    "old observation changed"
+  requireThat ((after.findPane? row.id).map (·.title) == some "wide")
+    "title missing"
+
+  c.killPane target
+  match ← (c.setPaneTitle target "gone").toBaseIO with
+  | .error (.stale _) => pure ()
+  | .error e => throw e
+  | .ok _ => throw (.invalid "removed target accepted")
+
+/-- Checks that the owned socket disappears before reporting success. -/
+def main : IO Unit := do
+  let path ← TmuxIO.run <| withPrivateServer {
+    initialSession := "dev", width := 180
+    command := .program "/bin/cat" #["-u"]
+  } fun c => do
+    labelPane c
+    return c.endpoint.path
+  if ← path.pathExists then throw (IO.userError "owned socket survived")
+  IO.println "3 appearances, 2 panes, 1 title change, stale target refused"
+```
+
+The program verifies the earlier title, reads the new one from both
+sessions' shared pane, removes the target and checks that the socket is
+gone. After the supervisor identifies tmux, expect this line.
+
+<!-- example Examples/Linked.expected -->
+```text
+3 appearances, 2 panes, 1 title change, stale target refused
+```
+
+The call to [`Connection.paneRef`](../Tmux/Internal/Engine.lean) checks the
+snapshot origin and membership locally.
+[`setPaneTitle`](../Tmux/Connection.lean) uses one qualification client and one
+command client. The example checks that a second link causes no extra title
+command.
+
+## Choose a cardinality rule
+
+A [`Selection`](../Tmux/Model.lean) holds an ordered array and the snapshot
+that supplied it. Filtering, counting, iterating and checking uniqueness
+launch no clients. Use `toArray.map` to project ordinary Lean values.
+
+| Method | No rows | One row | Several rows |
 | --- | --- | --- | --- |
 | `first?` | `none` | First row | First row |
-| `one` | Empty error | Row | Error with count |
-| `one?` | Success with `none` | Success with `some` | Error with count |
+| `one` | `.error .empty` | `.ok row` | `.error (.many n)` |
+| `one?` | `.ok none` | `.ok (some row)` | `.error` with the count |
 
-Use `filter` for an ordinary `α → Bool` function. On an empty selection,
-`any` returns false and both `all` and `none` return true. Use propositions
-to state laws about these computations.
+On empty input, `any` returns false and both `all` and `none` return true.
+Use `filter` for a Lean function. Use [`matching`](queries.md) for a typed
+expression you can save. Sort the projected array if your application needs
+a different ordering.
 
-Add `matching` when callers need inspectable predicates. A closed expression
-can restrict text prefixes to string fields and numeric comparisons to
-widths. Keep arbitrary functions out of serialized expressions. Interpret
-predicates locally first. Before moving a comparison to tmux, check that both
-evaluators agree on numeric ordering, text and missing values.
+## Interpret the graph
 
-A reusable `Query α` describes what to acquire. Each `request.fetch connection`
-performs a fresh read. A caller can use the resulting `rows.snapshot` to
-resolve a target without fetching again. Validate field and relationship
-requirements before evaluation, even when the result would be empty.
+[`Connection.snapshot`](../Tmux/Connection.lean) reads sessions, linked
+windows, contextual panes and attached clients. Each listing uses one
+qualification client and one data client. The acquisition records a
+monotonic interval and daemon identity. Other clients may act during it.
 
-## Decode output before interpreting text
+[`Snapshot.ofListings`](../Tmux/Model.lean) indexes identities in first-seen
+order. It checks parent IDs, session slots, repeated values and complete
+pane coverage at each link. `WindowLink` carries the session-local index
+and active-window flag. A pane's active flag belongs to its window.
 
-Derive the tmux [format string][formats] and decoder from one ordered schema.
-Each field describes the object, required context, version, type, acquisition
-method and meaning of an empty value. Reserve `Option` for actual absence.
-Report unsupported, unrequested, unavailable and malformed data separately.
+The connection retries an inconsistent observation once within the same
+deadline. A second disagreement yields `Error.observation`. Avoid treating
+a failed read as an empty graph. A negative query could then select a
+target for the wrong reason.
 
-For stable fields, consider a counted frame such as
-`#{n:pane_id}:#{pane_id},`. Read the decimal byte count, colon, payload and
-comma. Consume the record terminator only after the last field. A newline
-inside a payload is data. Bound lengths, check full consumption and report
-the field and byte offset on failure. Decode text with checked UTF-8.
+A [projection](../Tmux/Format.lean) can read just one field. It returns an
+array in native order, including repeated appearances. It carries no
+relationships or command authority. See
+[byte framing](compatibility.md#test-the-output-boundary) and
+[process observations](commands.md#interpret-the-output).
 
-The count and value are evaluated separately. Process names and paths can
-change between lookups. Request those projections explicitly and require
-a single evaluation on a qualified output path. Even stable fields need
-[printer checks](compatibility.md#test-the-output-boundary).
+## Handle a disappearing target
 
-Give layouts their own versioned decoder. Keep the tiled tree separate from
-floating placement, stacking and modal state. Restrict non-overlap laws to
-tiles. A legacy layout and the negotiated JSON subset need separate tests.
+Use a live reference only on the issuing connection. A foreign target
+yields `Error.wrongConnection`. A removed target can yield `Error.stale`.
+Closing a scope invalidates its connection. The earlier snapshot remains
+readable. A server at the same address can reuse an ID.
 
-## Account for effects
+With [`withConnection`](../Tmux/Internal/Engine.lean), supply the socket of
+a running server. The owner keeps the daemon. With `withPrivateServer`, the
+library starts a foreground daemon and collects it on return. In either
+case, the `Report` variants retain the callback result and cleanup issues.
 
-Use `TmuxIO α` for [`EIO Tmux.Error α`][eio] and `Except` for pure validation.
-Pair each `Command α` with its requirements, structured arguments and result
-decoder. Return the ID reported by creation. A split can return a `PaneRef`
-directly, even if the pane moves before the next read.
+A single [request budget](../Tmux/Process.lean) covers queueing, qualification,
+subprocess IO and retries. The client drains bounded stdout and stderr
+concurrently. A cancellation after dispatch can leave a mutation in effect.
+Read the [operation result](commands.md#keep-the-successful-part) before
+taking another action.
 
-Keep literal text, key tokens, shell programs and direct argument vectors
-distinct. Sending text leaves Enter to a separate key operation. A subprocess
-argument vector still passes through tmux's own parser. Encode control lines
-separately. Expose capture as bytes with an explicit checked text conversion.
-
-Freeze identities before a bulk action. Deduplicate targets within that one
-action and retain intentional sequences on the same pane. If a split succeeds
-and sending text loses its reply, return the created ID and the uncertain
-send outcome. Repeating the split could create a second pane.
-
-Report rejection before dispatch, confirmed outcomes and uncertainty after
-dispatch separately. Include bounded diagnostics and preserve cleanup errors
-alongside any useful result. Cancellation cannot undo an accepted command.
-
-## Own the process lifetime
-
-Start with an explicit executable, endpoint and subprocess transport. Bound
-independent reads and serialize dependent work. Drain both output pipes
-concurrently, limit retained bytes, close stdin and reap the child. Give
-shutdown a deadline. Test blocked writers, inherited pipes and cancellation
-during each phase on the [pinned Lean runtime][process].
-
-A borrowed connection releases only its clients. A private scope also
-stops the daemon it started and removes its own temporary directory.
-An external supervisor keeps ownership of its server and cleanup.
-
-Make [control mode][control] optional. Use one writer, bounded queues and
-matched reply guards. A line beginning with `%` may be command output.
-Distinguish replies, hook output and notifications. Expose raw events,
-coalesced snapshots and ordered pane bytes separately. Attachment to a
-session limits which pane output the client can see.
-
-## Verify the package boundary
-
-Start with one Lake package, `libtmux`, and the `Tmux` namespace. Plan a
-`Tmux.Pure` import for offline decoding and selection. Keep the runtime on
-Lean and `Std`. Isolate toolchain-specific process code and optional control,
-proof and documentation dependencies.
-
-- Prove ID parsing, supported frame round trips and independence from input
-  chunk boundaries. Compare with independently obtained tmux bytes.
-- Prove that normalization preserves links and produces unique entities,
-  that `one` succeeds exactly for a singleton and that query rewrites
-  preserve interpretation.
-- Test that a window ID cannot target a pane and a string predicate cannot
-  accept a width. Check theorem assumptions and reject admitted proofs.
-- Build an external Lake consumer. Exercise public imports, examples, the
-  test driver and explicit documentation lint checks. Import the pure
-  module in an environment without tmux.
-
-Prioritize the identity graph, fixed schemas, ordinary filters and explicit
-commands. Before claiming support, demonstrate safe dispatch across daemon
-replacement, reliable capture with owner hooks and bounded cleanup after
-cancellation. Add saved queries and persistent observation as their own
-contracts become testable.
+See [daemon qualification](compatibility.md#check-the-daemon-before-dispatch)
+for endpoint replacement, [layouts](layouts.md) for pane assignments and
+[the test guide](../scripts/README.md) for reproducing failures.
 
 [list-panes]: https://github.com/tmux/tmux/blob/f07aba2f99e150d262f28844c2ccd6a8a34fb809/cmd-list-panes.c
-[formats]: https://github.com/tmux/tmux/wiki/Formats
-[eio]: https://lean-lang.org/doc/reference/4.36.0/IO/Logical-Model/
-[process]: https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/runtime/process.cpp
-[control]: https://github.com/tmux/tmux/wiki/Control-Mode

@@ -2,6 +2,9 @@
 
 open System
 
+/--
+Reads one release from {lit}`tmux-versions.txt`. Rejects missing, repeated or short pins.
+-/
 private def pinned (release : String) : IO String := do
   let rows := (← IO.FS.readFile "scripts/tmux-versions.txt").splitOn "\n"
   let [commit] := rows.filterMap fun line => do

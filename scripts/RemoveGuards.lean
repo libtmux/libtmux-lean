@@ -5,6 +5,7 @@ The copy can only build the pure classifier. It has no client or live transport.
 
 open System Lean
 
+/-- Replace one guard body in the scratch checkout. Abort on source drift or an ambiguous match. -/
 private def disable (file : FilePath) (declaration stop args : String) : IO Unit := do
   let source ← IO.FS.readFile file
   let failed := IO.userError s!"review guard mutation in {file}"
@@ -14,6 +15,7 @@ private def disable (file : FilePath) (declaration stop args : String) : IO Unit
   let bypass := s!":= do\n  let _ := {args}\n  return ()\n\n"
   IO.FS.writeFile file (before ++ declaration ++ header ++ bypass ++ stop ++ after)
 
+/-- Build and execute the classifier with the scratch project's own dependencies. -/
 private def runLake (dir : FilePath) (args : Array String) (exitCode : UInt32 := 0) :
     IO String := do
   let out ← IO.Process.output {
@@ -23,6 +25,7 @@ private def runLake (dir : FilePath) (args : Array String) (exitCode : UInt32 :=
     throw (IO.userError s!"Lake exited with {out.exitCode}\n{out.stdout}\n{out.stderr}")
   return out.stdout
 
+/-- Read the published IDs independently so dropping a negative test also fails the audit. -/
 private def witnesses : IO (Array String) := do
   let data ← IO.ofExcept (Json.parse (← IO.FS.readFile "capabilities.json"))
   let mut names := #["floor"]

@@ -7,11 +7,13 @@ public import Tests.Scenario
 open Tmux
 namespace Tests
 
+/-- Resolve a single observed placement, preserving its session and expected window. -/
 private def slot (c : Connection) (session : SessionId) (index : Nat) : TmuxIO LinkRef := do
   let graph ← c.snapshot
   let selected := (graph.windowLinksIn session).filter (·.index == index)
   c.linkRef graph (← TmuxIO.ofExcept (selected.one.mapError Error.selection))
 
+/-- Move and relink physical windows without confusing a changed index with a changed identity. -/
 private def topology (c : Connection) : Scenario Unit := do
   let s ← c.snapshot
   let main ← c.sessionRef s ⟨0⟩
@@ -53,6 +55,9 @@ private def topology (c : Connection) : Scenario Unit := do
   let survived ← c.snapshot
   verify (survived.has first.id && !survived.has right.id && !survived.has guest.id) "kill-session"
 
+/--
+Exercise the exact break and name defects on 3.7 and verify behavior on neighboring releases.
+-/
 private def breakAndName (c : Connection) : Scenario Unit := do
   let p ← initialPane c
   let s ← c.snapshot
@@ -90,6 +95,7 @@ private def breakAndName (c : Connection) : Scenario Unit := do
   if c.daemon.version == .stable 4 then
     refused c (c.raw #["splitw", "-dhp40", "-t%0"]) "split-window-percent-size"
 
+/-- Check intentional repetitions, unique targets and the receipt after a failed dependent step. -/
 private def plans (c : Connection) : Scenario Unit := do
   let p ← initialPane c
   let opts : SplitOptions := { command := cat }

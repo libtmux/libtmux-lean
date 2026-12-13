@@ -5,9 +5,14 @@ the protection removed. No command in this file is submitted to a daemon. -/
 
 open Tmux Tmux.Internal
 
+/-- Exercises the alias and flag parser in {name}`Native.prepare`. -/
 private def literal (v : Version) (words : Array String) : Except Error Unit :=
   (Native.prepare v words true).map (fun _ => ())
 
+/--
+Pair each shared rule with an independent, deliberately ineligible request. Keep the server
+offline.
+-/
 private def cases : List (String × Except Error Unit) := [
   ("floor", literal (.stable 3) #["new", "-d"]),
   ("buffer-delete-named", literal .minimum #["delete-b", "-bmissing"]),

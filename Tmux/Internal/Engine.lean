@@ -4,7 +4,7 @@ public import Tmux.Command
 public import Tmux.Process
 public import Tmux.Support.Native
 
-/-! A scoped Linux connection. Every client uses a pinned Unix socket and `-N`. -/
+/-! A scoped Linux connection. Every client uses a pinned Unix socket and {lit}`-N`. -/
 
 public section
 namespace Tmux
@@ -53,6 +53,7 @@ def ScopeReport.result (report : ScopeReport α) : Except Error α :=
 
 /-- A live connection to one generation. Closing a borrowed connection leaves its server alone. -/
 structure Connection where
+  /-- Binds an endpoint and its resource owners only after qualifying the daemon. -/
   private mk ::
   /-- Original address used to detect replacement. -/
   endpoint : Endpoint
@@ -60,19 +61,28 @@ structure Connection where
   daemon : Daemon
   /-- Release reported by the client executable before connecting. -/
   clientVersion : Version
+  /-- Executable used during qualification and for every request in this scope. -/
   private executable : String
+  /-- Private hard link that keeps dispatch bound to the observed socket across a rename. -/
   private pin : System.FilePath
+  /-- Object identity shared with all observations and effect targets from this scope. -/
   private token : IO.Ref Unit
+  /-- Latch invalidation on disconnect, known replacement or scope exit. -/
   private closed : IO.Ref Bool
+  /-- Keep identity checks and the subsequent client launch together on this connection. -/
   private lock : Std.BaseMutex
+  /-- Serialize plans across their dependent requests while leaving ordinary reads independent. -/
   private sequences : Std.BaseMutex
+  /-- Count qualification and dispatch attempts separately for callers inspecting process cost. -/
   private count : IO.Ref Nat
 
 /-- A typed target issued for one connection and daemon generation. -/
 structure Ref (kind : Kind) where
+  /-- Binds a typed ID to the observation or creation receipt that supplied it. -/
   private mk ::
   /-- Native ID within the issuing generation. -/
   id : Id kind
+  /-- Compare by reference identity to reject a different connection even at the same address. -/
   private token : IO.Ref Unit
 
 /-- Live target for a session operation. -/
@@ -88,10 +98,12 @@ namespace Internal
 def baseArgs (path : System.FilePath) : Array String :=
   #["-S", path.toString, "-N", "-u", "-f", "/dev/null"]
 
+/-- Require a nonempty path with room for the Linux socket address terminator. -/
 private def checkPath (p : System.FilePath) : TmuxIO Unit := do
   if p.toString.isEmpty || p.toString.utf8ByteSize ≥ 108 || p.toString.contains '\x00' then
     throw (.invalid "socket path must fit in a Linux Unix-domain address")
 
+/-- Parse the selected binary's own release before any command can start a daemon. -/
 private def clientVersion (exe : String) (b : Budget) : TmuxIO Version := do
   let reply ← run exe #["-V"] "-V" b false .qualify
   let some text := String.fromUTF8? reply.stdout | throw (.identity "client version encoding")
@@ -104,6 +116,9 @@ private def clientVersion (exe : String) (b : Budget) : TmuxIO Version := do
   return v
 
 -- A deferred parse error reports FORMATs without invoking display-message or an owner hook.
+/--
+Read a nonce-bound identity tuple through the non-starting client and reject ambiguous replies.
+-/
 private def probe (exe : String) (path : System.FilePath) (b : Budget) : TmuxIO Daemon := do
   let nonce := s!"lt-{← IO.rand 0 0x7FFFFFFFFFFFFFFF}-"
   let word := nonce ++ "#{version}_#{pid}_#{start_time}_end"
@@ -121,6 +136,7 @@ private def probe (exe : String) (path : System.FilePath) (b : Budget) : TmuxIO 
   TmuxIO.ofExcept v.qualify
   return ⟨v, p, t⟩
 
+/-- Link the original socket into the connection's private directory without following symlinks. -/
 private def pinSocket (source pin : System.FilePath) : TmuxIO Unit := do
   let info ← IO.toEIO (fun
     | .noFileOrDirectory .. => .absent
@@ -130,6 +146,7 @@ private def pinSocket (source pin : System.FilePath) : TmuxIO Unit := do
   IO.toEIO (fun e => .identity s!"cannot pin socket on this filesystem: {e}")
     (IO.FS.hardLink source pin)
 
+/-- Wait for an owned server to become ready or open an existing endpoint without starting it. -/
 private def connect (exe : String) (endpoint : Endpoint) (pin : System.FilePath)
     (client : Version) (b : Budget) (owner : Option UInt32) : TmuxIO Connection := do
   checkPath endpoint.path
@@ -192,11 +209,13 @@ def withClient (c : Connection) (b : Budget) (verb : String)
 def serialized (c : Connection) (b : Budget) (body : TmuxIO α) : TmuxIO α :=
   b.locked c.sequences "plan" body
 
+/-- Attach the checked daemon and requested target to the process failure. -/
 private def evidence (c : Connection) (id : Option String) (f : Failure) : Failure :=
   { f with
     target := id
     daemon := some (c.daemon.pid, c.daemon.started, toString c.daemon.version) }
 
+/-- Preserve the original failure category when adding identity and target information. -/
 private def annotate (c : Connection) (id : Option String) : Error → Error
   | .deadline f => .deadline (evidence c id f)
   | .cancelled f => .cancelled (evidence c id f)
@@ -274,9 +293,11 @@ end Connection
 
 namespace Internal
 
+/-- Start a foreground daemon with no inherited streams that could hold a client pipe open. -/
 private abbrev DaemonIO : IO.Process.StdioConfig :=
   { stdin := .null, stdout := .null, stderr := .null }
 
+/-- Ask the retained child to terminate, then enforce a separate bound on forced shutdown. -/
 private def stop (p : IO.Process.Child DaemonIO) : IO (Array String) := do
   if let some _ ← p.tryWait then return #[]
   -- Retain the unreaped direct child, never signal a PID learned from the socket.
@@ -293,6 +314,7 @@ private def stop (p : IO.Process.Child DaemonIO) : IO (Array String) := do
     IO.sleep 2
   return #["foreground daemon could not be reaped"]
 
+/-- Remove only the scope's lease and any socket still identified as its own. -/
 private def remove (dir : System.FilePath) (owned exposed : Bool) : IO Unit := do
   let pin := dir / "lease"
   let path := dir / "s"
@@ -309,6 +331,9 @@ private def remove (dir : System.FilePath) (owned exposed : Bool) : IO Unit := d
   if ← pin.pathExists then IO.FS.removeFile pin
   IO.FS.removeDir dir
 
+/--
+Keep the body result independent from errors while stopping the owner and removing the lease.
+-/
 private def scope (privateOpts : Option PrivateOptions) (opts : ConnectOptions)
     (f : Connection → TmuxIO α) : BaseIO (ScopeReport α) := do
   let b ← budget opts.request
@@ -360,7 +385,13 @@ The socket must be linkable into a private temporary directory on the same files
 def withConnectionReport (opts : ConnectOptions) (f : Connection → TmuxIO α) :
     BaseIO (ScopeReport α) := Internal.scope none opts f
 
-/-- Use an existing endpoint without creating or stopping its server. -/
+/--
+Borrow an existing endpoint. The caller owns the daemon. The library removes its
+temporary socket link when the callback returns and invalidates all issued references.
+If hard linking fails, no commands are sent to an unpinned replacement.
+
+Use {name}`withConnectionReport` to inspect the body result after a cleanup failure.
+-/
 def withConnection (opts : ConnectOptions) (f : Connection → TmuxIO α) : TmuxIO α := do
   TmuxIO.ofExcept (← withConnectionReport opts f).result
 
@@ -369,7 +400,14 @@ def withPrivateServerReport (opts : PrivateOptions) (f : Connection → TmuxIO �
     BaseIO (ScopeReport α) :=
   Internal.scope (some opts) ⟨⟨""⟩, opts.executable, opts.request⟩ f
 
-/-- Run a task on a library-owned tmux server, stopping it on every return path. -/
+/--
+Start a foreground daemon with a private socket and run the callback once. Both normal
+and exceptional returns stop the owned child and remove its directory. A returned
+{name}`Snapshot` remains readable, but its references expire at scope exit.
+
+Use {name}`withPrivateServerReport` when both the callback result and cleanup diagnostics
+matter. For a server already running, use {name}`withConnection`.
+-/
 def withPrivateServer (opts : PrivateOptions) (f : Connection → TmuxIO α) : TmuxIO α := do
   TmuxIO.ofExcept (← withPrivateServerReport opts f).result
 

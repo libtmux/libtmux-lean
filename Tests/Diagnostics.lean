@@ -1,0 +1,30 @@
+import Tmux.Pure
+
+/-! Keep common caller mistakes in the same compilation as the offline suite.
+The diagnostic points at the offending value even when both IDs contain a natural number. -/
+
+open Tmux
+
+/--
+error: Type mismatch
+  id
+has type
+  WindowId
+but is expected to have type
+  PaneId
+-/
+#guard_msgs in
+example (id : WindowId) : PaneId := id
+
+/--
+error: Application type mismatch: The argument
+  PaneField.width
+has type
+  PaneField Nat
+but is expected to have type
+  PaneField String
+in the application
+  PanePred.textPrefix PaneField.width
+-/
+#guard_msgs in
+example : PanePred := .textPrefix .width "100"

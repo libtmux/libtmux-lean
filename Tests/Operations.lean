@@ -7,6 +7,7 @@ public import Tests.Scenario
 open Tmux
 namespace Tests
 
+/-- Test native percentage sizing, literal input, explicit keys and joined screen text. -/
 private def input (c : Connection) : Scenario Unit := do
   let p ← initialPane c
   let right ← c.splitPane p {
@@ -55,6 +56,7 @@ private def input (c : Connection) : Scenario Unit := do
   else
     refused c (c.runJob "printf 'hi'") "run-shell-output-in-copy-mode"
 
+/-- Make hooks print the only match and require polling to reject untrustworthy observations. -/
 private def untargeted (c : Connection) : Scenario Unit := do
   let p ← initialPane c
   for scope in [#["-g"], #["-t", "$0"]] do

@@ -1,20 +1,21 @@
 # Publish the Lean reference on libtmux.org
 
 The proposed home is `/en/lean/latest/`, with the API under `reference/`.
-Neither page is live. The [`Tmux` module](../Tmux.lean) has no public
-operations to document yet.
+The [library](../Tmux.lean), [examples](../Examples) and
+[MIT license](../LICENSE) are in this repository. Publication requires a
+separate decision.
 
 ## Prepare the library
 
 The Lean repository owns its public declarations, guides, examples and
 [capability claims](compatibility.md#qualify-the-library). Start with a
-licensed, installable revision. Require a fresh Lake project to resolve the
-exact Git revision of `libtmux` and run an example through `import Tmux`.
-An empty import alone cannot establish client behavior.
+pushed Git revision. The
+[installation check](../scripts/README.md#check-a-consumer) creates a fresh Lake
+project and runs the installed examples.
 
-1. Have the first example create a private server, observe panes, select
-   exactly one, issue a command, check the result and clean up through the
-   library. Test the displayed source, its output and failure cleanup.
+1. Start with the [linked-window example](architecture.md#select-one-pane).
+   Test the displayed source, its output and failure cleanup. Follow the
+   [writing guide](../.github/WRITING.md) for checked Lean references.
 2. Extract public names, declaration kinds, signatures, docstrings, imports
    and source ranges from the compiled Lean modules. Preserve implicit
    arguments, Unicode, constructors and theorems. Keep private helpers and

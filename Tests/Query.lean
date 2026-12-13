@@ -7,14 +7,17 @@ public import Tests.Core
 open Tmux
 namespace Tests
 
+/-- Embed one wire predicate in an independent versioned pane request. -/
 private def document (pred : String) : String :=
   "{\"model\":\"pane\",\"pred\":" ++ pred ++ ",\"v\":1}"
 
+/-- Require the decoder to reject a malformed request before any fetch can occur. -/
 private def reject (wire : String) : Suite Unit := do
   match Query.decode wire with
   | .error (.invalid msg) => check (msg.startsWith "$") "missing error path"
   | _ => check false s!"expected invalid query {wire.take 70}"
 
+/-- Challenge the wire schema with unknown fields, ambiguous names and resource limits. -/
 private def invalid : Suite Unit := do
   for bad in ["", "{}", "[]", "{\"v\":1,\"v\":1}", "{\"v\":1,\"\\u0076\":1}",
       "{\"v\":1,\"model\":\"pane\",\"pred\":[],\"host\":\"elsewhere\"}",
@@ -49,6 +52,7 @@ private def invalid : Suite Unit := do
   check (Query.panes tree).encode.toOption.isNone "encoder node limit"
   check (Query.panes (.widthAtLeast 4294967296)).validate.toOption.isNone "encoder range"
 
+/-- Check encoding, local interpretation and normalization against the same stored observation. -/
 private def roundTrips (s : Snapshot) : Suite Unit := do
   let predicates : List PanePred := [
     .textEq .title "quote \"\\\t\r\n\x00,🙂", .textPrefix .title "d", .textEq .title "",
@@ -90,6 +94,7 @@ public def queries : Suite Unit := do
   check (!parent.any (·.name != "dev") && !parent.any (·.name == "dev")) "optional absence"
   check ((observed.sessionFor? linked).any (·.name == "dev")) "present relation"
 
+/-- Count the processes used by a fresh request and verify the origin of its result. -/
 private def fresh (c : Connection) : TmuxIO Nat := do
   let start ← c.clientCount
   let bad := Query.panes (.widthAtLeast 4294967296)

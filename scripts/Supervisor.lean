@@ -1,19 +1,25 @@
-/-! One Linux test tree. Compile with `scripts/Live.lean` to use the three calls that
+/-! One Linux test tree. Compile with {lit}`scripts/Live.lean` to use the three calls that
 Lean's process API does not expose. Keep all direct and adopted children in scope. -/
 
 open System
 
+/-- Adopt descendants when their immediate parent exits so the test can verify their cleanup. -/
 @[extern c inline "prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)"]
 private opaque supervise : BaseIO Int32
 
 -- -1 means there are no children. Retry a signal interruption before reporting an error.
+/--
+Reap without blocking. Report zero for live children and a distinct result for an unexpected error.
+-/
 @[extern c inline "({ int p; do p = waitpid(-1, NULL, WNOHANG); \
   while (p < 0 && errno == EINTR); p < 0 && errno != ECHILD ? -2 : p; })"]
 private opaque waitChild : BaseIO Int32
 
+/-- Force-stop an unreaped adopted child selected from the supervisor's own process tree. -/
 @[extern c inline "kill(#1, SIGKILL)"]
 private opaque stop (pid : Int32) : BaseIO Int32
 
+/-- Collect exited children, then read surviving PIDs from all supervisor threads. -/
 private def living : IO (Array Int32) := do
   repeat
     let rc ← waitChild
@@ -34,6 +40,9 @@ private def living : IO (Array Int32) := do
     throw (IO.userError "unable to enumerate test children")
   return pids
 
+/--
+Allow a bounded grace period. Force cleanup of survivors and fail even if the second pass succeeds.
+-/
 private def reap : IO Unit := do
   let deadline := (← IO.monoMsNow) + 2000
   repeat
@@ -50,13 +59,18 @@ private def reap : IO Unit := do
     IO.sleep 20
   throw (IO.userError s!"surviving processes {leaked}, after cleanup {← living}")
 
+/-- Remove inherited endpoints and the binary override before starting any fixture. -/
 private def clean : Array (String × Option String) :=
   #["TMUX", "TMUX_PANE", "LIBTMUX_SOCKET", "LIBTMUX_SOCKET_PATH", "LIBTMUX_SOCKET_NAME",
     "LIBTMUX_TEST_TMUX", "TMUX_TMPDIR", "LIBTMUX_TEST_SANDBOX"].map (·, none)
 
+/-- Run a host utility with socket selectors cleared. Only use this for single-line answers. -/
 private def get (cmd : String) (args : Array String) : IO String := do
   return (← IO.Process.run { cmd, args, env := clean }).trimAscii.toString
 
+/--
+Checks the executable and directory ownership before a timed run with {lit}`-S`.
+-/
 private def check (root : FilePath) (expected : Option String) (seconds : Nat)
     (command : List String) : IO Unit := do
   let name := ((← IO.getEnv "LIBTMUX_TEST_TMUX").getD "").trimAscii.toString

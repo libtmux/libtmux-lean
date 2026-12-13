@@ -10,6 +10,7 @@ testDriver = "tmuxTests"
 
 [leanOptions]
 linter.missingDocs = true
+doc.verso = true
 
 [[lean_lib]]
 name = "Tmux"

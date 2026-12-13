@@ -29,6 +29,9 @@ deriving Repr, DecidableEq, Ord
 
 namespace Version
 
+/--
+Preserve the release candidate, patch or development marker in diagnostics and generated claims.
+-/
 instance : ToString Version where
   toString v :=
     let s := s!"{v.major}.{v.minor}"

@@ -8,13 +8,19 @@ commands, literal calls and every separate member of an operation group. -/
 
 namespace Tmux.Internal.Native
 
+/-- The native spellings and flag arities reviewed for one command. -/
 private structure Spec where
+  /-- Full name used for dispatch after alias resolution. -/
   verb : String
+  /-- Exact native short name, or the empty string for a command without an alias. -/
   alias : String
+  /-- Flags that may be combined without consuming a value. -/
   switches : String
+  /-- Flags that consume the rest of a word or the next argument. -/
   values : String
 
 -- Exclude server/client control and arbitrary nested command syntax at the public boundary.
+/-- List the native commands whose argument boundaries the library understands. -/
 private def specs : List Spec := [
   ⟨"new-session", "new", "dEP", "cFnsxy"⟩,
   ⟨"new-window", "neww", "abdP", "cFnt"⟩,
@@ -55,6 +61,7 @@ private def specs : List Spec := [
   ⟨"if-shell", "if", "F", "t"⟩]
 
 -- Other native commands matter when deciding whether a prefix is unambiguous.
+/-- Account for unexposed native commands when deciding whether a prefix is unique. -/
 private def other : List String := [
   "attach-session", "bind-key", "choose-buffer", "choose-client", "choose-tree",
   "clear-history", "clear-prompt-history", "clock-mode", "command-prompt",
@@ -69,6 +76,7 @@ private def other : List String := [
   "suspend-client", "swap-pane", "swap-window", "switch-client", "switch-mode",
   "unbind-key", "wait-for"]
 
+/-- Resolve an exact command, intrinsic alias or unambiguous reviewed prefix. -/
 private def resolve (name : String) : Except Error Spec := do
   let failed := Error.invalid "unreviewed or ambiguous tmux command"
   if name.isEmpty then throw failed
@@ -77,14 +85,22 @@ private def resolve (name : String) : Except Error Spec := do
   let [spec] := specs.filter (·.verb.startsWith name) | throw failed
   return spec
 
+/-- Preserve operands separately from flags so option-like input stays literal after {lit}`--`. -/
 private structure Parts where
+  /-- Switches encountered before positional parsing began. -/
   switches : List Char := []
+  /-- Flag arguments, including values attached to a short flag. -/
   values : List (Char × String) := []
+  /-- Positional words in their original order. -/
   operands : Array String := #[]
 
+/-- Recognize a flag regardless of whether it consumes a following value. -/
 private def Parts.has (p : Parts) (flag : Char) : Bool :=
   p.switches.contains flag || p.values.any (·.1 == flag)
 
+/--
+Separate clustered switches, attached values and positional data before checking eligibility.
+-/
 private def parse (spec : Spec) (args : Array String) : Except Error Parts := do
   let mut p : Parts := {}
   let mut positional := false
@@ -113,6 +129,7 @@ private def parse (spec : Spec) (args : Array String) : Except Error Parts := do
   if waiting.isSome then throw (.invalid s!"missing argument for {spec.verb} flag")
   return p
 
+/-- Decline names with affected separators only on the defective native release. -/
 private def name (v : Version) (s : String) : Except Error Unit := do
   if s.contains ':' || s.contains '.' then avoid v .separators
 
@@ -126,6 +143,7 @@ public def layoutSource (v : Version) (arg : String) : Except Error Layout := do
     unless hex && (arg.drop 4).startsWith "," do v.require .rejectMissingChecksum
   Layout.parse arg
 
+/-- Restrict literal calls to named layouts and require preflight for custom geometry. -/
 private def layout (v : Version) (arg : String) (literal : Bool) : Except Error Unit := do
   if ["main-horizontal-mirrored", "main-vertical-mirrored"].contains arg then
     v.require .mirroredLayout
@@ -134,6 +152,7 @@ private def layout (v : Version) (arg : String) (literal : Bool) : Except Error 
     let _ ← layoutSource v arg
     if literal then throw (.invalid "custom layouts require Connection.applyLayout")
 
+/-- Apply release rules to canonical flags and operands before staging a group. -/
 private def requireFlags (v : Version) (verb : String) (p : Parts) (literal : Bool) :
     Except Error Unit := do
   match verb with

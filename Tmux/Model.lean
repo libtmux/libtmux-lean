@@ -10,11 +10,11 @@ namespace Tmux
 
 /-- Object kinds have different native target prefixes. -/
 inductive Kind where
-  /-- A session, written `$N`. -/
+  /-- A session, written {lit}`$N`. -/
   | session
-  /-- A window, written `@N`. -/
+  /-- A window, written {lit}`@N`. -/
   | window
-  /-- A pane, written `%N`. -/
+  /-- A pane, written {lit}`%N`. -/
   | pane
 deriving Repr, DecidableEq
 
@@ -41,6 +41,7 @@ abbrev PaneId := Id .pane
 @[expose] def Id.render {k : Kind} (id : Id k) : String :=
   String.singleton k.sigil ++ toString id.value
 
+/-- Use the canonical tmux target spelling when an ID appears in text. -/
 instance {k : Kind} : ToString (Id k) := ⟨Id.render⟩
 
 /-- Decode a canonical unsigned decimal within an explicit bound. -/
@@ -76,7 +77,7 @@ structure WindowLink where
   active : Bool
 deriving Repr, DecidableEq, BEq
 
-/-- A physical window. Its index and active state belong to a `WindowLink`. -/
+/-- A physical window. Its index and active state belong to a {name}`WindowLink`. -/
 structure Window where
   /-- Stable window identity. -/
   id : WindowId
@@ -114,7 +115,7 @@ structure PaneOccurrence where
   pane : Pane
 deriving Repr, DecidableEq, BEq
 
-/-- A client reported by `list-clients`. The name may be reused after disconnect. -/
+/-- A client reported by {lit}`list-clients`. The name may be reused after disconnect. -/
 structure AttachedClient where
   /-- TTY path or control client name. -/
   name : String
@@ -182,15 +183,25 @@ structure Listings where
 
 /-- A complete, immutable server graph. Offline snapshots have no connection authority. -/
 structure Snapshot where
+  /-- Keeps normalized entities and their occurrence lists behind the same validation. -/
   private mk ::
   /-- Acquisition metadata for a live graph. -/
   acquisition : Option Acquisition
+  /--
+  A live connection anchors its snapshots here. Purely constructed graphs have no effect authority.
+  -/
   private origin : Option (IO.Ref Unit)
+  /-- Sessions indexed independently of their names. -/
   private sessionTable : Internal.Table SessionId Session
+  /-- Windows normalized across placements while keeping first observation order. -/
   private windowTable : Internal.Table WindowId Window
+  /-- Physical panes indexed once even when linked through several sessions. -/
   private paneTable : Internal.Table PaneId Pane
+  /-- Placements retain each session's index and active-window state. -/
   private links : Array WindowLink
+  /-- Preserve the full native traversal for callers that need session context. -/
   private occurrences : Array PaneOccurrence
+  /-- Observed attached clients, separate from client processes launched to collect metadata. -/
   private clients : Array AttachedClient
 
 namespace Snapshot
@@ -252,7 +263,10 @@ def Internal.belongs (s : Snapshot) (token : IO.Ref Unit) : BaseIO Bool := do
   let some owner := s.origin | return false
   owner.ptrEq token
 
-/-- A materialized result sharing an immutable complete observation. -/
+/--
+An ordered result over an immutable {name}`Snapshot`. Reading, projecting and counting
+observe the same data. The snapshot stays available for relation lookups and target resolution.
+-/
 structure Selection (α : Type) where
   /-- Observation supplying this selection. -/
   snapshot : Snapshot
@@ -261,7 +275,11 @@ structure Selection (α : Type) where
 
 namespace Selection
 
-/-- Keep matching rows, preserving order and origin. -/
+/--
+Keep the rows that satisfy the Boolean predicate, in their original order.
+The returned {name}`Selection` shares this {name}`Snapshot`. Filtering and iterating
+never start tmux, even after the connection closes.
+-/
 @[expose] def filter (s : Selection α) (p : α → Bool) : Selection α :=
   { s with toArray := s.toArray.filter p }
 
@@ -274,12 +292,19 @@ def isEmpty (s : Selection α) := s.toArray.isEmpty
 /-- Read the first row, making no uniqueness claim. -/
 def first? (s : Selection α) := s.toArray[0]?
 
-/-- Require one match and preserve the count on ambiguity. -/
+/--
+Require exactly one row. An empty selection yields {name}`CardinalityError.empty`.
+Multiple matches yield {name}`CardinalityError.many` with the observed count.
+Use {name}`Selection.first?` only when the first result is sufficient.
+-/
 @[expose] def one (s : Selection α) : Except CardinalityError α :=
   if h : s.toArray.size = 1 then .ok s.toArray[0] else
     if s.toArray.size = 0 then .error .empty else .error (.many s.toArray.size)
 
-/-- Allow absence while preserving the count on ambiguity. -/
+/--
+Allow zero or one match. The empty result is {lit}`.ok none`. Two or more rows return
+{name}`TooMany` with their count. Use {name}`Selection.one` when a match is required.
+-/
 @[expose] def one? (s : Selection α) : Except TooMany (Option α) :=
   match s.one with
   | .ok a => .ok (some a)
@@ -308,7 +333,10 @@ def sessions (s : Snapshot) : Selection Session := ⟨s, s.sessionTable.rows⟩
 /-- All distinct physical windows. -/
 def windows (s : Snapshot) : Selection Window := ⟨s, s.windowTable.rows⟩
 
-/-- All distinct physical panes. -/
+/--
+Select each physical pane once, in first-observed order. A shared window can put one
+{name}`Pane` in several sessions. Resolve those appearances through {name}`PaneOccurrence`.
+-/
 def panes (s : Snapshot) : Selection Pane := ⟨s, s.paneTable.rows⟩
 
 /-- Every placement under its session. -/

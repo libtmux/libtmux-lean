@@ -2,6 +2,7 @@
 
 open System
 
+/-- Match a negative check by both status and diagnostic. A broken import must fail the suite. -/
 private def run (cmd : String) (args : Array String) (input : Option String := none)
     (failure : Option String := none) : IO Unit := do
   let result ← IO.Process.output { cmd, args } input
@@ -15,12 +16,18 @@ private def run (cmd : String) (args : Array String) (input : Option String := n
     if result.exitCode != 0 then
       throw (IO.userError s!"{cmd} {args} exited with {result.exitCode}")
 
+/-- Run a successful Lake command from the current checkout with its pinned toolchain. -/
 private def lake (args : Array String) : IO Unit := run "lake" args
 
+/-- Elaborate a deliberately invalid client on stdin and verify why Lean rejected it. -/
 private def diagnostic (input message : String) : IO Unit :=
-  run "lake" #["env", "lean", "--stdin", "-Dlinter.missingDocs=true", "-DwarningAsError=true"]
+  run "lake" #["env", "lean", "--stdin", "-Ddoc.verso=true",
+      "-Dlinter.missingDocs=true", "-DwarningAsError=true"]
     (some input) (some message)
 
+/--
+Fail before changing dependencies if either toolchain pin or the relative agent link differs.
+-/
 private def checkPins : IO Unit := do
   unless (← IO.Process.run { cmd := "readlink", args := #["CLAUDE.md"] }) == "AGENTS.md\n" &&
       (← FilePath.pathExists "CLAUDE.md") do
@@ -32,10 +39,16 @@ private def checkPins : IO Unit := do
   unless !version.isEmpty && toolchain == s!"leanprover/lean4:v{version}\n" do
     throw (IO.userError "toolchain pins differ")
 
+/--
+Sort all Lean sources beneath a root so optional modules cannot vanish behind the default import.
+-/
 private def sources (root : FilePath) : IO (Array String) := do
   let paths ← root.walkDir
   return ((paths.filter (·.extension == some "lean")).map (·.toString)).qsort (· < ·)
 
+/--
+Regenerate the manifest, build all modules, check imports, lint and execute the offline driver.
+-/
 private def checkLibrary : IO Unit := do
   lake #["env", "lean", "--version"]
   lake #["--wfail", "update"]
@@ -52,17 +65,24 @@ private def checkLibrary : IO Unit := do
   lake #["check-test"]
   lake #["--wfail", "test"]
 
+/-- Prove that failing assertions and erroneous public examples actually break the build. -/
 private def checkFailures : IO Unit := do
   run "lake" #["test", "--", "fail"] none (some "assertion failed: deliberate failure")
   diagnostic "module\npublic import Tmux.Pure\npublic def undocumented : Nat := 42\n"
     "missing doc string for public def undocumented"
+  diagnostic "import Tmux.Pure\n/-- See {name}`Tmux.Selection.nonexistent`. -/\ndef bad := 1\n"
+    "Unknown constant `Tmux.Selection.nonexistent`"
   diagnostic "import Tmux.Pure\nexample (w : Tmux.WindowId) : Tmux.PaneId := w\n" "Type mismatch"
   diagnostic "import Tmux.Pure\n#check Tmux.PanePred.textPrefix Tmux.PaneField.width \"100\"\n"
     "Application type mismatch"
 
+/--
+Audit theorems and manifest bytes, then detect drift and missing guards on disposable copies.
+-/
 private def checkClaims : IO Unit := do
-  lake #["env", "lean", "-DwarningAsError=true", "scripts/Axioms.lean"]
-  let verify := #["env", "lean", "--run", "scripts/Capabilities.lean", "--check"]
+  lake #["env", "lean", "-Ddoc.verso=true", "-DwarningAsError=true", "scripts/Axioms.lean"]
+  let verify := #["env", "lean", "-Ddoc.verso=true", "-DwarningAsError=true", "--run",
+    "scripts/Capabilities.lean", "--check"]
   lake (verify.push "capabilities.json")
   IO.FS.withTempDir fun dir => do
     let changed := dir / "stale.json"
@@ -74,15 +94,18 @@ private def checkClaims : IO Unit := do
 /-- Check the entire package, including skipped imports and expected diagnostics. -/
 def main : IO Unit := do
   checkPins
+  let checked := #["-Ddoc.verso=true", "-DwarningAsError=true"]
+  run "lean" (checked ++ #["--run", "scripts/Documentation.lean"])
   checkLibrary
   checkFailures
   checkClaims
   run "lake" #["env", "lean", "--stdin", "-DwarningAsError=true"]
     (some "import Tmux\n#check Tmux.Connection\n")
   for file in ← sources "Examples" do
-    lake #["env", "lean", "-DwarningAsError=true", file]
+    lake (#["env", "lean"] ++ checked ++ #[file])
   for file in ← sources "scripts" do
-    let linked := #["scripts/Axioms.lean", "scripts/Guards.lean", "scripts/Capabilities.lean"]
-    if !linked.contains file then
-      run "lean" #["-DwarningAsError=true", file]
+    let audited := #["scripts/Axioms.lean", "scripts/Capabilities.lean",
+      "scripts/Documentation.lean"]
+    if file == "scripts/Guards.lean" then lake (#["env", "lean"] ++ checked ++ #[file])
+    else if !audited.contains file then run "lean" (checked.push file)
   run "git" #["diff", "--check"]

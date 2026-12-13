@@ -41,6 +41,7 @@ deriving Repr
 
 /-- Arguments for a single native request with a successful result decoder. -/
 structure Command (α : Type) where
+  /-- Couples the result decoder and effect flag to the arguments supplied by each builder. -/
   private mk ::
   /-- One command, without a tmux binary or endpoint flags. -/
   words : Array String
@@ -223,7 +224,7 @@ def Key.token : Key → String
 
 namespace Command
 
-/-- Build a split using `-l N%` even where the older percent flag is broken. -/
+/-- Build a split using {lit}`-l N%` even where the older percent flag is broken. -/
 def splitPane (pane : PaneId) (opts : SplitOptions) : Except Error (Command PaneId) := do
   let dims := match opts.size with
     | .automatic => #[]

@@ -33,5 +33,13 @@ assert dependency["name"] == "libtmux"
 print("Installed libtmux", dependency["rev"])
 PY
 cp "$repo/Examples/Linked.lean" Main.lean
+cat >>Main.lean <<'LEAN'
+
+example (s : Selection Pane) (p : PanePred) :
+    s.matching p.normalize = s.matching p :=
+  Selection.matching_normalize s p
+LEAN
+sed -i '1a import Tmux.Proofs' Main.lean
 lake --wfail build
 python3 "$root/scripts/live.py" -- .lake/build/bin/downstream
+python3 "$root/scripts/live.py" -- lake env lean --run "$repo/Examples/Query.lean"

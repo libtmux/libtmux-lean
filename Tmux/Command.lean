@@ -51,6 +51,10 @@ structure Command (α : Type) where
 
 namespace Command
 
+/-- Change only the successful result decoder. -/
+def map (f : α → β) (cmd : Command α) : Command β :=
+  ⟨cmd.words, cmd.effect, fun bytes => (cmd.decode bytes).map f⟩
+
 /-- Protect a trailing separator in one argv word, independently of shell quoting. -/
 @[expose] def escape (s : String) : String :=
   if s.endsWith ";" then (s.dropEnd 1).toString ++ "\\;" else s
@@ -86,6 +90,162 @@ def newSession (opts : SessionOptions) : Except Error (Command SessionId) := do
 /-- Change the title of an explicitly named pane. -/
 def setPaneTitle (id : PaneId) (text : String) : Except Error (Command Unit) := do
   return ⟨#["select-pane", "-t", id.render, "-T", ← title text], true, fun _ => .ok ()⟩
+
+end Command
+
+/-- A split that leaves a positive share for both sides. -/
+structure Percent where
+  /-- Whole percentage. -/
+  value : Nat
+  /-- Statically verified bounds. -/
+  valid : 0 < value ∧ value < 100
+deriving Repr, DecidableEq
+
+/-- A statically known percentage. -/
+def Percent.ofNat (n : Nat) (h : 0 < n ∧ n < 100) : Percent := ⟨n, h⟩
+
+/-- Validate a percentage read at runtime. -/
+def Percent.checked (n : Nat) : Except Error Percent :=
+  if h : 0 < n ∧ n < 100 then .ok ⟨n, h⟩ else .error (.invalid "percentage must be 1 through 99")
+
+/-- A positive number of terminal cells. The daemon still determines whether they fit. -/
+structure Cells where
+  /-- Requested extent. -/
+  value : Nat
+  /-- A positive dimension. -/
+  positive : 0 < value
+deriving Repr, DecidableEq
+
+/-- Validate a cell count read at runtime. -/
+def Cells.checked (n : Nat) : Except Error Cells :=
+  if h : 0 < n then .ok ⟨n, h⟩ else .error (.invalid "expected positive cell count")
+
+/-- Size of a new pane. -/
+inductive SplitSize where
+  /-- Use the native default. -/
+  | automatic
+  /-- Allocate a percentage of the parent. -/
+  | percent (share : Percent)
+  /-- Request a positive count of rows or columns. -/
+  | cells (extent : Cells)
+deriving Repr
+
+/-- Where the new or moved pane should appear relative to its target. -/
+inductive Placement where
+  /-- Split horizontally with the new pane on the left. -/
+  | left
+  /-- Split horizontally with the new pane on the right. -/
+  | right
+  /-- Place the new pane above the target. -/
+  | above
+  /-- Place the new pane below the target. -/
+  | below
+deriving Repr
+
+/-- Native orientation and before flags for pane movement. -/
+def Placement.flags : Placement → Array String
+  | .left => #["-h", "-b"]
+  | .right => #["-h"]
+  | .above => #["-v", "-b"]
+  | .below => #["-v"]
+
+/-- Settings for a new pane with a directly returned ID. -/
+structure SplitOptions where
+  /-- Relative placement. -/
+  placement : Placement := .below
+  /-- Native size argument. -/
+  size : SplitSize := .automatic
+  /-- Whether to select the new pane. -/
+  select : Bool := false
+  /-- Startup program. -/
+  command : Program := .default
+deriving Repr
+
+/-- Settings for a new window. -/
+structure WindowOptions where
+  /-- Omit for native naming. -/
+  name : Option String := none
+  /-- Omit to let tmux assign the next free slot. -/
+  index : Option Nat := none
+  /-- Whether to select the new window. -/
+  select : Bool := false
+  /-- Initial program. -/
+  command : Program := .default
+deriving Repr
+
+/-- Explicit key events. Text goes through the separate literal path. -/
+inductive Key where
+  /-- Return. -/
+  | enter
+  /-- Horizontal tab. -/
+  | tab
+  /-- Escape. -/
+  | escape
+  /-- Backspace. -/
+  | backspace
+  /-- Control-C. -/
+  | ctrlC
+  /-- Control-D. -/
+  | ctrlD
+  /-- Left arrow. -/
+  | left
+  /-- Right arrow. -/
+  | right
+  /-- Up arrow. -/
+  | up
+  /-- Down arrow. -/
+  | down
+deriving Repr, DecidableEq
+
+/-- Serialize a key as one canonical name. -/
+def Key.token : Key → String
+  | .enter => "Enter"
+  | .tab => "Tab"
+  | .escape => "Escape"
+  | .backspace => "BSpace"
+  | .ctrlC => "C-c"
+  | .ctrlD => "C-d"
+  | .left => "Left"
+  | .right => "Right"
+  | .up => "Up"
+  | .down => "Down"
+
+namespace Command
+
+/-- Build a split using `-l N%` even where the older percent flag is broken. -/
+def splitPane (pane : PaneId) (opts : SplitOptions) : Except Error (Command PaneId) := do
+  let dims := match opts.size with
+    | .automatic => #[]
+    | .percent p => #["-l", s!"{p.value}%"]
+    | .cells c => #["-l", toString c.value]
+  let select := if opts.select then #[] else #["-d"]
+  let args := #["split-window", "-t", pane.render, "-P", "-F", "#{pane_id}"] ++
+    select ++ opts.placement.flags ++ dims ++ #["--"] ++ (← opts.command.words)
+  return ⟨args, true, created .pane⟩
+
+/-- Start a window in a specific session. Never replace an existing slot. -/
+def newWindow (session : SessionId) (opts : WindowOptions) : Except Error (Command WindowId) := do
+  let target := session.render ++ ":" ++ (opts.index.map toString).getD ""
+  let select := if opts.select then #[] else #["-d"]
+  let name := (opts.name.map (fun t => #["-n", t])).getD #[]
+  let args := #["new-window", "-t", target, "-P", "-F", "#{window_id}"] ++
+    select ++ name ++ #["--"] ++ (← opts.command.words)
+  return ⟨args, true, created .window⟩
+
+/-- Move a pane into its own window and request the new window's ID. -/
+def breakPane (pane : PaneId) (name : Option String) : Command WindowId :=
+  let args := #["break-pane", "-d", "-s", pane.render, "-P", "-F", "#{window_id}"] ++
+    (name.map (fun s => #["-n", s])).getD #[]
+  ⟨args, true, created .window⟩
+
+/-- Send text as one literal argument without an implicit Return. -/
+def sendText (pane : PaneId) (text : String) : Command Unit :=
+  ⟨#["send-keys", "-t", pane.render, "-l", "--", text], true, fun _ => .ok ()⟩
+
+/-- Interpret only explicit key tokens. -/
+def sendKeys (pane : PaneId) (keys : Array Key) : Except Error (Command Unit) := do
+  if keys.isEmpty then throw (.invalid "expected at least one key")
+  return ⟨#["send-keys", "-t", pane.render, "--"] ++ keys.map Key.token, true, fun _ => .ok ()⟩
 
 end Command
 end Tmux

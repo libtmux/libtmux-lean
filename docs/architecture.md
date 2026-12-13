@@ -140,7 +140,7 @@ deadline. A second disagreement yields `Error.observation`. Avoid treating
 a failed read as an empty graph. A negative query could then select a
 target for the wrong reason.
 
-A [projection](../Tmux/Format.lean) can read just one field. It returns an
+A [projection](projections.md) can read just one field. It returns an
 array in native order, including repeated appearances. It carries no
 relationships or command authority. See
 [byte framing](compatibility.md#test-the-output-boundary) and
@@ -161,8 +161,9 @@ case, the `Report` variants retain the callback result and cleanup issues.
 A single [request budget](../Tmux/Process.lean) covers queueing, qualification,
 subprocess IO and retries. The client drains bounded stdout and stderr
 concurrently. A cancellation after dispatch can leave a mutation in effect.
-Read the [operation result](commands.md#keep-the-successful-part) before
-taking another action.
+[Check cancellation and cleanup](cancel.md) and read the
+[operation result](commands.md#keep-the-successful-part) before taking
+another action.
 
 See [daemon qualification](compatibility.md#check-the-daemon-before-dispatch)
 for endpoint replacement, [layouts](layouts.md) for pane assignments and

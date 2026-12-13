@@ -13,10 +13,28 @@ private def names (c : Connection) : TmuxIO (List String) := do
   let some text := String.fromUTF8? output.stdout | throw (.protocol "buffer names")
   return (text.splitOn "\n").filter (!·.isEmpty)
 
+/-- An empty native write can leave old text available for the next paste. -/
+private def emptyWrites (c : Connection) (p : PaneRef) : Scenario Unit := do
+  let before ← c.clientCount
+  for name in ["fresh", "sentinel"] do
+    verify ((← (c.setBuffer name "").toBaseIO) matches .error (.invalid _))
+      s!"empty write accepted for {name}"
+  let report ← c.pasteTextReport p ""
+  verify ((report.body matches .error (.invalid _)) && report.cleanup.isEmpty)
+    "empty paste reached staging"
+  let batch := #[#["setb", "-b", "other", "first"], #["setb", "-bsentinel", "--", ""]]
+  verify ((← (c.rawBatch batch).toBaseIO) matches .error (.invalid _))
+    "an empty write slipped through batch validation"
+  verify ((← c.clientCount) == before) "empty buffer launched a client"
+  verify ((← names c) == ["sentinel"]) "empty buffer changed the namespace"
+  verify ((← c.raw #["show-buffer", "-b", "sentinel"]).stdout == "keep".toUTF8)
+    "empty buffer changed existing bytes"
+
 /-- Check explicit deletion and staging cleanup without disturbing an unrelated buffer. -/
 private def buffers (c : Connection) : Scenario Unit := do
   let p ← initialPane c
   c.setBuffer "sentinel" "keep"
+  emptyWrites c p
   if c.supports .deleteNamed then
     verify ((← (c.deleteBuffer "absent").toBaseIO) matches .error (.command ..))
       "missing delete"

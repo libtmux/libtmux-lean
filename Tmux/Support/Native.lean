@@ -162,7 +162,10 @@ private def requireFlags (v : Version) (verb : String) (p : Parts) (literal : Bo
           (v.atLeast (.stable 7) && value.contains '\\')) then
         throw (.unsupported "literal title" (toString v))
   | "delete-buffer" => if p.has 'b' then v.require .deleteNamed
-  | "set-buffer" => if p.has 'n' then v.require .renameBuffer
+  | "set-buffer" =>
+    if p.has 'n' then v.require .renameBuffer
+    -- tmux accepts zero bytes without creating a buffer or replacing the old contents.
+    if p.operands == #[""] then throw (.invalid "empty buffer content")
   | "select-layout" =>
     let #[arg] := p.operands | throw (.invalid "one explicit layout required")
     layout v arg literal

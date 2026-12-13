@@ -121,6 +121,10 @@ any cleanup problems separately.
 - `getHooks` distinguishes an absent override from an empty local array.
   Preserve the indices in each `HookEntry`. `.append` may fill a gap.
   `setHook` accepts trusted tmux program text.
+- [`setBuffer`](../Tmux/Buffers.lean) and `pasteText` reject empty text before
+  starting a client. tmux can accept an empty write and leave the previous text
+  in place. To remove that text on tmux 3.4 or newer, call `deleteBuffer` with
+  the exact name. Skip the paste when there is nothing to send.
 - [`pasteBuffer`](../Tmux/Buffers.lean) can delete an explicitly named buffer
   after a successful paste on 3.3a. `pasteText` requires 3.4 to clean up a
   temporary buffer even after an aborted paste.

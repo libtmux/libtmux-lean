@@ -81,6 +81,16 @@ private def witness (dir : FilePath) (newer : Option String) : IO Unit := do
     if (← child.wait) != 0 then throw (IO.userError s!"borrow failed in {mode}")
   server exe (dir / "a") fun a => do
     discard (call "ln" #[(dir / "a").toString, address])
+    if !unsupported && release != "3.3a" then
+      let before ← a #["list-windows", "-F", "#{window_layout}"]
+      let bad ← IO.Process.output {
+        cmd := "timeout"
+        args := #["-k", "1", "4", exe, "-N", "-S", (dir / "a").toString,
+          "select-layout", "-t", "@0", "missing-checksum"] }
+      unless bad.exitCode == 1 && bad.stderr.contains "layout" &&
+          bad.stderr.contains "missing-checksum" do
+        throw (IO.userError s!"unexpected native layout refusal {bad.stderr}")
+      check (← a #["list-windows", "-F", "#{window_layout}"]) before
     let config := dir / "invalid.conf"
     IO.FS.writeFile config "set-option -g @invalid \"\\377\\200\"\n"
     discard (a #["source-file", config.toString])

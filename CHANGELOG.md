@@ -17,3 +17,10 @@ Use `snapshot.panes.filter` and `one` to choose one pane even when two
 sessions link its window. Set its title through a checked reference.
 The [linked pane example](Examples/Linked.lean) compares both snapshots
 and handles the stale reference after the pane closes. (#2)
+
+#### Save and rerun pane queries
+
+Save a typed pane request, then call `Query.fetch` to read current rows.
+Use `Selection.matching` to apply the same criteria to an earlier snapshot
+without starting tmux. The [query guide](docs/queries.md) covers related
+sessions, request validation and the cost of a fresh read. (#3)

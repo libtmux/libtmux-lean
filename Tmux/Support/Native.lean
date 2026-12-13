@@ -1,6 +1,7 @@
 module
 
 public import Tmux.Support
+public import Tmux.Layout
 
 /-! Decode the reviewed argv subset before dispatch. The same check sees generated
 commands, literal calls and every separate member of an operation group. -/
@@ -17,6 +18,7 @@ private structure Spec where
 private def specs : List Spec := [
   ⟨"new-session", "new", "dEP", "cFnsxy"⟩,
   ⟨"new-window", "neww", "abdP", "cFnt"⟩,
+  ⟨"new-pane", "newp", "dOP", "Ft"⟩,
   ⟨"split-window", "splitw", "bdfhPvZ", "cFlpt"⟩,
   ⟨"break-pane", "breakp", "abdP", "Fnst"⟩,
   ⟨"select-layout", "selectl", "", "t"⟩,
@@ -59,7 +61,7 @@ private def other : List String := [
   "confirm-before", "copy-mode", "customize-mode", "detach-client", "display-menu",
   "display-panes", "display-popup", "find-window", "has-session", "kill-server",
   "last-pane", "last-window", "list-commands", "load-buffer", "lock-client",
-  "lock-server", "lock-session", "new-pane", "next-layout", "next-window", "pipe-pane",
+  "lock-server", "lock-session", "next-layout", "next-window", "pipe-pane",
   "previous-layout", "previous-window", "refresh-client", "resize-pane", "resize-window",
   "respawn-pane", "respawn-window", "rotate-window", "save-buffer", "select-window",
   "send-prefix", "server-access", "set-environment", "show-environment", "show-messages",
@@ -114,13 +116,26 @@ private def parse (spec : Spec) (args : Array String) : Except Error Parts := do
 private def name (v : Version) (s : String) : Except Error Unit := do
   if s.contains ':' || s.contains '.' then avoid v .separators
 
-private def layout (v : Version) (arg : String) : Except Error Unit := do
+/-- Qualify the encoding before invoking either the library or native layout parser. -/
+public def layoutSource (v : Version) (arg : String) : Except Error Layout := do
+  v.qualify
+  if arg.startsWith "{" then v.require .jsonLayout
+  else
+    let hex := (arg.take 4).toString.toList.all fun c =>
+      c.isDigit || ('a' ≤ c.toLower && c.toLower ≤ 'f')
+    unless hex && (arg.drop 4).startsWith "," do v.require .rejectMissingChecksum
+  Layout.parse arg
+
+private def layout (v : Version) (arg : String) (literal : Bool) : Except Error Unit := do
   if ["main-horizontal-mirrored", "main-vertical-mirrored"].contains arg then
     v.require .mirroredLayout
   else unless ["even-horizontal", "even-vertical", "main-horizontal", "main-vertical",
-      "tiled"].contains arg do throw (.invalid "use a validated layout or a full layout name")
+      "tiled"].contains arg do
+    let _ ← layoutSource v arg
+    if literal then throw (.invalid "custom layouts require Connection.applyLayout")
 
-private def requireFlags (v : Version) (verb : String) (p : Parts) : Except Error Unit := do
+private def requireFlags (v : Version) (verb : String) (p : Parts) (literal : Bool) :
+    Except Error Unit := do
   match verb with
   | "select-pane" =>
     for (flag, value) in p.values do
@@ -131,7 +146,10 @@ private def requireFlags (v : Version) (verb : String) (p : Parts) : Except Erro
   | "set-buffer" => if p.has 'n' then v.require .renameBuffer
   | "select-layout" =>
     let #[arg] := p.operands | throw (.invalid "one explicit layout required")
-    layout v arg
+    layout v arg literal
+  | "new-pane" =>
+    if !v.atLeast (.stable 7) then throw (.unsupported "floating panes" (toString v))
+    if p.has 'O' && !v.atLeast (.stable 8) then throw (.unsupported "modal panes" (toString v))
   | "capture-pane" =>
     if p.has 'T' then v.require .trimCapture
     if p.has 'F' then v.require .lineFlags
@@ -161,7 +179,7 @@ public def prepare (v : Version) (words : Array String) (literal := false) :
   if literal && spec.verb == "if-shell" then throw (.invalid "nested conditional")
   let args := words.extract 1 words.size
   let p ← parse spec args
-  requireFlags v spec.verb p
+  requireFlags v spec.verb p literal
   return #[spec.verb] ++ args
 
 end Tmux.Internal.Native

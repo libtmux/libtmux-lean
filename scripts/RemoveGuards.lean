@@ -38,8 +38,9 @@ def main : IO Unit := do
   IO.print (← runLake "." args)
   let expected ← witnesses
   IO.FS.withTempDir fun root => do
-    for dir in ["Tmux/Support", "scripts"] do IO.FS.createDirAll (root / dir)
+    for dir in ["Tmux/Support", "Tmux/Protocol", "scripts"] do IO.FS.createDirAll (root / dir)
     for file in ["lean-toolchain", "lakefile.toml", "lake-manifest.json", "Tmux/Error.lean",
+        "Tmux/Model.lean", "Tmux/Layout.lean", "Tmux/Protocol/Json.lean",
         "Tmux/Support.lean", "Tmux/Support/Native.lean", "Tmux/Support/Versions.lean",
         "scripts/Guards.lean"] do
       IO.FS.writeBinFile (root / file) (← IO.FS.readBinFile file)

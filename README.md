@@ -58,6 +58,9 @@ Import `Tmux.Proofs` for the local normalization theorem.
 [Split and send input](docs/commands.md) covers literal text, explicit keys,
 pane waits, sparse hooks and partial plan failures.
 
+[Restore a layout](docs/layouts.md) checks live pane assignments and keeps
+floating placement separate from modal state.
+
 ## Support
 
 This source package is under development. Borrowing an existing server

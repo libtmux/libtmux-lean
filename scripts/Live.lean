@@ -25,10 +25,11 @@ Check the supervised program's entire stdout after the supervisor's one identifi
 An installed consumer reads both the example and its expected bytes from the Git dependency.
 -/
 private def exampleRun (exe name : String) (flags : Array String)
-    (env : Array (String × Option String)) (cwd : Option FilePath := none) : IO Unit := do
+    (env : Array (String × Option String)) (cwd : Option FilePath := none)
+    (built : Bool := false) : IO Unit := do
   let dir : FilePath := if cwd.isSome then ".lake/packages/libtmux/Examples" else "Examples"
   let expected ← IO.FS.readFile (cwd.getD "." / dir / (name ++ ".expected"))
-  let args := if name == "Linked" && cwd.isSome then #[".lake/build/bin/downstream"]
+  let args := if built then #[".lake/build/bin/downstream"]
     else #["lake", "env", "lean", "--run", (dir / (name ++ ".lean")).toString]
   let result ← IO.Process.output { cmd := exe, args := flags ++ args, cwd, env }
   IO.print result.stdout
@@ -37,6 +38,17 @@ private def exampleRun (exe name : String) (flags : Array String)
   unless result.exitCode == 0 && first.startsWith "Testing " &&
       String.intercalate "\n" rest == expected do
     throw (IO.userError s!"{name} exited with {result.exitCode}, expected {repr expected}")
+
+/-- Discover checkout and installed examples separately so a new recipe cannot skip a live run. -/
+private def examples (dir : FilePath) : IO (Array String) := do
+  let mut names := #[]
+  for entry in ← dir.readDir do
+    if entry.path.extension == some "lean" then
+      let some name := entry.path.fileStem | throw (IO.userError "missing example name")
+      names := names.push name
+  unless names.contains "Linked" && names.contains "First" do
+    throw (IO.userError "missing the first or linked example")
+  return names.qsort (· < ·)
 
 /--
 Inject ambient selectors before supervision and run the exact client and daemon checks for one tag.
@@ -53,14 +65,18 @@ private def matrix (exe release : String) (cross : List String) : IO Unit := do
     check #["lake", "env", "lean", "--run", "scripts/Compare.lean"]
     exampleRun exe "Control" flags poison
   if release == "3.3a" || release == "3.8a" then
-    for name in ["First", "Query", "Commands", "Layout", "Proofs"] do
-      exampleRun exe name flags poison
+    for name in ← examples "Examples" do
+      if name != "Linked" && name != "Control" then exampleRun exe name flags poison
     check #[".lake/build/bin/tmuxTests", "process"]
+    check #["lake", "env", "lean", "--run", "scripts/Stress.lean"]
 
 /-- Launch only installed downstream code and isolate each example in a fresh process tree. -/
 private def installed (exe : String) (dir : FilePath) : IO Unit := do
-  for name in ["Linked", "First", "Query", "Commands", "Layout", "Control", "Proofs"] do
-    exampleRun exe name #["--"] #[] (some dir)
+  let root : FilePath := ".lake/packages/libtmux"
+  for name in ← examples (dir / root / "Examples") do
+    exampleRun exe name #["--"] #[] (some dir) (name == "Linked")
+  run exe #["--", "lake", "env", "lean", "--run", (root / "scripts/Stress.lean").toString]
+    #[] (some dir)
 
 /-- Require a supervisor failure with the expected diagnostic before trusting a cleanup test. -/
 private def negative (exe script diagnostic : String) : IO Unit := do
@@ -84,4 +100,5 @@ def main (args : List String) : IO Unit :=
     | ["self-test"] => selfTest exe
     | "matrix" :: release :: cross => matrix exe release cross
     | ["installed", dir] => installed exe dir
+    | ["readme", dir] => exampleRun exe "First" #["--"] #[] (some dir) true
     | rest => run exe rest.toArray

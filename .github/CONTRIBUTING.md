@@ -110,7 +110,7 @@ $ lean --run scripts/Check.lean
 For live tests, build the driver first.
 
 ```console
-$ lake --wfail build tmuxTests
+$ lake --wfail build tmuxTests Tmux.Proofs
 ```
 
 Run the live suite with the tmux on `PATH`.
@@ -147,6 +147,8 @@ change to a feature boundary. To test refusal on 3.3, pass the absolute
 path of a 3.8a client after the daemon release.
 
 To verify a pushed commit in a new Lake project, pass its full Git revision.
+The [consumer checks](../scripts/README.md#check-a-consumer) also run the
+README's exact dependency and verify installation without tmux.
 
 ```console
 $ lean --run scripts/Consumer.lean "$(git rev-parse HEAD)"

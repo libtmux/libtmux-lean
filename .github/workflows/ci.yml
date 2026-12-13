@@ -13,6 +13,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+
 jobs:
   package:
     name: Lean package
@@ -32,6 +35,8 @@ jobs:
           if command -v tmux; then sudo apt-get remove -y tmux; fi
           if command -v tmux; then exit 1; fi
           lean --run scripts/Check.lean
+      - name: Run the installed offline example without tmux
+        run: lean --run scripts/Consumer.lean "$REVISION" --pure
 
   live:
     name: tmux ${{ matrix.release }}
@@ -44,7 +49,6 @@ jobs:
         release: ['3.3a', '3.8a']
     env:
       RELEASE: ${{ matrix.release }}
-      REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,3 +78,4 @@ jobs:
         run: |
           export LIBTMUX_TEST_TMUX="$RUNNER_TEMP/server/tmux"
           lean --run scripts/Consumer.lean "$REVISION"
+          if [[ "$RELEASE" == 3.8a ]]; then lean --run scripts/Consumer.lean --readme; fi

@@ -155,6 +155,12 @@ Each links to the declaration used in that step. (#25)
 Update [libtmux.org workflow links](docs/libtmux.org.md#update-the-shared-workflow-pin)
 to match the pinned `libtmux/docs` workflow revision. (#30)
 
+#### Update shared docs workflow pin to cross-port selection concepts
+
+Update the [libtmux.org workflow pin](docs/libtmux.org.md#update-the-shared-workflow-pin)
+so Lean builds and guide links resolve against the updated `libtmux/docs`
+revision with cross-port selection equivalents. (#31)
+
 ### Tests
 
 #### Run the package checks with Lean

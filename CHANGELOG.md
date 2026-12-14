@@ -150,6 +150,11 @@ The guides show how to [choose a tmux binary](docs/projections.md),
 and [check the layout after a failed restore](docs/layouts.md#handle-changes-between-reads).
 Each links to the declaration used in that step. (#25)
 
+#### Sync site guide links to pinned workflow commit
+
+Update [libtmux.org workflow links](docs/libtmux.org.md#update-the-shared-workflow-pin)
+to match the pinned `libtmux/docs` workflow revision. (#30)
+
 ### Tests
 
 #### Run the package checks with Lean

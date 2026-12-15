@@ -14,7 +14,7 @@ errors in `TmuxIO` with `oneIO` and `oneIO?`. Iterate selections with
 via reverse hash maps, pass parsed `Layout` values to `applyLayout`
 (or saved text to `applyLayoutSource`) and build constant-carrying
 `Format.Schema` values with `Applicative`. See the
-[linked pane example](Examples/Linked.lean) and
+[layout example](Examples/Layout.lean) and
 [architecture guide](docs/architecture.md). (#34)
 
 #### Import `Tmux` from Lake

@@ -43,7 +43,8 @@ private def requireThat (condition : Bool) (reason : String) : TmuxIO Unit := do
 /-- Labels one pane, then checks the error after removal. -/
 private def labelPane (c : Connection) : TmuxIO Unit := do
   let initial ← c.snapshot
-  let original ← c.oneWindowRef initial.windows
+  let window ← TmuxIO.ofExcept (initial.windows.one.mapError Error.selection)
+  let original ← c.windowRef initial window.id
   let guest ← c.createSession {
     name := "guest", width := 80
     command := .program "/bin/cat" #["-u"]
@@ -54,7 +55,7 @@ private def labelPane (c : Connection) : TmuxIO Unit := do
   let launches ← c.clientCount
   let selected := before.panes.filter fun p =>
     p.active && decide (p.width ≥ 100)
-  let row ← selected.one
+  let row ← TmuxIO.ofExcept (selected.one.mapError Error.selection)
   let target ← c.paneRef before row.id
   requireThat ((← c.clientCount) == launches) "selection launched a client"
   requireThat (before.paneOccurrences.size == 3 && before.panes.size == 2)

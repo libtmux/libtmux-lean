@@ -151,6 +151,18 @@ def TmuxIO.ofExcept : Except Error α → TmuxIO α
 def TmuxIO.ofIO (action : IO α) : TmuxIO α :=
   IO.toEIO (fun e => .io e.toString) action
 
+/-- Lift a checked tmux result directly into {name}`TmuxIO`. -/
+instance : MonadLift (Except Error) TmuxIO :=
+  ⟨TmuxIO.ofExcept⟩
+
+/-- Lift a required-singleton selection error into {name}`TmuxIO` as {name}`Error.selection`. -/
+instance : MonadLift (Except CardinalityError) TmuxIO where
+  monadLift r := TmuxIO.ofExcept (r.mapError .selection)
+
+/-- Lift an optional-singleton selection error into {name}`TmuxIO` as {name}`Error.selection`. -/
+instance : MonadLift (Except TooMany) TmuxIO where
+  monadLift r := TmuxIO.ofExcept (r.mapError fun e => .selection (.many e.count))
+
 /-- Convert an uncaught tmux failure to a redacted IO error at a program boundary. -/
 def TmuxIO.run (action : TmuxIO α) : IO α := do
   match ← action.toBaseIO with

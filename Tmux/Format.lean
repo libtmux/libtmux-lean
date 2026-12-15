@@ -47,16 +47,28 @@ def combine (f : Schema k (α → β)) (next : Unit → Schema k α) : Schema k 
     let fn ← f.read i row j
     return fn (← arg.read i row (j + f.fields.size))⟩
 
+/-- Lift a constant value into a zero-column schema without invoking a printer. -/
+def constant (x : α) : Schema k α :=
+  ⟨#[], fun _ => .ok (), fun _ _ _ => .ok x⟩
+
 /-- Project each decoded row without changing the native FORMAT. -/
 instance : Functor (Schema k) where
   map := mapped
+
+/-- Lift a constant value into a zero-column schema for {lit}`Applicative` composition. -/
+instance : Pure (Schema k) where
+  pure := constant
 
 /-- Concatenate compatible FORMAT fields and advance by the first decoder's exact column count. -/
 instance : Seq (Schema k) where
   seq := combine
 
+/-- Enable {lit}`pure` and {lit}`<*>` composition across compatible schemas. -/
+instance : Applicative (Schema k) where
+
 /-- Checks every required field on the qualified daemon, including nested projections. -/
 def Schema.validate (s : Schema k α) (version : Version) : Except Error Unit := do
+  if s.fields.isEmpty then throw (.invalid "empty format schema")
   version.qualify
   s.available version
 

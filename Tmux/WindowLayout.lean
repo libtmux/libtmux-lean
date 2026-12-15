@@ -38,15 +38,16 @@ private def identityOrder (l : Layout) : Array (PaneId × Nat) :=
     | .json index .. => (p.id, index)
   if l.encoding == .legacy then entries else entries.qsort (·.2 < ·.2)
 
-/-- Apply checked layout text to the same window population. tmux assigns leaves by
+/-- Apply a validated layout to the same window population. tmux assigns leaves by
 position or index and can ignore the embedded ID. Require a fresh match first. Legacy
 floating layouts cannot be restored reliably and are observation-only. -/
-def applyLayout (c : Connection) (window : WindowRef) (source : String)
+def applyLayout (c : Connection) (window : WindowRef) (desired : Layout)
     (options : RequestOptions := {}) : TmuxIO Unit := do
   let b ← budget options
   checkRef c window
   let version := c.daemon.version
-  let desired ← TmuxIO.ofExcept (Native.layoutSource version source)
+  TmuxIO.ofExcept version.qualify
+  if desired.encoding == .json then TmuxIO.ofExcept (version.require .jsonLayout)
   if desired.encoding == .legacy && !desired.floating.isEmpty then
     throw (.unsupported "restore legacy floating layout" (toString version))
   let current ← readLayout c window b
@@ -56,8 +57,14 @@ def applyLayout (c : Connection) (window : WindowRef) (source : String)
     throw (.unsupported "restore over legacy floating panes" (toString version))
   unless identityOrder current == identityOrder desired do
     throw (.stale s!"pane assignment for {window.id}")
-  let _ ← execute c b #[#["select-layout", "-t", window.id.render, source]] true
+  let _ ← execute c b #[#["select-layout", "-t", window.id.render, desired.source]] true
     (some window.id.render)
+
+/-- Parse layout text and apply it via {name}`Connection.applyLayout`. -/
+def applyLayoutSource (c : Connection) (window : WindowRef) (source : String)
+    (options : RequestOptions := {}) : TmuxIO Unit := do
+  let desired ← TmuxIO.ofExcept (Native.layoutSource c.daemon.version source)
+  c.applyLayout window desired options
 
 /-- Create a floating pane from 3.7. Requesting modal focus requires 3.8. -/
 def newFloatingPane (c : Connection) (target : PaneRef) (program := Program.default)
@@ -65,7 +72,7 @@ def newFloatingPane (c : Connection) (target : PaneRef) (program := Program.defa
   let b ← budget options
   checkRef c target
   let cmd ← TmuxIO.ofExcept (Command.floating target.id modal program)
-  return issued c (← submit c b cmd (some target.id.render))
+  submitRef c b cmd (some target.id.render)
 
 /-- Read modal status on 3.8 or later, independent of focus and copy mode. -/
 def isModal (c : Connection) (target : PaneRef) (options : RequestOptions := {}) :

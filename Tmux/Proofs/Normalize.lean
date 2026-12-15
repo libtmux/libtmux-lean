@@ -82,3 +82,70 @@ public theorem normalize_spec {rows : Array α} (ok : normalize key rows = .ok t
   simpa [Valid] using result
 
 end Tmux.Internal.Table
+
+namespace Tmux.Internal
+
+/-- Folding rows into buckets maintains exact key-filtered membership. -/
+private theorem groupBy_fold {κ α : Type} [BEq κ] [Hashable κ] [LawfulBEq κ]
+    [LawfulHashable κ] (key : α → Option κ) (rest : List α)
+    (map : Std.HashMap κ (Array α)) (seen : List α)
+    (inv : ∀ k a, a ∈ map.getD k #[] ↔ a ∈ seen ∧ key a = some k) :
+    ∀ k a, a ∈ (rest.foldl (fun m row =>
+      match key row with
+      | some k => m.insert k ((m.getD k #[]).push row)
+      | none => m) map).getD k #[] ↔ (a ∈ seen ∨ a ∈ rest) ∧ key a = some k := by
+  induction rest generalizing map seen with
+  | nil =>
+    intro k a
+    simpa using inv k a
+  | cons row tail ih =>
+    intro k a
+    simp only [List.foldl_cons]
+    have step : ∀ k' b, b ∈ (match key row with
+        | some j => map.insert j ((map.getD j #[]).push row)
+        | none => map).getD k' #[] ↔ (b ∈ seen ∨ b = row) ∧ key b = some k' := by
+      intro k' b
+      cases hk : key row with
+      | none =>
+        rw [inv]
+        constructor
+        · rintro ⟨hb, eq⟩; exact ⟨Or.inl hb, eq⟩
+        · rintro ⟨hb | rfl, eq⟩
+          · exact ⟨hb, eq⟩
+          · rw [hk] at eq; contradiction
+      | some j =>
+        rw [Std.HashMap.getD_insert]
+        by_cases eq : j == k'
+        · have jk : j = k' := beq_iff_eq.mp eq
+          subst k'
+          simp only [eq, ↓reduceIte, Array.mem_push, inv]
+          constructor
+          · rintro (⟨hb, eq'⟩ | rfl)
+            · exact ⟨Or.inl hb, eq'⟩
+            · exact ⟨Or.inr rfl, hk⟩
+          · rintro ⟨hb | rfl, eq'⟩
+            · exact Or.inl ⟨hb, eq'⟩
+            · exact Or.inr rfl
+        · simp only [eq, Bool.false_eq_true, ↓reduceIte, inv]
+          constructor
+          · rintro ⟨hb, eq'⟩; exact ⟨Or.inl hb, eq'⟩
+          · rintro ⟨hb | rfl, eq'⟩
+            · exact ⟨hb, eq'⟩
+            · rw [hk] at eq'
+              cases eq'
+              exact absurd (beq_iff_eq.mpr rfl) eq
+    have := ih _ (row :: seen) (fun k' b => by
+      simpa [List.mem_cons, or_comm] using step k' b) k a
+    simpa [List.mem_cons, or_assoc, or_left_comm, or_comm] using this
+
+/-- Every reverse-index bucket contains exactly the input rows matching that key. -/
+public theorem groupBy_spec {κ α : Type} [BEq κ] [Hashable κ] [LawfulBEq κ]
+    [LawfulHashable κ] (key : α → Option κ) (rows : Array α) (k : κ) (a : α) :
+    a ∈ (groupBy key rows).getD k #[] ↔ a ∈ rows ∧ key a = some k := by
+  unfold groupBy
+  rw [← Array.foldl_toList]
+  have h := groupBy_fold key rows.toList ({} : Std.HashMap κ (Array α)) []
+    (fun k' b => by simp) k a
+  exact h.trans (by simp)
+
+end Tmux.Internal

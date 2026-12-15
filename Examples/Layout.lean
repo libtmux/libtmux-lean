@@ -7,7 +7,7 @@ open Tmux
 /-- Checks that restoration recovers the original split direction. -/
 private def restore (c : Connection) : TmuxIO Nat := do
   let graph ← c.snapshot
-  let pane ← TmuxIO.ofExcept (graph.panes.one.mapError Error.selection)
+  let pane ← graph.panes.one
   let first ← c.paneRef graph pane.id
   let window ← c.windowRef graph pane.windowId
   let _ ← c.splitPane first {
@@ -16,7 +16,7 @@ private def restore (c : Connection) : TmuxIO Nat := do
   }
   let saved ← c.windowLayout window
   c.selectLayout window .evenVertical
-  c.applyLayout window saved.source
+  c.applyLayout window saved
   let restored ← c.windowLayout window
   unless restored.source == saved.source do
     throw (.protocol "unexpected layout after restore")

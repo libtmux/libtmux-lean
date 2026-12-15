@@ -125,7 +125,7 @@ private def fresh (c : Connection) : TmuxIO Nat := do
   unless (← c.clientCount) == start do throw (.invalid "invalid request launched a client")
   let request := Query.panes ((PanePred.widthAtLeast 100).and (.boolIs .active true))
   let rows ← request.fetch c
-  let row ← TmuxIO.ofExcept (rows.one.mapError Error.selection)
+  let row ← rows.one
   let target ← c.paneRef (rows.filter (·.active)).snapshot row.id
   unless (← c.clientCount) == start + request.explain.launches do
     throw (.invalid "unexpected fetch cost")

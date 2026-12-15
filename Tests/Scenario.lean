@@ -38,8 +38,6 @@ def scenario (work : Connection → Scenario Unit) (opts : PrivateOptions := { c
 
 /-- Single initial fixture target. -/
 def initialPane (c : Connection) : TmuxIO PaneRef := do
-  let s ← c.snapshot
-  let p ← TmuxIO.ofExcept (s.panes.one.mapError Error.selection)
-  c.paneRef s p.id
+  c.onePaneRef (← c.snapshot).panes
 
 end Tests

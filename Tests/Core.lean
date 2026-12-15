@@ -49,6 +49,10 @@ private def framing : Suite Unit := do
   check (Protocol.decode #["f"] "2:ab,\n".toUTF8 {field := 1}).toOption.isNone "field limit"
   check (Protocol.decode #["f"] "1:a,\n".toUTF8 {rows := 0}).toOption.isNone "row limit"
   check (Protocol.decode #["f"] "1:a,\n".toUTF8 {bytes := 4}).toOption.isNone "wire limit"
+  let pureSchema := pure (· ++ "-ok") <*> Format.paneTitle
+  check (pureSchema.validate .minimum).isOk "applicative non-empty schema"
+  check ((pure (1 : Nat) : Format.Schema .panes Nat).validate .minimum).toOption.isNone
+    "empty pure schema rejected"
 
 /-- A shared window under two sessions and a second physical pane. -/
 public def fixture : Listings :=
@@ -65,8 +69,16 @@ private def graph : Suite Unit := do
   let s ← must (Snapshot.ofListings fixture)
   check (s.panes.size == 2 && s.paneOccurrences.size == 3) "physical and contextual counts"
   check ((s.windowLinksIn ⟨1⟩).size == 2 && (s.windowsLinkedTo ⟨1⟩).size == 2) "links"
+  check ((s.windowLinksFor ⟨4⟩).size == 2) "window reverse links"
   check ((s.sessionsContaining ⟨4⟩).size == 2) "reverse link"
   check ((s.panesIn ⟨4⟩).size == 1) "pane membership"
+  check ((s.findSession? ⟨0⟩).map (·.name) == some "dev") "findSession?"
+  check ((s.findWindow? ⟨4⟩).map (·.name) == some "tools") "findWindow?"
+  let mut ids := #[]
+  for p in s.panes do ids := ids.push p.id.value
+  check (ids == #[4, 5]) "Selection ForIn"
+  check ((s.panes[0]?.map (·.id.value)) == some 4 && (s.panes.map (·.id.value)).toArray == #[4, 5])
+    "Selection GetElem? and map"
   check (s.panes.iter.toList.map (·.id.value) == [4,5]) "ordered iteration"
   check (s.panes.first?.map (·.title) == some "dev") "first row"
   let zero := s.panes.filter (fun _ => false)
@@ -101,6 +113,8 @@ private def graph : Suite Unit := do
   let clients := #[{ attached with sessionId := none }, ⟨"tty", 1235, some ⟨1⟩⟩]
   let withClients ← must (Snapshot.ofListings { fixture with clients })
   check (withClients.attachedClients.toArray == clients) "client order and genuine absence"
+  check ((withClients.clientsIn ⟨1⟩).size == 1 && (withClients.clientsIn ⟨0⟩).isEmpty)
+    "clientsIn reverse index"
 
 /-- Exercise pure contracts and negative cases. -/
 public def core : Suite Unit := do
@@ -110,7 +124,8 @@ public def core : Suite Unit := do
   check (Command.title "a\nb").toOption.isNone "multiline title"
   check (Command.argv #["arg\x00tail"]).toOption.isNone "NUL"
   check (Command.escape "end;" == "end\\;") "literal semicolon"
-  check (Program.program "/bin/cat" #[]).words.toOption.isNone "ambiguous argv"
+  check (Program.checked "/bin/cat" #[]).toOption.isNone "ambiguous argv"
+  check (Program.checked "" #["-u"]).toOption.isNone "empty executable"
   check (Cells.checked 0).toOption.isNone "zero cell count"
   for n in [0, 1, 40, 99, 100, 1000] do
     check ((Percent.checked n).isOk == (n > 0 && n < 100)) "split percentage"
@@ -122,8 +137,23 @@ public def core : Suite Unit := do
     check (!(Internal.Native.prepare (.stable 8) cmd true).isOk) "unreviewed raw command"
   let lower ← must (Internal.Native.prepare .minimum #["pasteb", "-db", "exact"] true)
   check (lower[0]? == some "paste-buffer") "named paste-and-delete on 3.3a"
-  let progress ← must (Command.splitPane ⟨0⟩ { size := .percent (Percent.ofNat 40 (by decide)) })
+  let progress ← must (Command.splitPane ⟨0⟩ { size := .percent (Percent.ofNat 40) })
   check (progress.words.contains "-l" && progress.words.contains "40%" &&
     !progress.words.contains "-p") "portable split encoding"
+  let s ← must (Snapshot.ofListings fixture)
+  let zero := s.panes.filter (fun _ => false)
+  let singleton := s.panes.filter (fun p => p.active && decide (p.width ≥ 100))
+  check ((← singleton.oneIO.toBaseIO) matches .ok { title := "dev", .. }) "oneIO ok"
+  rejects zero.oneIO (· matches .selection .empty) "oneIO empty"
+  rejects s.panes.oneIO (· matches .selection (.many 2)) "oneIO many"
+  check ((← singleton.oneIO?.toBaseIO) matches .ok (some _)) "oneIO? ok"
+  check ((← zero.oneIO?.toBaseIO) matches .ok none) "oneIO? none"
+  rejects s.panes.oneIO? (· matches .selection (.many 2)) "oneIO? many"
+  rejects (do let _ : Nat ← (Except.error (.invalid "boom") : Except Error Nat); pure ())
+    (· matches .invalid "boom") "lift Except Error"
+  rejects (do let _ : Nat ← (Except.error .empty : Except CardinalityError Nat); pure ())
+    (· matches .selection .empty) "lift Except CardinalityError"
+  rejects (do let _ : Nat ← (Except.error ⟨2⟩ : Except TooMany Nat); pure ())
+    (· matches .selection (.many 2)) "lift Except TooMany"
 
 end Tests

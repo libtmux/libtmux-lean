@@ -11,7 +11,7 @@ namespace Tests
 private def input (c : Connection) : Scenario Unit := do
   let p ← initialPane c
   let right ← c.splitPane p {
-    placement := .right, size := .percent (Percent.ofNat 40 (by decide)), command := cat }
+    placement := .right, size := .percent (Percent.ofNat 40), command := cat }
   let rows := (← c.snapshot).panes.filter (·.id == right.id)
   verify (rows.first?.map (·.width) == some 72) "40% of 180"
   c.sendText right "-status;"

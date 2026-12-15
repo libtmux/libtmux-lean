@@ -79,6 +79,71 @@ private def inspect (c : Connection) (expected : String) : TmuxIO (Connection ×
   let .error (.command failed) ← (c.createSession { name := "main" }).toBaseIO
     | throw (.invalid "duplicate session")
   expect (failed.exitCode.isSome && !failed.stderr.isEmpty) "lost failure information"
+  let launches ← c.clientCount
+  let .error (.invalid _) ← (c.raw #["list-commands"]).toBaseIO
+    | throw (.invalid "reviewed raw accepted unreviewed command")
+  for bad in [#[], #[""], #["list-commands", "a\x00b"], #["-V"],
+      #["-S", "/tmp/other", "list-commands"]] do
+    let .error (.invalid _) ← (c.rawUnchecked bad).toBaseIO
+      | throw (.invalid "rawUnchecked accepted invalid argv")
+  expect (launches == (← c.clientCount)) "pre-dispatch raw refusal launched client"
+  let cmdsOut ← c.rawUnchecked #["list-commands", "has-session"]
+  expect ((String.fromUTF8? cmdsOut.stdout).any (·.contains "has-session"))
+    "list-commands missing has-session"
+  let .error (.overflow over) ←
+      (c.rawUnchecked #["list-commands"] { stdoutLimit := 1 }).toBaseIO
+    | throw (.invalid "unchecked raw exceeded stdout limit")
+  expect over.uncertain "unchecked raw overflow lost effect uncertainty"
+  let .error (.cancelled _) ←
+      (c.rawUnchecked #["list-commands"] { cancel := some cancel }).toBaseIO
+    | throw (.invalid "cancelled rawUnchecked")
+  let .error (.deadline _) ←
+      (c.rawUnchecked #["list-commands"] { timeoutMs := 0 }).toBaseIO
+    | throw (.invalid "zero-deadline rawUnchecked")
+  -- Exercise new W2 typed operations, open schemas, waitFor and multi-entity queries.
+  expect (← c.hasSession "main") "hasSession missed main"
+  expect (!(← c.hasSession "missing-w2-session")) "hasSession matched missing session"
+  c.setEnvironment "W2_ENV" "val=1"
+  let envs ← c.showEnvironment
+  expect (envs.contains ("W2_ENV", some "val=1")) "showEnvironment missing W2_ENV"
+  c.unsetEnvironment "W2_ENV"
+  c.setTypedOption (.session (← c.oneSessionRef s.sessions)) (.user "w2tag") "hello"
+  let tagSchema := Prod.mk <$> Format.panePid <*> Format.stringField (.ofString "@w2tag")
+  let projected ← c.project tagSchema
+  expect (projected.size == 1 && projected[0]?.any (fun (pid, v) => pid > 0 && v == "hello"))
+    "custom Format field or panePid mismatch"
+  let sessionRows ← (Query.sessions (.nameEq "main")).fetch c
+  expect (sessionRows.size == 1) "Query.sessions mismatch"
+  let windowRows ← (Query.windows (.natAtLeast .width 10)).fetch c
+  expect (windowRows.size == 1) "Query.windows mismatch"
+  c.clearHistory target
+  let paired ← c.splitPane target { command := owned.command }
+  c.resizePane paired .left (.ofNat 4)
+  c.swapPane target paired
+  c.rotateWindow (← c.oneWindowRef windowRows)
+  c.killPane paired
+  let seen ← c.waitFor (fun conn => do
+    let snaps ← conn.project Format.paneTitle
+    return if snaps.contains "sentinel" then some true else none) { timeoutMs := 2000 }
+  expect seen "waitFor returned false"
+  let .error (.deadline _) ←
+      (c.waitFor (fun _ => pure (none : Option Bool)) { timeoutMs := 0 }).toBaseIO
+    | throw (.invalid "waitFor missed zero deadline")
+  c.setBuffer "w2save" "saved-payload"
+  let tmpDir ← TmuxIO.ofIO (IO.FS.createTempDir)
+  try
+    let bufFile := (tmpDir / "w2buf.txt").toString
+    c.saveBuffer bufFile (some "w2save")
+    c.loadBuffer bufFile (some "w2loaded")
+    let reloaded ← c.raw #["show-buffer", "-b", "w2loaded"]
+    expect (reloaded.stdout == "saved-payload".toUTF8) "loadBuffer/saveBuffer mismatch"
+  finally
+    let _ ← (TmuxIO.ofIO (IO.FS.removeDirAll tmpDir)).toBaseIO
+  let planReport ← ({
+    start := target
+    steps := #[.clearHistory, .title "sentinel"]
+  } : Plan).run c
+  expect (planReport.failure?.isNone) "W2 Plan.run clearHistory failed"
   return (c, s)
 
 /-- Test an independently selected executable and the running daemon on its socket. -/
@@ -90,6 +155,8 @@ public def live (version : String) : Suite Unit := do
   check (!(← c.endpoint.path.pathExists)) "owned socket survived"
   rejects c.snapshot (· matches .closed) "escaped connection"
   rejects (c.onePaneRef s.panes) (· matches .closed) "escaped onePaneRef"
+  rejects (c.rawUnchecked #["list-commands"]) (· matches .closed)
+    "escaped rawUnchecked"
   rejects (withConnection { endpoint := c.endpoint } (fun _ => pure ()))
     (· matches .absent) "borrow started a server"
   let addr ← IO.mkRef (none : Option System.FilePath)

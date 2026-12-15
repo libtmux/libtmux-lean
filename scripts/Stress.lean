@@ -28,8 +28,7 @@ private def concurrentReads (c : Connection) (target : PaneRef) (label : String)
 /-- Borrow and release a connection, then continue to read through the original owner. -/
 private def exercise (owner : Connection) (label : String) : TmuxIO Unit := do
   let s ← owner.snapshot
-  let pane ← TmuxIO.ofExcept (s.panes.one.mapError Error.selection)
-  let target ← owner.paneRef s pane.id
+  let target ← owner.onePaneRef s.panes
   owner.setPaneTitle target label
   withConnection { endpoint := owner.endpoint } fun guest => do
     let .error .wrongConnection ← (guest.setPaneTitle target "foreign").toBaseIO

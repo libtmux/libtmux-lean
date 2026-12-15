@@ -10,8 +10,7 @@ namespace Tests
 /-- Resolve a single observed placement, preserving its session and expected window. -/
 private def slot (c : Connection) (session : SessionId) (index : Nat) : TmuxIO LinkRef := do
   let graph ← c.snapshot
-  let selected := (graph.windowLinksIn session).filter (·.index == index)
-  c.linkRef graph (← TmuxIO.ofExcept (selected.one.mapError Error.selection))
+  c.oneLinkRef ((graph.windowLinksIn session).filter (·.index == index))
 
 /-- Check the reported identity as well as the error category. The other target is still usable. -/
 private def stale (label expected : String) (action : TmuxIO Unit) : Scenario Unit := do
@@ -131,8 +130,7 @@ private def topology (c : Connection) : Scenario Unit := do
   verify (!gone.has extra.id && gone.windowLinks.none (·.windowId == extra.id)) "kill-window"
   let right ← c.splitPane first { placement := .right, command := cat }
   let current ← c.snapshot
-  let guestPane := (current.panes.filter (·.windowId != base.id)).one
-  let into ← c.paneRef current (← TmuxIO.ofExcept (guestPane.mapError Error.selection)).id
+  let into ← c.onePaneRef (current.panes.filter (·.windowId != base.id))
   c.movePane right into .above
   let moved ← c.snapshot
   verify ((moved.sessionsContaining right.id).first?.map (·.id) == some guest.id)

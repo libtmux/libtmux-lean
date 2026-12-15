@@ -70,8 +70,15 @@ def raw (c : Connection) (words : Array String) (options : RequestOptions := {})
 def linkRef (c : Connection) (s : Snapshot) (link : WindowLink) : TmuxIO LinkRef := do
   let session ← c.sessionRef s link.sessionId
   let window ← c.windowRef s link.windowId
-  unless s.windowLinks.toArray.contains link do throw (.stale "window link")
+  unless (s.windowLinksIn link.sessionId).toArray.contains link do
+    throw (.stale "window link")
   return ⟨session, window, link.index⟩
+
+/--
+Require one placement via {name}`Selection.one` and resolve it with {name}`Connection.linkRef`.
+-/
+def oneLinkRef (c : Connection) (rows : Selection WindowLink) : TmuxIO LinkRef := do
+  c.linkRef rows.snapshot (← rows.one)
 
 /--
 Check the session, index and window together in tmux's synchronous conditional.
@@ -94,7 +101,8 @@ private def changeLink (c : Connection) (b : Budget) (link : LinkRef)
   let answer ← execute c b #[#["if-shell", "-F", "-t", source, condition, change,
     "display-message -p moved-slot"]] true (some source) (destination.map (·.1.id.render))
   if answer == "moved-slot\n".toUTF8 then throw (.stale source)
-  unless answer.isEmpty do throw (.protocol "unexpected output while changing a window link")
+  unless answer.isEmpty do
+    throw (uncertain c "if-shell" (some source) "unexpected output while changing a window link")
 
 /-- Remove this link only if the slot still refers to the observed window.
 tmux refuses to unlink a last placement. -/
@@ -114,7 +122,7 @@ def newWindow (c : Connection) (session : SessionRef) (opts : WindowOptions := {
   let b ← budget options
   checkRef c session
   let cmd ← TmuxIO.ofExcept (Command.newWindow session.id opts)
-  return issued c (← submit c b cmd (some session.id.render))
+  submitRef c b cmd (some session.id.render)
 
 /--
 Check the reference and pass its exact target to a command whose successful result carries no data.
@@ -160,7 +168,7 @@ def splitPane (c : Connection) (pane : PaneRef) (opts : SplitOptions := {})
   let b ← budget options
   checkRef c pane
   let cmd ← TmuxIO.ofExcept (Command.splitPane pane.id opts)
-  return issued c (← submit c b cmd (some pane.id.render))
+  submitRef c b cmd (some pane.id.render)
 
 /-- Move a pane beside another pane. References continue to identify the same panes. -/
 def movePane (c : Connection) (pane destination : PaneRef) (whereTo : Placement)
@@ -178,7 +186,7 @@ def breakPane (c : Connection) (pane : PaneRef) (name : Option String := none)
     (options : RequestOptions := {}) : TmuxIO WindowRef := do
   let b ← budget options
   checkRef c pane
-  return issued c (← submit c b (Command.breakPane pane.id name) (some pane.id.render))
+  submitRef c b (Command.breakPane pane.id name) (some pane.id.render)
 
 /-- Send literal text, with no implicit Enter or wait for the receiving program. -/
 def sendText (c : Connection) (pane : PaneRef) (text : String) (options : RequestOptions := {}) :

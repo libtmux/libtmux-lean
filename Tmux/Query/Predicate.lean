@@ -56,15 +56,15 @@ def Quantifier.test (q : Quantifier) (rows : Selection α) (p : α → Bool) : B
   | .none => rows.none p
 
 /-- Resolve a client's optional session in a complete observation. -/
-def Snapshot.sessionFor? (s : Snapshot) (client : AttachedClient) : Option Session := do
-  let id ← client.sessionId
-  s.sessions.toArray.find? (·.id == id)
+def Snapshot.sessionFor? (s : Snapshot) (client : AttachedClient) : Option Session :=
+  client.sessionId.bind s.findSession?
 
 /-- Clients attached to any session that contains this pane, once per client. -/
-def Snapshot.clientsFor (s : Snapshot) (pane : PaneId) : Selection AttachedClient :=
-  let sessions := s.sessionsContaining pane
-  s.attachedClients.filter fun client =>
-    client.sessionId.any fun id => sessions.any (·.id == id)
+def Snapshot.clientsFor (s : Snapshot) (pane : PaneId) : Selection AttachedClient := Id.run do
+  let mut out := #[]
+  for session in s.sessionsContaining pane do
+    out := out ++ (s.clientsIn session.id).toArray
+  return ⟨s, out⟩
 
 /-- Inspectable criteria for a physical pane. All text comparisons are case sensitive. -/
 inductive PanePred where
@@ -107,7 +107,7 @@ def and (p q : PanePred) : PanePred := .both p q
   | .natAtLeast f n => decide (f.read pane ≥ n)
   | .boolIs f v => f.read pane == v
   | .sessions q t => q.test (s.sessionsContaining pane.id) (·.name.startsWith t)
-  | .links q a => q.test (s.windowLinks.filter (·.windowId == pane.windowId)) (·.active == a)
+  | .links q a => q.test (s.windowLinksFor pane.windowId) (·.active == a)
   | .clients q t => q.test (s.clientsFor pane.id) (·.name.startsWith t)
   | .both a b => eval s pane a && eval s pane b
   | .either a b => eval s pane a || eval s pane b

@@ -2,6 +2,7 @@ module
 
 public import Tmux.Support.Versions
 public import Std.Data.HashMap
+import Std.Data.HashSet.Basic
 
 /-! Identities, physical rows and session-specific placements. -/
 
@@ -168,6 +169,14 @@ variable {κ α : Type} [BEq κ] [Hashable κ] [BEq α]
 @[expose] def Table.normalize (key : α → κ) (rows : Array α) : Except Error (Table κ α) :=
   rows.foldlM (fun t row => t.add (key row) row) ({} : Table κ α)
 
+/-- Group rows into arrays keyed by an optional identifier, preserving input order. -/
+@[expose] def groupBy {κ α : Type} [BEq κ] [Hashable κ] (key : α → Option κ)
+    (rows : Array α) : Std.HashMap κ (Array α) :=
+  rows.foldl (fun map row =>
+    match key row with
+    | some k => map.insert k ((map.getD k #[]).push row)
+    | none => map) {}
+
 end Internal
 
 /-- The four listings before validation. Each window and pane row has link context. -/
@@ -203,6 +212,14 @@ structure Snapshot where
   private occurrences : Array PaneOccurrence
   /-- Observed attached clients, separate from client processes launched to collect metadata. -/
   private clients : Array AttachedClient
+  /-- Reverse index of window placements by owning session. -/
+  private linksBySession : Std.HashMap SessionId (Array WindowLink)
+  /-- Reverse index of window placements by physical window. -/
+  private linksByWindow : Std.HashMap WindowId (Array WindowLink)
+  /-- Reverse index of physical panes by containing window. -/
+  private panesByWindow : Std.HashMap WindowId (Array Pane)
+  /-- Reverse index of attached clients by attached session. -/
+  private clientsBySession : Std.HashMap SessionId (Array AttachedClient)
 
 namespace Snapshot
 
@@ -267,7 +284,12 @@ def ofListings (data : Listings) : Except Error Snapshot := do
   let seen ← data.panes.foldlM (observe index) {}
   unless total == seen.size do throw (.observation "incomplete pane coverage")
   unless data.clients.all (known ss) do throw (.observation "unknown client session")
-  return ⟨none, none, ss, ws, ps, data.windows.map Prod.fst, data.panes, data.clients⟩
+  let links := data.windows.map Prod.fst
+  return ⟨none, none, ss, ws, ps, links, data.panes, data.clients,
+    Internal.groupBy (fun l => some l.sessionId) links,
+    Internal.groupBy (fun l => some l.windowId) links,
+    Internal.groupBy (fun p => some p.windowId) ps.rows,
+    Internal.groupBy (·.sessionId) data.clients⟩
 
 /-- Test membership in this observation, without querying a server. -/
 def has (s : Snapshot) {k : Kind} (id : Id k) : Bool :=
@@ -275,6 +297,12 @@ def has (s : Snapshot) {k : Kind} (id : Id k) : Bool :=
   | .session => s.sessionTable.index.contains id
   | .window => s.windowTable.index.contains id
   | .pane => s.paneTable.index.contains id
+
+/-- Retrieve an observed session by ID. -/
+def findSession? (s : Snapshot) (id : SessionId) : Option Session := s.sessionTable.index[id]?
+
+/-- Retrieve an observed window by ID. -/
+def findWindow? (s : Snapshot) (id : WindowId) : Option Window := s.windowTable.index[id]?
 
 /-- Retrieve an observed pane by ID. -/
 def findPane? (s : Snapshot) (id : PaneId) : Option Pane := s.paneTable.index[id]?
@@ -350,6 +378,30 @@ def none (s : Selection α) (p : α → Bool) := !s.any p
 /-- A fresh pure iterator over the same observation. -/
 def iter (s : Selection α) := s.toArray.iter
 
+/-- Transform selected rows without changing the underlying snapshot provenance. -/
+@[expose] def map (s : Selection α) (f : α → β) : Selection β :=
+  { snapshot := s.snapshot, toArray := s.toArray.map f }
+
+/-- Map values across a selection while retaining its observation origin. -/
+instance : Functor Selection where
+  map f s := s.map f
+
+/-- Membership in a selection is membership in its ordered row array. -/
+instance : Membership α (Selection α) where
+  mem s a := a ∈ s.toArray
+
+/-- Index a selection directly with bounds checking. -/
+instance : GetElem (Selection α) Nat α (fun s i => i < s.toArray.size) where
+  getElem s i h := s.toArray[i]
+
+/-- Iterate a selection directly in for loops, preserving membership evidence. -/
+instance [Monad m] : ForIn' m (Selection α) α inferInstance where
+  forIn' s init f := forIn' s.toArray init fun a h acc => f a h acc
+
+/-- Render the selected rows for diagnostics without exposing internal snapshot state. -/
+instance [Repr α] : Repr (Selection α) where
+  reprPrec s prec := Repr.addAppParen ("Selection " ++ repr s.toArray) prec
+
 end Selection
 
 namespace Snapshot
@@ -376,21 +428,43 @@ def paneOccurrences (s : Snapshot) : Selection PaneOccurrence := ⟨s, s.occurre
 def attachedClients (s : Snapshot) : Selection AttachedClient := ⟨s, s.clients⟩
 
 /-- Placements in a session, including repeated windows. -/
-def windowLinksIn (s : Snapshot) (id : SessionId) := s.windowLinks.filter (·.sessionId == id)
+def windowLinksIn (s : Snapshot) (id : SessionId) : Selection WindowLink :=
+  ⟨s, s.linksBySession.getD id #[]⟩
+
+/-- Placements of a physical window across all sessions. -/
+def windowLinksFor (s : Snapshot) (id : WindowId) : Selection WindowLink :=
+  ⟨s, s.linksByWindow.getD id #[]⟩
 
 /-- Distinct windows reached through a session's links. -/
-def windowsLinkedTo (s : Snapshot) (id : SessionId) :=
-  s.windows.filter fun w => (s.windowLinksIn id).any (·.windowId == w.id)
+def windowsLinkedTo (s : Snapshot) (id : SessionId) : Selection Window := Id.run do
+  let mut seen : Std.HashSet WindowId := {}
+  let mut out := #[]
+  for link in s.linksBySession.getD id #[] do
+    if !seen.contains link.windowId then
+      seen := seen.insert link.windowId
+      if let some w := s.findWindow? link.windowId then
+        out := out.push w
+  return ⟨s, out⟩
 
 /-- Distinct panes belonging to a window. -/
-def panesIn (s : Snapshot) (id : WindowId) := s.panes.filter (·.windowId == id)
+def panesIn (s : Snapshot) (id : WindowId) : Selection Pane :=
+  ⟨s, s.panesByWindow.getD id #[]⟩
+
+/-- Clients attached to a specific session. -/
+def clientsIn (s : Snapshot) (id : SessionId) : Selection AttachedClient :=
+  ⟨s, s.clientsBySession.getD id #[]⟩
 
 /-- All sessions containing the observed pane through a window link. -/
-def sessionsContaining (s : Snapshot) (id : PaneId) :=
-  s.sessions.filter fun session =>
-    match s.findPane? id with
-    | some p => (s.windowLinksIn session.id).any (·.windowId == p.windowId)
-    | none => false
+def sessionsContaining (s : Snapshot) (id : PaneId) : Selection Session := Id.run do
+  let some p := s.findPane? id | return ⟨s, #[]⟩
+  let mut seen : Std.HashSet SessionId := {}
+  let mut out := #[]
+  for link in s.linksByWindow.getD p.windowId #[] do
+    if !seen.contains link.sessionId then
+      seen := seen.insert link.sessionId
+      if let some sess := s.findSession? link.sessionId then
+        out := out.push sess
+  return ⟨s, out⟩
 
 end Snapshot
 end Tmux

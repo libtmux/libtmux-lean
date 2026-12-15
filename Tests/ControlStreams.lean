@@ -53,8 +53,8 @@ private def coalesced (c : Connection) (session : SessionRef) (p : PaneRef) : Sc
     c.setPaneTitle p "middle"
     c.setPaneTitle p "last"
     let latest ← client.nextSnapshot
-    let old ← TmuxIO.ofExcept (original.panes.one.mapError Error.selection)
-    let new ← TmuxIO.ofExcept (latest.panes.one.mapError Error.selection)
+    let old ← original.panes.one
+    let new ← latest.panes.one
     return (old.title, new.title)
   verify (values == ("initial", "last")) "changed observation or stale watch"
 

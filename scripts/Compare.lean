@@ -118,8 +118,7 @@ private def measureControl (c : Connection) (session : SessionRef) : TmuxIO Unit
 /-- Compare one fixture with two sessions and two windows that remain unchanged throughout. -/
 private def compareListings (c : Connection) : TmuxIO Unit := do
   let s ← c.snapshot
-  let a ← TmuxIO.ofExcept (s.sessions.one.mapError Error.selection)
-  let session ← c.sessionRef s a.id
+  let session ← c.oneSessionRef s.sessions
   let _ ← c.createSession { name := "b", width := 80, command := .program "/bin/cat" #["-u"] }
   let done ← sample "serial" (← IO.monoNanosNow) 0 0 6 c #[] (serial c)
   cleaned "serial" c done

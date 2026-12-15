@@ -29,7 +29,7 @@ open Tmux
 /-- Request cancellation before the write and check the original title. -/
 private def cancelTitle (c : Connection) : TmuxIO Unit := do
   let before ← c.snapshot
-  let pane ← TmuxIO.ofExcept (before.panes.one.mapError Error.selection)
+  let pane ← before.panes.one
   let target ← c.paneRef before pane.id
   let token ← CancelToken.new
   token.cancel

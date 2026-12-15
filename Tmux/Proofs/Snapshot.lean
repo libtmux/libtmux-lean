@@ -99,8 +99,26 @@ public structure WellFormed (s : Snapshot) : Prop where
   /-- The observed traversal determines the precise order of those IDs. -/
   paneOrder : s.panes.toArray.toList.map Pane.id =
     (s.paneOccurrences.toArray.toList.map (fun o => o.pane.id)).eraseDups
+  /-- The session index covers exactly the observed identities. -/
+  sessionIndexed : ∀ id, (s.findSession? id).isSome = true ↔
+    id ∈ s.sessions.toArray.toList.map Session.id
+  /-- The window index covers exactly the observed identities. -/
+  windowIndexed : ∀ id, (s.findWindow? id).isSome = true ↔
+    id ∈ s.windows.toArray.toList.map Window.id
   /-- The pane index covers exactly the observed identities. -/
   indexed : ∀ id, (s.findPane? id).isSome = true ↔ id ∈ s.panes.toArray.toList.map Pane.id
+  /-- Session-keyed placement lookups match the full link array. -/
+  linksBySession_spec : ∀ sid l, l ∈ (s.windowLinksIn sid).toArray ↔
+    l ∈ s.windowLinks.toArray ∧ l.sessionId = sid
+  /-- Window-keyed placement lookups match the full link array. -/
+  linksByWindow_spec : ∀ wid l, l ∈ (s.windowLinksFor wid).toArray ↔
+    l ∈ s.windowLinks.toArray ∧ l.windowId = wid
+  /-- Window-keyed pane lookups match the physical pane array. -/
+  panesByWindow_spec : ∀ wid p, p ∈ (s.panesIn wid).toArray ↔
+    p ∈ s.panes.toArray ∧ p.windowId = wid
+  /-- Session-keyed client lookups match the attached client array. -/
+  clientsBySession_spec : ∀ sid c, c ∈ (s.clientsIn sid).toArray ↔
+    c ∈ s.attachedClients.toArray ∧ c.sessionId = some sid
   /-- Both endpoints of every link are present. -/
   endpoints : ∀ l ∈ s.windowLinks.toArray, s.has l.sessionId ∧ s.has l.windowId
   /-- Each contextual appearance agrees with an observed placement. -/
@@ -132,16 +150,37 @@ public theorem ofListings_spec {data : Listings} {s : Snapshot}
   rename_i clients
   change Except.ok _ = Except.ok s at ok
   cases ok
-  obtain ⟨_, hs, _⟩ := Internal.Table.normalize_spec sessions
-  obtain ⟨_, hw, iw⟩ := Internal.Table.normalize_spec windows
+  obtain ⟨orderS, hs, is⟩ := Internal.Table.normalize_spec sessions
+  obtain ⟨orderW, hw, iw⟩ := Internal.Table.normalize_spec windows
   obtain ⟨order, hp, ip⟩ := Internal.Table.normalize_spec panes
   obtain ⟨listed, endpoints⟩ := placed slots
-  refine ⟨⟨hs, hw, hp, ?_, ?_, ?_, observed listed occurrences, ?_⟩, rfl, rfl, rfl⟩
+  refine ⟨⟨hs, hw, hp, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, observed listed occurrences, ?_⟩,
+    rfl, rfl, rfl⟩
   · simpa [Snapshot.panes, paneOccurrences, Function.comp_def] using order
+  · intro id
+    change ss.index[id]?.isSome = true ↔ id ∈ ss.rows.toList.map Session.id
+    rw [orderS, List.mem_eraseDups]
+    exact is id
+  · intro id
+    change ws.index[id]?.isSome = true ↔ id ∈ ws.rows.toList.map Window.id
+    rw [orderW, List.mem_eraseDups]
+    exact iw id
   · intro id
     change ps.index[id]?.isSome = true ↔ id ∈ ps.rows.toList.map Pane.id
     rw [order, List.mem_eraseDups]
     exact ip id
+  · intro sid l
+    simpa [windowLinksIn, windowLinks] using
+      Internal.groupBy_spec (fun l => some l.sessionId) (data.windows.map Prod.fst) sid l
+  · intro wid l
+    simpa [windowLinksFor, windowLinks] using
+      Internal.groupBy_spec (fun l => some l.windowId) (data.windows.map Prod.fst) wid l
+  · intro wid p
+    simpa [panesIn, Snapshot.panes] using
+      Internal.groupBy_spec (fun p => some p.windowId) ps.rows wid p
+  · intro sid c
+    simpa [clientsIn, attachedClients] using
+      Internal.groupBy_spec AttachedClient.sessionId data.clients sid c
   · intro l member
     change l ∈ data.windows.map Prod.fst at member
     obtain ⟨⟨link, window⟩, present, rfl⟩ := Array.mem_map.mp member
@@ -162,6 +201,8 @@ public theorem ofListings_spec {data : Listings} {s : Snapshot}
 /-- Adding acquisition times and connection provenance leaves the stored graph unchanged. -/
 public theorem WellFormed.stamp {s : Snapshot} (h : WellFormed s) (token : IO.Ref Unit)
     (acquired : Acquisition) : WellFormed (Internal.stamp s token acquired) :=
-  ⟨h.sessions, h.windows, h.panes, h.paneOrder, h.indexed, h.endpoints, h.parents, h.clients⟩
+  ⟨h.sessions, h.windows, h.panes, h.paneOrder, h.sessionIndexed, h.windowIndexed, h.indexed,
+    h.linksBySession_spec, h.linksByWindow_spec, h.panesByWindow_spec, h.clientsBySession_spec,
+    h.endpoints, h.parents, h.clients⟩
 
 end Tmux.Snapshot

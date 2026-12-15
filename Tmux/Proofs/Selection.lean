@@ -13,6 +13,15 @@ variable {α : Type} (s : Selection α)
 /-- Filtering preserves the parent observation used by relation predicates. -/
 theorem filter_snapshot (p : α → Bool) : (s.filter p).snapshot = s.snapshot := rfl
 
+/-- Mapping preserves the parent observation used by relation predicates. -/
+theorem map_snapshot {β : Type} (f : α → β) : (s.map f).snapshot = s.snapshot := rfl
+
+/-- Membership in a mapped selection matches mapped membership in its array. -/
+theorem mem_map {β : Type} (f : α → β) (b : β) :
+    b ∈ s.map f ↔ ∃ a ∈ s, f a = b := by
+  change b ∈ s.toArray.map f ↔ ∃ a ∈ s.toArray, f a = b
+  exact Array.mem_map
+
 /-- Membership after filtering requires both an observed row and a true predicate. -/
 theorem mem_filter (p : α → Bool) (row : α) :
     row ∈ (s.filter p).toArray ↔ row ∈ s.toArray ∧ p row = true :=

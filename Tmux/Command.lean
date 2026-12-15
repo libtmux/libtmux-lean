@@ -14,15 +14,22 @@ inductive Program where
   /-- Ask tmux to evaluate an explicit shell command. -/
   | shell (source : String)
   /-- Start a program directly. tmux requires at least one additional argument. -/
-  | program (executable : String) (args : Array String)
+  | program (executable : String) (args : Array String) (nonempty : 0 < args.size := by decide)
 deriving Repr
+
+/-- Validate a dynamically constructed program argument vector. -/
+def Program.checked (executable : String) (args : Array String) : Except Error Program :=
+  if h : !executable.isEmpty && 0 < args.size then
+    .ok (.program executable args (by simp_all))
+  else
+    .error (.invalid "direct execution needs a program and at least one argument")
 
 /-- Convert pane startup settings into separate tmux words. -/
 def Program.words : Program → Except Error (Array String)
   | .default => .ok #[]
   | .shell s =>
     if s.isEmpty then .error (.invalid "empty shell command") else .ok #[s]
-  | .program exe args =>
+  | .program exe args _ =>
     if exe.isEmpty || args.isEmpty then
       .error (.invalid "direct execution needs a program and at least one argument")
     else .ok (#[exe] ++ args)
@@ -109,7 +116,7 @@ structure Percent where
 deriving Repr, DecidableEq
 
 /-- A statically known percentage. -/
-def Percent.ofNat (n : Nat) (h : 0 < n ∧ n < 100) : Percent := ⟨n, h⟩
+def Percent.ofNat (n : Nat) (h : 0 < n ∧ n < 100 := by decide) : Percent := ⟨n, h⟩
 
 /-- Validate a percentage read at runtime. -/
 def Percent.checked (n : Nat) : Except Error Percent :=
@@ -122,6 +129,9 @@ structure Cells where
   /-- A positive dimension. -/
   positive : 0 < value
 deriving Repr, DecidableEq
+
+/-- A statically known positive cell count. -/
+def Cells.ofNat (n : Nat) (h : 0 < n := by decide) : Cells := ⟨n, h⟩
 
 /-- Validate a cell count read at runtime. -/
 def Cells.checked (n : Nat) : Except Error Cells :=

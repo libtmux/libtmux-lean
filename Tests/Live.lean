@@ -21,6 +21,14 @@ private def verifyBorrow (c : Connection) (s : Snapshot) (target : PaneRef) :
     expect (other.daemon == c.daemon) "borrow observed different daemon"
     let .error .wrongConnection ← (other.paneRef s target.id).toBaseIO
       | throw (.invalid "foreign observation")
+    let .error .wrongConnection ← (other.onePaneRef s.panes).toBaseIO
+      | throw (.invalid "foreign pane selection")
+    let .error .wrongConnection ← (other.oneWindowRef s.windows).toBaseIO
+      | throw (.invalid "foreign window selection")
+    let .error .wrongConnection ← (other.oneSessionRef s.sessions).toBaseIO
+      | throw (.invalid "foreign session selection")
+    let .error .wrongConnection ← (other.oneLinkRef s.windowLinks).toBaseIO
+      | throw (.invalid "foreign link selection")
     let .error .wrongConnection ← (other.setPaneTitle target "foreign").toBaseIO
       | throw (.invalid "foreign target")
     let own ← other.snapshot
@@ -28,15 +36,24 @@ private def verifyBorrow (c : Connection) (s : Snapshot) (target : PaneRef) :
     return other
 
 /-- Validate an owned observation, mutate one target and check cancellation and disappearance. -/
-private def inspect (c : Connection) (expected : String) : TmuxIO Connection := do
+private def inspect (c : Connection) (expected : String) : TmuxIO (Connection × Snapshot) := do
   expect (toString c.daemon.version == expected && toString c.clientVersion == expected)
     "release mismatch"
   TmuxIO.ofIO <| IO.println s!"client {c.clientVersion}, daemon {c.daemon.version}"
   let s ← c.snapshot
   let some times := s.acquisition | throw (.invalid "missing acquisition interval")
   expect (times.startMs ≤ times.endMs && times.daemon == c.daemon) "wrong acquisition interval"
-  let row ← TmuxIO.ofExcept (s.panes.one.mapError Error.selection)
-  let target ← c.paneRef s row.id
+  let target ← c.onePaneRef s.panes
+  let _ ← c.oneWindowRef s.windows
+  let _ ← c.oneSessionRef s.sessions
+  let _ ← c.oneLinkRef s.windowLinks
+  let .error (.selection .empty) ← (c.onePaneRef (s.panes.filter (fun _ => false))).toBaseIO
+    | throw (.invalid "expected empty pane selection")
+  let extra ← c.splitPane target { command := owned.command }
+  let two ← c.snapshot
+  let .error (.selection (.many 2)) ← (c.onePaneRef two.panes).toBaseIO
+    | throw (.invalid "expected multiple pane selection")
+  c.killPane extra
   let borrow ← verifyBorrow c s target
   let .error .closed ← borrow.snapshot.toBaseIO | throw (.invalid "borrow still open")
   for value in #["", "α🙂,:'\"\\", "#{pane_id}", "final;", "\\;"] do
@@ -62,16 +79,17 @@ private def inspect (c : Connection) (expected : String) : TmuxIO Connection := 
   let .error (.command failed) ← (c.createSession { name := "main" }).toBaseIO
     | throw (.invalid "duplicate session")
   expect (failed.exitCode.isSome && !failed.stderr.isEmpty) "lost failure information"
-  return c
+  return (c, s)
 
 /-- Test an independently selected executable and the running daemon on its socket. -/
 public def live (version : String) : Suite Unit := do
   for name in #["TMUX", "TMUX_PANE", "LIBTMUX_SOCKET", "LIBTMUX_SOCKET_PATH",
       "LIBTMUX_SOCKET_NAME"] do
     check ((← IO.getEnv name).isNone) s!"ambient selector {name}"
-  let c ← TmuxIO.run (withPrivateServer owned (inspect · version))
+  let (c, s) ← TmuxIO.run (withPrivateServer owned (inspect · version))
   check (!(← c.endpoint.path.pathExists)) "owned socket survived"
   rejects c.snapshot (· matches .closed) "escaped connection"
+  rejects (c.onePaneRef s.panes) (· matches .closed) "escaped onePaneRef"
   rejects (withConnection { endpoint := c.endpoint } (fun _ => pure ()))
     (· matches .absent) "borrow started a server"
   let addr ← IO.mkRef (none : Option System.FilePath)
@@ -129,7 +147,7 @@ public def external (mode path exe release client : String) : Suite Unit := do
     if v.atLeast (.stable 4) && !v.atLeast (.stable 6) then
       expect (!(Protocol.decode #["raw"] bytes).isOk) "accepted transformed raw bytes"
     else
-      let frames ← TmuxIO.ofExcept ((Protocol.decode #["raw"] bytes).mapError Error.decode)
+      let frames ← ((Protocol.decode #["raw"] bytes).mapError Error.decode : Except Error _)
       let field := frames[0]?.bind (·[0]?)
       expect (field.map (·.bytes.data) == some #[255, 128]) "lost original bytes"
     expect (!((Format.paneTitle.decode bytes).isOk)) "accepted malformed text"

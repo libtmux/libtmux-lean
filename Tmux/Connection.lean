@@ -77,7 +77,7 @@ def createSession (c : Connection) (opts : SessionOptions) (options : RequestOpt
     TmuxIO SessionRef := do
   let b ← budget options
   let cmd ← TmuxIO.ofExcept (Command.newSession opts)
-  return issued c (← submit c b cmd)
+  submitRef c b cmd
 
 /-- Link a physical window into an unused session slot without selecting it. -/
 def linkWindow (c : Connection) (window : WindowRef) (session : SessionRef) (index : Nat)

@@ -85,8 +85,8 @@ private def dispatch (c : Connection) (b : Budget) (plan : Plan) : TmuxIO PlanRe
   let mut results := #[]
   for step in plan.steps do
     let cmd ← TmuxIO.ofExcept (compileStep current.id step)
-    let result ← (submit c b cmd (some current.id.render)).toBaseIO
-    let outcome := result.map fun created => (created.map (issued c)).getD current
+    let result ← (submitOptRef c b cmd (some current.id.render)).toBaseIO
+    let outcome := result.map (·.getD current)
     results := results.push (StepResult.mk results.size current outcome)
     match outcome with
     | .ok next => current := next

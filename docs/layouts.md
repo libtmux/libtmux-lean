@@ -22,7 +22,7 @@ open Tmux
 /-- Checks that restoration recovers the original split direction. -/
 private def restore (c : Connection) : TmuxIO Nat := do
   let graph ← c.snapshot
-  let pane ← TmuxIO.ofExcept (graph.panes.one.mapError Error.selection)
+  let pane ← graph.panes.one
   let first ← c.paneRef graph pane.id
   let window ← c.windowRef graph pane.windowId
   let _ ← c.splitPane first {
@@ -31,7 +31,7 @@ private def restore (c : Connection) : TmuxIO Nat := do
   }
   let saved ← c.windowLayout window
   c.selectLayout window .evenVertical
-  c.applyLayout window saved.source
+  c.applyLayout window saved
   let restored ← c.windowLayout window
   unless restored.source == saved.source do
     throw (.protocol "unexpected layout after restore")
@@ -84,7 +84,8 @@ Floating panes may overlap, and their coordinates can be negative.
 
 ## Handle changes between reads
 
-`applyLayout` accepts saved text and a window reference. It validates the
+`applyLayout` accepts a parsed `Layout` and a window reference (call
+`applyLayoutSource` to validate saved text first). It validates the
 encoding, then reads the target again. A changed set of pane IDs or a
 different assignment to pane indices raises a stale-target error.
 

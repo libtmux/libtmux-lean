@@ -174,7 +174,7 @@ private def connect (exe : String) (endpoint : Endpoint) (pin : System.FilePath)
     ← Std.BaseMutex.new, ← Std.BaseMutex.new, ← IO.mkRef 1⟩
 
 /-- Issue a target only for a checked observation or creation result. -/
-def issued (c : Connection) {k : Kind} (id : Id k) : Ref k := ⟨id, c.token⟩
+private def issued (c : Connection) {k : Kind} (id : Id k) : Ref k := ⟨id, c.token⟩
 
 /-- Check that the target belongs to this connection and the scope is still open. -/
 def checkRef (c : Connection) {k : Kind} (r : Ref k) : TmuxIO Unit := do
@@ -210,10 +210,15 @@ def serialized (c : Connection) (b : Budget) (body : TmuxIO α) : TmuxIO α :=
   b.locked c.sequences "plan" body
 
 /-- Attach the checked daemon and requested target to the process failure. -/
-private def evidence (c : Connection) (id : Option String) (f : Failure) : Failure :=
+def evidence (c : Connection) (id : Option String) (f : Failure) : Failure :=
   { f with
     target := id
     daemon := some (c.daemon.pid, c.daemon.started, toString c.daemon.version) }
+
+/-- Build an uncertain post-dispatch error bound to this connection's daemon. -/
+def uncertain (c : Connection) (verb : String) (id : Option String) (reason : String) : Error :=
+  .uncertain (evidence c id {
+    command := verb, stage := .response, exitCode := some 0, uncertain := true }) reason
 
 /-- Preserve the original failure category when adding identity and target information. -/
 private def annotate (c : Connection) (id : Option String) : Error → Error
@@ -285,9 +290,17 @@ def submit (c : Connection) (b : Budget) (cmd : Command α) (id : Option String 
   | .ok x => return x
   | .error e =>
     if !cmd.effect then throw e
-    throw (.uncertain (evidence c id {
-      command := cmd.words[0]?.getD "tmux", stage := .response,
-      exitCode := some 0, uncertain := true }) (toString e))
+    throw (uncertain c (cmd.words[0]?.getD "tmux") id (toString e))
+
+/-- Submit a command that yields a native ID and bind the result to this connection. -/
+def submitRef (c : Connection) (b : Budget) {k : Kind} (cmd : Command (Id k))
+    (id : Option String := none) : TmuxIO (Ref k) :=
+  return issued c (← submit c b cmd id)
+
+/-- Submit a command that may return a newly created native ID and bind it to this connection. -/
+def submitOptRef (c : Connection) (b : Budget) {k : Kind} (cmd : Command (Option (Id k)))
+    (id : Option String := none) : TmuxIO (Option (Ref k)) := do
+  return (← submit c b cmd id).map (issued c)
 
 end Internal
 
@@ -301,7 +314,7 @@ def resolve (c : Connection) (s : Snapshot) {k : Kind} (id : Id k) : TmuxIO (Ref
   if ← c.closed.get then throw .closed
   unless ← Internal.belongs s c.token do throw .wrongConnection
   unless s.has id do throw (.stale id.render)
-  return Internal.issued c id
+  return ⟨id, c.token⟩
 
 /-- Resolve a selected pane. Dispatch checks liveness again. -/
 def paneRef (c : Connection) (s : Snapshot) (id : PaneId) := c.resolve s id
@@ -312,7 +325,37 @@ def windowRef (c : Connection) (s : Snapshot) (id : WindowId) := c.resolve s id
 /-- Resolve a selected session. -/
 def sessionRef (c : Connection) (s : Snapshot) (id : SessionId) := c.resolve s id
 
+/--
+Require one session via {name}`Selection.one` and resolve it with {name}`Connection.sessionRef`.
+-/
+def oneSessionRef (c : Connection) (rows : Selection Session) : TmuxIO SessionRef := do
+  c.sessionRef rows.snapshot (← rows.one).id
+
+/--
+Require one window via {name}`Selection.one` and resolve it with {name}`Connection.windowRef`.
+-/
+def oneWindowRef (c : Connection) (rows : Selection Window) : TmuxIO WindowRef := do
+  c.windowRef rows.snapshot (← rows.one).id
+
+/--
+Require one pane via {name}`Selection.one` and resolve it with {name}`Connection.paneRef`.
+-/
+def onePaneRef (c : Connection) (rows : Selection Pane) : TmuxIO PaneRef := do
+  c.paneRef rows.snapshot (← rows.one).id
+
 end Connection
+
+namespace Selection
+
+/-- Require one row inside {name}`TmuxIO`, converting failures to {name}`Error.selection`. -/
+def oneIO (rows : Selection α) : TmuxIO α :=
+  rows.one
+
+/-- Allow zero or one row inside {name}`TmuxIO`, mapping ambiguity to {name}`Error.selection`. -/
+def oneIO? (rows : Selection α) : TmuxIO (Option α) :=
+  rows.one?
+
+end Selection
 
 namespace Internal
 

@@ -17,15 +17,13 @@ private def noClients (c : Connection) : Scenario Unit := do
 
 /-- The first session in each fresh fixture is the only valid source of output. -/
 private def firstSession (c : Connection) : TmuxIO SessionRef := do
-  let s ← c.snapshot
-  let row ← TmuxIO.ofExcept (s.sessions.one.mapError Error.selection)
-  c.sessionRef s row.id
+  c.oneSessionRef (← c.snapshot).sessions
 
 /-- Preserves assertion counts only after confirming independent exit and cleanup evidence. -/
 private def attached (c : Connection) (session : SessionRef) (opts : Control.Options)
     (work : Control → Scenario Unit) (status : UInt32 := 0) : Scenario Unit := do
   let report ← c.withControlReport session opts fun client => (work client).run 0
-  let (_, n) ← TmuxIO.ofExcept report.result
+  let (_, n) ← report.result
   verify (report.exitCode == some status && report.stderr.isEmpty &&
     report.terminal.isNone && report.cleanup.isEmpty) s!"control exit {report.exitCode}"
   modify (· + n)
@@ -59,7 +57,7 @@ private def boundaries (c : Connection) : Scenario Unit := do
   noClients c
   attached c session {} fun client => do
     let graph ← c.snapshot
-    let row ← TmuxIO.ofExcept (graph.attachedClients.one.mapError Error.selection)
+    let row ← graph.attachedClients.one
     verify (row.name == client.clientName && row.name == s!"client-{row.pid}" &&
       row.sessionId == some session.id) "control client identity"
     verify ((← first.listSessions.toBaseIO) matches .error .closed) "reconnect revived old handle"
@@ -87,7 +85,7 @@ private def concurrent (client : Control) : Scenario Unit := do
     requests := requests.push (← BaseIO.asTask work.toBaseIO .dedicated)
   let mut seen := #[]
   for pending in requests do
-    let (g, ok) ← TmuxIO.ofExcept pending.get
+    let (g, ok) ← pending.get
     verify (ok && g.fromClient && !seen.contains g.number) "crossed control replies"
     seen := seen.push g.number
 

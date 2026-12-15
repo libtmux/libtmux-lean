@@ -4,14 +4,18 @@
 
 ### What's new
 
-#### Resolve selections cleanly and query snapshots in constant time
+#### Resolve selections directly and index snapshot lookups
 
 Call `oneSessionRef`, `oneWindowRef`, `onePaneRef` or `oneLinkRef` to
 turn a filtered selection into a bound handle in one step, or lift typed
-errors directly in `TmuxIO` with `oneIO` and `oneIO?`. Iterate selections
-with `for x in rows`, index `Snapshot` links and panes via reverse hash
-indexes, apply parsed `Layout` values directly and build constant-carrying
-`Format.Schema` values with `Applicative`. (#34)
+errors in `TmuxIO` with `oneIO` and `oneIO?`. Iterate selections with
+`for x in rows`, index single-key `Snapshot` lookups (`findSession?`,
+`findWindow?`, `windowLinksIn`, `windowLinksFor`, `panesIn`, `clientsIn`)
+via reverse hash maps, pass parsed `Layout` values to `applyLayout`
+(or saved text to `applyLayoutSource`) and build constant-carrying
+`Format.Schema` values with `Applicative`. See the
+[linked pane example](Examples/Linked.lean) and
+[architecture guide](docs/architecture.md). (#34)
 
 #### Import `Tmux` from Lake
 

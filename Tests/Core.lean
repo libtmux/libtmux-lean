@@ -51,8 +51,12 @@ private def framing : Suite Unit := do
   check (Protocol.decode #["f"] "1:a,\n".toUTF8 {bytes := 4}).toOption.isNone "wire limit"
   let pureSchema := pure (· ++ "-ok") <*> Format.paneTitle
   check (pureSchema.validate .minimum).isOk "applicative non-empty schema"
+  check ((pureSchema.decode "2:hi,\n".toUTF8).toOption == some #["hi-ok"])
+    "applicative schema decode"
   check ((pure (1 : Nat) : Format.Schema .panes Nat).validate .minimum).toOption.isNone
     "empty pure schema rejected"
+  check ((pure (1 : Nat) : Format.Schema .panes Nat).decode "\n".toUTF8).toOption.isNone
+    "empty pure schema decode rejected"
 
 /-- A shared window under two sessions and a second physical pane. -/
 public def fixture : Listings :=

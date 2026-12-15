@@ -394,13 +394,13 @@ instance : Membership α (Selection α) where
 instance : GetElem (Selection α) Nat α (fun s i => i < s.toArray.size) where
   getElem s i h := s.toArray[i]
 
-/-- Iterate a selection directly in `for` loops, preserving membership evidence. -/
+/-- Iterate a selection directly in for loops, preserving membership evidence. -/
 instance [Monad m] : ForIn' m (Selection α) α inferInstance where
   forIn' s init f := forIn' s.toArray init fun a h acc => f a h acc
 
 /-- Render the selected rows for diagnostics without exposing internal snapshot state. -/
 instance [Repr α] : Repr (Selection α) where
-  reprPrec s prec := Repr.addAppParen ("Selection.ofArray " ++ repr s.toArray) prec
+  reprPrec s prec := Repr.addAppParen ("Selection " ++ repr s.toArray) prec
 
 end Selection
 

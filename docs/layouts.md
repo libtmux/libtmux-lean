@@ -84,7 +84,8 @@ Floating panes may overlap, and their coordinates can be negative.
 
 ## Handle changes between reads
 
-`applyLayout` accepts saved text and a window reference. It validates the
+`applyLayout` accepts a parsed `Layout` and a window reference (call
+`applyLayoutSource` to validate saved text first). It validates the
 encoding, then reads the target again. A changed set of pane IDs or a
 different assignment to pane indices raises a stale-target error.
 

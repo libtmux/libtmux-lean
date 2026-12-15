@@ -70,7 +70,8 @@ def raw (c : Connection) (words : Array String) (options : RequestOptions := {})
 def linkRef (c : Connection) (s : Snapshot) (link : WindowLink) : TmuxIO LinkRef := do
   let session ← c.sessionRef s link.sessionId
   let window ← c.windowRef s link.windowId
-  unless s.windowLinks.toArray.contains link do throw (.stale "window link")
+  unless (s.windowLinksIn link.sessionId).toArray.contains link do
+    throw (.stale "window link")
   return ⟨session, window, link.index⟩
 
 /--

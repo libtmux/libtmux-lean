@@ -4,6 +4,15 @@
 
 ### What's new
 
+#### Resolve selections cleanly and query snapshots in constant time
+
+Call `oneSessionRef`, `oneWindowRef`, `onePaneRef` or `oneLinkRef` to
+turn a filtered selection into a bound handle in one step, or lift typed
+errors directly in `TmuxIO` with `oneIO` and `oneIO?`. Iterate selections
+with `for x in rows`, index `Snapshot` links and panes via reverse hash
+indexes, apply parsed `Layout` values directly and build constant-carrying
+`Format.Schema` values with `Applicative`. (#34)
+
 #### Import `Tmux` from Lake
 
 A Lean project can depend on `libtmux` and compile `import Tmux`.

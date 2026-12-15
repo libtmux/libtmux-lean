@@ -20,6 +20,35 @@ inductive Source where
   | clients
 deriving Repr, DecidableEq
 
+/-- Validated native tmux FORMAT variable or user-option ({lit}`@name`) identifier. -/
+structure FieldName where
+  /-- Restricts open schemas to bare variable names safe inside {lit}`#{n:name}:#{name},`. -/
+  private mk ::
+  /-- Underlying native field token. -/
+  value : String
+deriving Repr, DecidableEq
+
+/-- Validate that text is a safe bare tmux field name (or {lit}`@user` option) without
+braces, colons, commas, hashes, spaces or control characters. -/
+@[expose] def FieldName.valid (s : String) : Bool :=
+  let ok (c : Char) : Bool :=
+    let n := c.toNat
+    (48 ≤ n && n ≤ 57) || (65 ≤ n && n ≤ 90) || (97 ≤ n && n ≤ 122) || n == 95 || n == 45
+  match s.toList with
+  | [] => false
+  | ['@'] => false
+  | '@' :: rest => rest.all ok
+  | cs => cs.all ok
+
+/-- Construct a statically verified {name}`FieldName` from a literal string. -/
+def FieldName.ofString (s : String) (_valid : FieldName.valid s = true := by decide) :
+    FieldName :=
+  ⟨s⟩
+
+/-- Validate a tmux FORMAT field name at runtime. -/
+def FieldName.checked (s : String) : Except Error FieldName :=
+  if valid s then .ok ⟨s⟩ else .error (.invalid "invalid FORMAT field name")
+
 /--
 A sequence of reviewed stable fields. Combine compatible schemas with {lit}`<$>` and {lit}`<*>`.
 -/
@@ -117,6 +146,24 @@ private def boolean (token : String)
 private def number (token : String) : Schema k Nat :=
   field token "canonical unsigned decimal" (fun s => decimal? s)
 
+/-- Request one validated custom field as raw bytes in counted FORMAT framing. -/
+def bytesField (token : FieldName) : Schema k ByteArray :=
+  ⟨#[token.value], fun _ => .ok (), fun _ cells i => do
+    let some cell := cells[i]? | throw (.protocol "schema underflow")
+    return cell.bytes⟩
+
+/-- Request one validated custom field as strict UTF-8 text in counted FORMAT framing. -/
+def stringField (token : FieldName) : Schema k String :=
+  field token.value "UTF-8" some
+
+/-- Request one validated custom field as an unsigned decimal in counted FORMAT framing. -/
+def natField (token : FieldName) : Schema k Nat :=
+  number token.value
+
+/-- Request a validated custom field as tmux's {lit}`0`/{lit}`1` flag in counted FORMAT framing. -/
+def boolField (token : FieldName) : Schema k Bool :=
+  boolean token.value
+
 /-- Require the field's expected session, window or pane sigil. -/
 private def target (kind : Kind) (token : String) : Schema k (Id kind) :=
   field token "canonical target ID" (Id.parse? kind)
@@ -161,6 +208,57 @@ def windowLayout : Schema .panes (WindowId × String) :=
 /-- Modal state is an independent flag, available from 3.8. -/
 def paneModal : Schema .panes (PaneId × Bool) :=
   Prod.mk <$> paneId <*> boolean "pane_modal_flag" Internal.requireModal
+
+/-- OS process ID of the pane's initial command. -/
+def panePid : Schema .panes Nat := number "pane_pid"
+
+/-- Zero-based pane index within its window. -/
+def paneIndex : Schema .panes Nat := number "pane_index"
+
+/-- Height as a nonnegative row count. -/
+def paneHeight : Schema .panes Nat := number "pane_height"
+
+/-- Whether the pane's command has exited. -/
+def paneDead : Schema .panes Bool := boolean "pane_dead"
+
+/-- Name of the current foreground command running in the pane. -/
+def paneCurrentCommand : Schema .panes String := field "pane_current_command" "UTF-8" some
+
+/-- Current working directory reported for the pane. -/
+def paneCurrentPath : Schema .panes String := field "pane_current_path" "UTF-8" some
+
+/-- Window title in a window listing. -/
+def windowName : Schema .windows String := field "window_name" "UTF-8" some
+
+/-- Numeric window index within its session. -/
+def windowIndex : Schema .windows Nat := number "window_index"
+
+/-- Window width in cells. -/
+def windowWidth : Schema .windows Nat := number "window_width"
+
+/-- Window height in cells. -/
+def windowHeight : Schema .windows Nat := number "window_height"
+
+/-- Whether the window is active in its session placement. -/
+def windowActive : Schema .windows Bool := boolean "window_active"
+
+/-- Session name in a session listing. -/
+def sessionName : Schema .sessions String := field "session_name" "UTF-8" some
+
+/-- Number of clients currently attached to the session. -/
+def sessionAttached : Schema .sessions Nat := number "session_attached"
+
+/-- Client name in a client listing. -/
+def clientName : Schema .clients String := field "client_name" "UTF-8" some
+
+/-- OS process ID of the attached client. -/
+def clientPid : Schema .clients Nat := number "client_pid"
+
+/-- Client viewport width in cells. -/
+def clientWidth : Schema .clients Nat := number "client_width"
+
+/-- Client viewport height in cells. -/
+def clientHeight : Schema .clients Nat := number "client_height"
 
 /-- Client evidence with genuine absence for an unattached session. -/
 def clients : Schema .clients AttachedClient :=

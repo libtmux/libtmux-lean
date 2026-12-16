@@ -51,7 +51,7 @@ private def boundaries (c : Connection) : Scenario Unit := do
     "invalid queue limit reached attach"
   let before ← c.clientCount
   let first ← c.withControl session {} fun client => pure client
-  verify ((← c.clientCount) == before + 2) "one probe and one attachment"
+  verify ((← c.clientCount) == before + 1) "one attachment"
   verify ((← first.listPanes.toBaseIO) matches .error .closed) "escaped command"
   verify ((← first.nextEvent.toBaseIO) matches .error .closed) "escaped event reader"
   noClients c

@@ -29,13 +29,75 @@ def project (c : Connection) {k : Format.Source} (schema : Format.Schema k α)
     (options : RequestOptions := {}) : TmuxIO (Array α) := do
   listing c (← budget options) schema
 
-/-- Time four server listings and bind a consistent graph to this connection's generation. -/
-private def acquire (c : Connection) (b : Budget) : TmuxIO Snapshot := do
+/-- Check and strip a literal wire prefix without advancing past mismatches. -/
+private def stripRawPrefix (bytes prefixBytes : ByteArray) : Option ByteArray :=
+  if bytes.extract 0 prefixBytes.size == prefixBytes then
+    some (bytes.extract prefixBytes.size bytes.size)
+  else none
+
+/-- Time four separate server listings and bind a consistent graph to this connection. -/
+private def acquireSeparate (c : Connection) (b : Budget) : TmuxIO Snapshot := do
   let start ← IO.monoMsNow
   let sessions ← listing c b Format.sessions
   let windows ← listing c b Format.windows
   let panes ← listing c b Format.panes
   let clients ← listing c b Format.clients
+  let graph ← TmuxIO.ofExcept (Snapshot.ofListings ⟨sessions, windows, panes, clients⟩)
+  b.check "snapshot" .response
+  return observed c graph start (← IO.monoMsNow)
+
+/-- Time all four server listings in one nonce-framed compound call, falling back to four separate
+listings if an {lit}`after-display-message` hook emits additional output. -/
+private def acquire (c : Connection) (b : Budget) : TmuxIO Snapshot := do
+  let start ← IO.monoMsNow
+  TmuxIO.ofExcept (Format.sessions.validate c.daemon.version)
+  TmuxIO.ofExcept (Format.windows.validate c.daemon.version)
+  TmuxIO.ofExcept (Format.panes.validate c.daemon.version)
+  TmuxIO.ofExcept (Format.clients.validate c.daemon.version)
+  let raw ← IO.rand 0 0x7FFFFFFFFFFFFFFF
+  let nonce := s!"@lt-{raw}"
+  let s0 := s!"{nonce}-0"
+  let s1 := s!"{nonce}-1"
+  let s2 := s!"{nonce}-2"
+  let s3 := s!"{nonce}-3"
+  let s4 := s!"{nonce}-4"
+  let items := #[
+    #["show-hooks", "-g", "after-display-message"],
+    #["display-message", "-p", s0],
+    Format.sessions.command,
+    #["display-message", "-p", s1],
+    Format.windows.command,
+    #["display-message", "-p", s2],
+    Format.panes.command,
+    #["display-message", "-p", s3],
+    Format.clients.command,
+    #["display-message", "-p", s4]
+  ]
+  let bytes ← execute c b items false
+  let limits : Protocol.Bounds := { bytes := b.stdoutLimit }
+  let b0 := (s0 ++ "\n").toUTF8
+  let b1 := (s1 ++ "\n").toUTF8
+  let b2 := (s2 ++ "\n").toUTF8
+  let b3 := (s3 ++ "\n").toUTF8
+  let b4 := (s4 ++ "\n").toUTF8
+  let some afterHook := stripRawPrefix bytes "after-display-message\n".toUTF8
+    | return ← acquireSeparate c b
+  let some rest0 := stripRawPrefix afterHook b0
+    | return ← acquireSeparate c b
+  let .ok (sCells, rest1) := Protocol.decodeUntil Format.sessions.fields b1 rest0 limits
+    | return ← acquireSeparate c b
+  let .ok (wCells, rest2) := Protocol.decodeUntil Format.windows.fields b2 rest1 limits
+    | return ← acquireSeparate c b
+  let .ok (pCells, rest3) := Protocol.decodeUntil Format.panes.fields b3 rest2 limits
+    | return ← acquireSeparate c b
+  let .ok (cCells, rest4) := Protocol.decodeUntil Format.clients.fields b4 rest3 limits
+    | return ← acquireSeparate c b
+  unless rest4.isEmpty do
+    return ← acquireSeparate c b
+  let sessions ← TmuxIO.ofExcept (Format.sessions.decodeRows sCells)
+  let windows ← TmuxIO.ofExcept (Format.windows.decodeRows wCells)
+  let panes ← TmuxIO.ofExcept (Format.panes.decodeRows pCells)
+  let clients ← TmuxIO.ofExcept (Format.clients.decodeRows cCells)
   let graph ← TmuxIO.ofExcept (Snapshot.ofListings ⟨sessions, windows, panes, clients⟩)
   b.check "snapshot" .response
   return observed c graph start (← IO.monoMsNow)
@@ -48,10 +110,10 @@ private def complete (c : Connection) (b : Budget) : TmuxIO Snapshot := do
     | _ => throw e
 
 /--
-Read sessions, window links, panes and attached clients across the daemon. This uses
-four listings and one qualification client per listing. A conflict can repeat that
-pass once within the original deadline. The acquisition interval can span several
-server states.
+Read sessions, window links, panes and attached clients across the daemon in one
+nonce-framed compound client launch when local socket pinning holds and no
+{lit}`after-display-message` hook interferes (falling back to four listings otherwise).
+A conflict can repeat that pass once within the original deadline.
 
 Filter {name}`Snapshot.panes` locally. Call {name}`Connection.paneRef` with this
 snapshot and a selected ID before issuing a pane command.

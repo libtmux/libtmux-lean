@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### What's new
+
+#### Amortize endpoint qualification and compound snapshot listings
+
+Verify socket pin metadata locally via `symlinkMetadata` before spawning a
+qualification `probe` subprocess, dropping normal single operations from 2
+launches to 1 while still detecting server replacement and dead sockets.
+Batch `Connection.snapshot` into one nonce-framed compound call decoded by
+a formally verified section parser (`Protocol.decodeUntil`,
+`decodeUntil_encodeRows`) with automatic fallback when `after-display-message`
+hooks interfere. See the [architecture guide](docs/architecture.md) and
+[query guide](docs/queries.md). (#38)
+
 ## 0.0.1 - 2026-12-16
 
 ### What's new

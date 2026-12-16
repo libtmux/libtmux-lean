@@ -110,4 +110,35 @@ def decode (columns : Array String) (input : ByteArray) (limits : Bounds := {}) 
     Except DecodeError (Array (Array Cell)) := do
   finish columns (← feed columns limits (.ok {}) input)
 
+/-- Strip an exact sentinel byte prefix when present. -/
+@[expose] def stripPrefix (pre bs : List UInt8) : Option (List UInt8) :=
+  match pre, bs with
+  | [], rest => some rest
+  | p :: ps, b :: bs => if p == b then stripPrefix ps bs else none
+  | _, [] => none
+
+/-- Advance one byte stream until {lit}`sentinel` appears at an exact row boundary. -/
+@[expose] def stepSection (names : Array String) (limits : Bounds) (sentinel : List UInt8)
+    (state : Reader) : List UInt8 → Except DecodeError (Array (Array Cell) × List UInt8)
+  | [] =>
+    .error (problem names state "section boundary")
+  | b :: rest =>
+    if !names.isEmpty && !sentinel.isEmpty &&
+        state.current.isEmpty && state.cursor == .header "" then
+      match stripPrefix sentinel (b :: rest) with
+      | some after => .ok (state.rows, after)
+      | none => do
+        let next ← advance names limits (.ok state) b
+        stepSection names limits sentinel next rest
+    else do
+      let next ← advance names limits (.ok state) b
+      stepSection names limits sentinel next rest
+
+/-- Decode one section of framed records terminated at an exact row boundary by {lit}`sentinel`,
+returning the parsed cells and the remaining trailing bytes after the sentinel. -/
+def decodeUntil (columns : Array String) (sentinel input : ByteArray) (limits : Bounds := {}) :
+    Except DecodeError (Array (Array Cell) × ByteArray) := do
+  let (rows, rest) ← stepSection columns limits sentinel.data.toList {} input.data.toList
+  return (rows, ⟨rest.toArray⟩)
+
 end Tmux.Protocol

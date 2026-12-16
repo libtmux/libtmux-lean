@@ -93,7 +93,7 @@ private def roundTrips (s : Snapshot) : Suite Unit := do
   check ((q.evaluate s).one matches .ok { title := "dev", .. }) "independent fixture"
   let unicode ← must (Query.decode (document "[\"textEq\",\"title\",\"\\ud83d\\ude42\"]"))
   check ((← must unicode.encode).contains "🙂") "surrogate pair"
-  check (q.explain.launches == 8 && q.explain.maximumLaunches == 16 &&
+  check (q.explain.launches == 1 && q.explain.maximumLaunches == 2 &&
     q.explain.remoteSteps.isEmpty && q.explain.fields.contains "pane_title") "acquisition cost"
 
 /-- Check relation semantics, bounds, wire decoding and local interpretation. -/

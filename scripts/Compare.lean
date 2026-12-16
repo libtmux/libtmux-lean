@@ -120,15 +120,15 @@ private def compareListings (c : Connection) : TmuxIO Unit := do
   let s ← c.snapshot
   let session ← c.oneSessionRef s.sessions
   let _ ← c.createSession { name := "b", width := 80, command := .program "/bin/cat" #["-u"] }
-  let done ← sample "serial" (← IO.monoNanosNow) 0 0 6 c #[] (serial c)
+  let done ← sample "serial" (← IO.monoNanosNow) 0 0 3 c #[] (serial c)
   cleaned "serial" c done
   let start ← IO.monoNanosNow
   let opts : ConnectOptions := { endpoint := c.endpoint }
   let done ← withConnection opts fun second => withConnection opts fun third => do
     let clients ← launches #[second, third]
-    sample "parallel" start clients 0 6 c #[second, third] (parallel c second third)
+    sample "parallel" start clients 0 3 c #[second, third] (parallel c second third)
   cleaned "parallel" c done
-  let done ← sample "group" (← IO.monoNanosNow) 0 0 2 c #[] (grouped c)
+  let done ← sample "group" (← IO.monoNanosNow) 0 0 1 c #[] (grouped c)
   cleaned "group" c done
   measureControl c session
 

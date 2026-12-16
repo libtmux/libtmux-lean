@@ -63,8 +63,8 @@ private def labelPane (c : Connection) : TmuxIO Unit := do
   requireThat ((before.sessionsContaining row.id).size == 2) "missing link"
 
   c.setPaneTitle target "wide"
-  requireThat ((← c.clientCount) == launches + 2)
-    "expected one probe and one title change"
+  requireThat ((← c.clientCount) == launches + 1)
+    "expected one title change"
   let after ← c.snapshot
   requireThat ((after.sessionsContaining row.id).size == 2) "lost link"
   requireThat (selected.first?.map (·.title) == some row.title &&
@@ -102,9 +102,9 @@ gone. After the supervisor identifies tmux, expect this line.
 
 The call to [`Connection.paneRef`](../Tmux/Internal/Engine.lean) checks the
 snapshot origin and membership locally.
-[`setPaneTitle`](../Tmux/Connection.lean) uses one qualification client and one
-command client. The example checks that a second link causes no extra title
-command.
+[`setPaneTitle`](../Tmux/Connection.lean) checks the local socket pin metadata
+before running one command client (falling back to a separate probe only on
+mismatch). The example checks that a second link causes no extra title command.
 
 ## Choose a cardinality rule
 
@@ -132,9 +132,11 @@ a different ordering.
 ## Interpret the graph
 
 [`Connection.snapshot`](../Tmux/Connection.lean) reads sessions, linked
-windows, contextual panes and attached clients. Each listing uses one
-qualification client and one data client. The acquisition records a
-monotonic interval and daemon identity. Other clients may act during it.
+windows, contextual panes and attached clients in one nonce-framed compound
+client launch when local socket pinning holds and no `after-display-message`
+hook interferes (falling back to four listings otherwise). The acquisition
+records a monotonic interval and daemon identity. Other clients may act during
+it.
 
 [`Snapshot.ofListings`](../Tmux/Model.lean) indexes identities in first-seen
 order. It checks parent IDs, session slots, repeated values and complete

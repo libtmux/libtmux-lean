@@ -97,6 +97,14 @@ public structure Running where
   doneGate : Gate
   /-- Lazily spawned exit reaper started only after both pipe drains and writer finish. -/
   exitTask : IO.Ref (Option (Task (Except IO.Error UInt32)))
+  /-- Tracks completion of the persistent writer loop without spawning a second task. -/
+  writerDone : IO.Ref Bool
+  /-- Tracks completion of the control output pump without spawning a second task. -/
+  outputDone : IO.Ref Bool
+  /-- Tracks completion of the stderr diagnostic drain without spawning a second task. -/
+  errorsDone : IO.Ref Bool
+  /-- Tracks completion of the child exit reaper task without spawning a second task. -/
+  exitDone : IO.Ref Bool
 
 /--
 After {name}`IO.Process.Child.takeStdin` the Lean 4.36 Unix child retains the PID but loses
@@ -123,33 +131,48 @@ public def start (exe : String) (args : Array String) (opts : Options) (id : Ses
   let state ← Std.Mutex.new { interrupt := some (stopGroup child.pid) : State }
   let c : Shared := ⟨opts, id, state, ← AsyncLock.new, gate, writeQueue⟩
   let doneGate ← Gate.new
-  let writer ← BaseIO.asTask (writerLoop input writeQueue gate) .dedicated
-  let out ← BaseIO.asTask (reader c (pump c child.stdout) ()) .dedicated
-  let err ← BaseIO.asTask (reader c (diagnostics c child.stderr) .empty) .dedicated
-  let _ ← BaseIO.chainTask writer (fun _ => doneGate.broadcast)
-  let _ ← BaseIO.chainTask out (fun _ => doneGate.broadcast)
-  let _ ← BaseIO.chainTask err (fun _ => doneGate.broadcast)
-  return ⟨c, child, writer, out, err, doneGate, ← IO.mkRef none⟩
+  let writerDone ← IO.mkRef false
+  let outputDone ← IO.mkRef false
+  let errorsDone ← IO.mkRef false
+  let exitDone ← IO.mkRef false
+  let writer ← BaseIO.asTask (do
+    try writerLoop input writeQueue gate
+    finally
+      writerDone.set true
+      doneGate.broadcast) .dedicated
+  let out ← BaseIO.asTask (do
+    try reader c (pump c child.stdout) ()
+    finally
+      outputDone.set true
+      doneGate.broadcast) .dedicated
+  let err ← BaseIO.asTask (do
+    try reader c (diagnostics c child.stderr) .empty
+    finally
+      errorsDone.set true
+      doneGate.broadcast) .dedicated
+  return ⟨c, child, writer, out, err, doneGate, ← IO.mkRef none,
+    writerDone, outputDone, errorsDone, exitDone⟩
 
 /-- Waits for drains and writer before reaping the leader, keeping the group identifiable. -/
 private def collect (run : Running) (untilMs : Nat) : IO (Option UInt32) := do
   let ready : BaseIO Bool := do
-    if !((← IO.hasFinished run.output) && (← IO.hasFinished run.errors) &&
-        (← IO.hasFinished run.writer)) then
+    if !((← run.outputDone.get) && (← run.errorsDone.get) && (← run.writerDone.get)) then
       return false
     match ← run.exitTask.get with
     | none => return true
-    | some t => IO.hasFinished t
+    | some _ => run.exitDone.get
   repeat
-    if (← IO.hasFinished run.output) && (← IO.hasFinished run.errors) &&
-        (← IO.hasFinished run.writer) then
+    if (← run.outputDone.get) && (← run.errorsDone.get) && (← run.writerDone.get) then
       match ← run.exitTask.get with
       | some t =>
-        if ← IO.hasFinished t then return some (← IO.ofExcept t.get)
+        if ← run.exitDone.get then return some (← IO.ofExcept t.get)
       | none =>
         if let some status ← run.child.tryWait then return some status
-        let t ← IO.asTask run.child.wait .dedicated
-        let _ ← BaseIO.chainTask t (fun _ => run.doneGate.broadcast)
+        let t ← IO.asTask (do
+          try run.child.wait
+          finally
+            run.exitDone.set true
+            run.doneGate.broadcast) .dedicated
         run.exitTask.set (some t)
         continue
     if (← IO.monoMsNow) ≥ untilMs then return none
@@ -180,7 +203,9 @@ public def shutdown (run : Running) (body : Except Error α) : BaseIO (Report α
   if let some code := status then
     if code != 0 && !(sawError && code == 1) && failure.isNone then
       issues := issues.push s!"control client exited with {code}"
-  let stderr := if ← IO.hasFinished run.errors then run.errors.get else .empty
+  if ← run.writerDone.get then let _ := run.writer.get
+  if ← run.outputDone.get then let _ := run.output.get
+  let stderr := if ← run.errorsDone.get then run.errors.get else .empty
   return { body, exitCode := status, stderr, terminal := failure, cleanup := issues }
 
 /-- A pending effect that loses framing may have succeeded even when the cause is known. -/

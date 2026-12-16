@@ -217,7 +217,7 @@ private def acquirePin (endpoint tempDir : System.FilePath)
         let sibPin := sibDir / "l"
         if !pathFits sibPin then break
         let mk ← (IO.Process.output {
-          cmd := "mkdir", args := #["-m", "0700", sibDir.toString] }).toBaseIO
+          cmd := "mkdir", args := #["-m", "0700", "--", sibDir.toString] }).toBaseIO
         if mk matches .ok { exitCode := 0, .. } then
           siblingRef.set (some sibDir)
           match ← (linkSocket endpoint sibPin).toBaseIO with
@@ -541,6 +541,9 @@ Keep the body result independent from errors while stopping the owner and removi
 -/
 private def scope (privateOpts : Option PrivateOptions) (opts : ConnectOptions)
     (f : Connection → TmuxIO α) : BaseIO (ScopeReport α) := do
+  if privateOpts.isNone then
+    if let .error e ← (checkPath opts.endpoint.path).toBaseIO then
+      return ⟨.error e, #[]⟩
   let b ← budget opts.request
   let .ok dir ← IO.FS.createTempDir.toBaseIO
     | return ⟨.error (.io "cannot allocate private socket directory"), #[]⟩

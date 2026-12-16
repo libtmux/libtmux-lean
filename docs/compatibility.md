@@ -17,7 +17,7 @@ development builds and release candidates fail
 To borrow a running daemon, supply an explicit socket to `withConnection`.
 The library checks for a socket and hard-links it into a `0700` sibling pin
 directory beside the socket (falling back to the scope directory, or direct
-probing when `PinPolicy.fallbackDirect` stops on hard-link failure). A missing
+probing under `PinPolicy.fallbackDirect` when hard linking fails). A missing
 path yields `Error.absent`, and a symlink always raises `Error.invalid`.
 The borrower never starts a missing server.
 

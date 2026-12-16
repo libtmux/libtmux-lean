@@ -44,7 +44,18 @@ structure SessionOptions where
   height : Nat := 24
   /-- Startup command for the initial pane. -/
   command : Program := .default
+  /-- Environment variables added to the initial session environment via {lit}`-e KEY=VALUE`. -/
+  env : Array (String × String) := #[]
 deriving Repr
+
+/-- Encode {lit}`KEY=VALUE` environment flags after validating keys and NUL boundaries. -/
+private def envFlags (vars : Array (String × String)) : Except Error (Array String) := do
+  let mut out := #[]
+  for (k, v) in vars do
+    if k.isEmpty || k.contains '=' || k.contains '\x00' || v.contains '\x00' then
+      throw (.invalid "invalid environment variable entry")
+    out := out ++ #["-e", s!"{k}={v}"]
+  return out
 
 /-- Arguments for a single native request with a successful result decoder. -/
 structure Command (α : Type) where
@@ -96,9 +107,10 @@ def created (k : Kind) (bytes : ByteArray) : Except Error (Id k) := do
 def newSession (opts : SessionOptions) : Except Error (Command SessionId) := do
   if opts.name.isEmpty || opts.width == 0 || opts.height == 0 then
     throw (.invalid "session requires a name and positive dimensions")
+  let envs ← envFlags opts.env
   let cmd := #["new-session", "-d", "-P", "-F", "#{session_id}",
-    "-s", Internal.literalFormat opts.name, "-x", toString opts.width, "-y", toString opts.height,
-    "--"] ++ (← opts.command.words)
+    "-s", Internal.literalFormat opts.name, "-x", toString opts.width,
+    "-y", toString opts.height] ++ envs ++ #["--"] ++ (← opts.command.words)
   return ⟨cmd, true, created .session⟩
 
 /-- Change the title of an explicitly named pane. -/
@@ -176,6 +188,39 @@ structure SplitOptions where
   select : Bool := false
   /-- Startup program. -/
   command : Program := .default
+  /-- Environment variables added to the pane environment via {lit}`-e KEY=VALUE`. -/
+  env : Array (String × String) := #[]
+deriving Repr
+
+/-- Direction to grow or adjust a pane boundary. -/
+inductive ResizeDirection where
+  /-- Resize upward ({lit}`-U`). -/
+  | up
+  /-- Resize downward ({lit}`-D`). -/
+  | down
+  /-- Resize leftward ({lit}`-L`). -/
+  | left
+  /-- Resize rightward ({lit}`-R`). -/
+  | right
+deriving Repr, DecidableEq
+
+/-- Native flag for a pane resize direction. -/
+def ResizeDirection.flag : ResizeDirection → String
+  | .up => "-U"
+  | .down => "-D"
+  | .left => "-L"
+  | .right => "-R"
+
+/-- Settings for restarting a pane or window command via respawn. -/
+structure RespawnOptions where
+  /-- Kill any active process in the target before restarting ({lit}`-k`). -/
+  killExisting : Bool := true
+  /-- Optional starting working directory ({lit}`-c`). -/
+  directory : Option String := none
+  /-- Environment variables set for the restarted command ({lit}`-e KEY=VALUE`). -/
+  env : Array (String × String) := #[]
+  /-- Replacement command, or {name}`Program.default` to reuse the configured command. -/
+  command : Program := .default
 deriving Repr
 
 namespace Command
@@ -199,9 +244,19 @@ structure WindowOptions where
   select : Bool := false
   /-- Initial program. -/
   command : Program := .default
+  /-- Environment variables added to the window pane via {lit}`-e KEY=VALUE`. -/
+  env : Array (String × String) := #[]
 deriving Repr
 
-/-- Explicit key events. Text goes through the separate literal path. -/
+/-- Validated arbitrary tmux key token such as a modified chord or keypad name. -/
+structure KeyToken where
+  /-- Enforces non-empty text free of whitespace and ASCII control characters. -/
+  private mk ::
+  /-- Native tmux key name. -/
+  value : String
+deriving Repr, DecidableEq
+
+/-- Explicit key events, including navigation, function keys and validated custom chords. -/
 inductive Key where
   /-- Return. -/
   | enter
@@ -223,7 +278,65 @@ inductive Key where
   | up
   /-- Down arrow. -/
   | down
+  /-- Space bar. -/
+  | space
+  /-- Reverse tab ({lit}`BTab`). -/
+  | backTab
+  /-- Insert key. -/
+  | insert
+  /-- Delete key. -/
+  | delete
+  /-- Home key. -/
+  | home
+  /-- End key. -/
+  | end
+  /-- Page up key. -/
+  | pageUp
+  /-- Page down key. -/
+  | pageDown
+  /-- Function key F1. -/
+  | f1
+  /-- Function key F2. -/
+  | f2
+  /-- Function key F3. -/
+  | f3
+  /-- Function key F4. -/
+  | f4
+  /-- Function key F5. -/
+  | f5
+  /-- Function key F6. -/
+  | f6
+  /-- Function key F7. -/
+  | f7
+  /-- Function key F8. -/
+  | f8
+  /-- Function key F9. -/
+  | f9
+  /-- Function key F10. -/
+  | f10
+  /-- Function key F11. -/
+  | f11
+  /-- Function key F12. -/
+  | f12
+  /-- Any validated tmux key name or modifier chord ({lit}`Key.named` or {lit}`Key.checked`). -/
+  | custom (token : KeyToken)
 deriving Repr, DecidableEq
+
+/-- Check whether text is a single non-empty native tmux key token without spaces or controls. -/
+@[expose] def Key.validToken (s : String) : Bool :=
+  match s.toList with
+  | [] => false
+  | cs => cs.all fun c =>
+    let n := c.toNat
+    33 ≤ n && n != 127 && n != 160
+
+/-- Build a validated {name}`Key` from a static key token literal. -/
+def Key.named (s : String) (_valid : Key.validToken s = true := by decide) : Key :=
+  .custom ⟨s⟩
+
+/-- Validate a key token constructed at runtime. -/
+def Key.checked (s : String) : Except Error Key :=
+  if validToken s then .ok (.custom ⟨s⟩) else .error (.invalid "invalid tmux key token")
 
 /-- Serialize a key as one canonical name. -/
 def Key.token : Key → String
@@ -237,6 +350,42 @@ def Key.token : Key → String
   | .right => "Right"
   | .up => "Up"
   | .down => "Down"
+  | .space => "Space"
+  | .backTab => "BTab"
+  | .insert => "Insert"
+  | .delete => "Delete"
+  | .home => "Home"
+  | .end => "End"
+  | .pageUp => "PageUp"
+  | .pageDown => "PageDown"
+  | .f1 => "F1"
+  | .f2 => "F2"
+  | .f3 => "F3"
+  | .f4 => "F4"
+  | .f5 => "F5"
+  | .f6 => "F6"
+  | .f7 => "F7"
+  | .f8 => "F8"
+  | .f9 => "F9"
+  | .f10 => "F10"
+  | .f11 => "F11"
+  | .f12 => "F12"
+  | .custom k => k.value
+
+/-- Add tmux modifier prefix unless already present on the token. -/
+private def addKeyPrefix (tag : String) (k : Key) : Except Error Key := do
+  let raw := k.token
+  if raw.startsWith tag then throw (.invalid s!"duplicate {tag} modifier on key")
+  Key.checked (tag ++ raw)
+
+/-- Apply the Control modifier ({lit}`C-`) to a key, rejecting duplicate {lit}`C-` prefixes. -/
+def Key.withCtrl (k : Key) : Except Error Key := addKeyPrefix "C-" k
+
+/-- Apply the Meta/Alt modifier ({lit}`M-`) to a key, rejecting duplicate {lit}`M-` prefixes. -/
+def Key.withAlt (k : Key) : Except Error Key := addKeyPrefix "M-" k
+
+/-- Apply the Shift modifier ({lit}`S-`) to a key, rejecting duplicate {lit}`S-` prefixes. -/
+def Key.withShift (k : Key) : Except Error Key := addKeyPrefix "S-" k
 
 namespace Command
 
@@ -247,8 +396,9 @@ def splitPane (pane : PaneId) (opts : SplitOptions) : Except Error (Command Pane
     | .percent p => #["-l", s!"{p.value}%"]
     | .cells c => #["-l", toString c.value]
   let select := if opts.select then #[] else #["-d"]
+  let envs ← envFlags opts.env
   let args := #["split-window", "-t", pane.render, "-P", "-F", "#{pane_id}"] ++
-    select ++ opts.placement.flags ++ dims ++ #["--"] ++ (← opts.command.words)
+    select ++ opts.placement.flags ++ dims ++ envs ++ #["--"] ++ (← opts.command.words)
   return ⟨args, true, created .pane⟩
 
 /-- Start a window in a specific session. Never replace an existing slot. -/
@@ -256,8 +406,9 @@ def newWindow (session : SessionId) (opts : WindowOptions) : Except Error (Comma
   let target := session.render ++ ":" ++ (opts.index.map toString).getD ""
   let select := if opts.select then #[] else #["-d"]
   let name := (opts.name.map (fun t => #["-n", Internal.literalFormat t])).getD #[]
+  let envs ← envFlags opts.env
   let args := #["new-window", "-t", target, "-P", "-F", "#{window_id}"] ++
-    select ++ name ++ #["--"] ++ (← opts.command.words)
+    select ++ name ++ envs ++ #["--"] ++ (← opts.command.words)
   return ⟨args, true, created .window⟩
 
 /-- Move a pane into its own window and request the new window's ID. -/
@@ -274,6 +425,41 @@ def sendText (pane : PaneId) (text : String) : Command Unit :=
 def sendKeys (pane : PaneId) (keys : Array Key) : Except Error (Command Unit) := do
   if keys.isEmpty then throw (.invalid "expected at least one key")
   return ⟨#["send-keys", "-t", pane.render, "--"] ++ keys.map Key.token, true, fun _ => .ok ()⟩
+
+/-- Resize one pane along a direction by a positive cell count. -/
+def resizePane (pane : PaneId) (dir : ResizeDirection) (amount : Cells) : Command Unit :=
+  ⟨#["resize-pane", "-t", pane.render, dir.flag, toString amount.value], true, fun _ => .ok ()⟩
+
+/-- Assemble common respawn flags and command words for a pane or window target. -/
+def respawnWords (verb target : String) (opts : RespawnOptions) :
+    Except Error (Array String) := do
+  let mut args := #[verb, "-t", target]
+  if opts.killExisting then args := args.push "-k"
+  if let some dir := opts.directory then
+    if dir.isEmpty || dir.contains '\x00' then throw (.invalid "invalid working directory")
+    args := args ++ #["-c", dir]
+  args := args ++ (← envFlags opts.env)
+  let cmd ← opts.command.words
+  if cmd.isEmpty then return args
+  return args ++ #["--"] ++ cmd
+
+/-- Restart one pane's command with optional replacement program and environment. -/
+def respawnPane (pane : PaneId) (opts : RespawnOptions := {}) : Except Error (Command Unit) := do
+  return ⟨← respawnWords "respawn-pane" pane.render opts, true, fun _ => .ok ()⟩
+
+/-- Clear a pane's scrollback history buffer. -/
+def clearHistory (pane : PaneId) : Command Unit :=
+  ⟨#["clear-history", "-t", pane.render], true, fun _ => .ok ()⟩
+
+/-- Attach or replace a shell output pipe on one pane, or stop piping with {name}`Option.none`. -/
+def pipePane (pane : PaneId) (shellCommand : Option String) (onlyIfClosed := false) :
+    Except Error (Command Unit) := do
+  let mut args := #["pipe-pane", "-t", pane.render]
+  if onlyIfClosed then args := args.push "-o"
+  if let some cmd := shellCommand then
+    if cmd.isEmpty || cmd.contains '\x00' then throw (.invalid "invalid pipe shell command")
+    args := args ++ #["--", cmd]
+  return ⟨args, true, fun _ => .ok ()⟩
 
 end Command
 end Tmux

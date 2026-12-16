@@ -28,6 +28,14 @@ inductive PaneStep where
   | text (value : String)
   /-- Send explicit key tokens. -/
   | keys (values : Array Key)
+  /-- Resize the current pane along a direction by a positive cell count. -/
+  | resize (direction : ResizeDirection) (amount : Cells)
+  /-- Restart the current pane's command cleanly. -/
+  | respawn (opts : RespawnOptions := {})
+  /-- Clear the current pane's scrollback history. -/
+  | clearHistory
+  /-- Attach or stop a shell output pipe on the current pane. -/
+  | pipe (shellCommand : Option String) (onlyIfClosed := false)
 deriving Repr
 
 /-- A dependent action sequence. Steps are never deduplicated or retried. -/
@@ -70,6 +78,11 @@ private def compileStep (p : PaneId) (step : PaneStep) :
   | .title t => return (← Command.setPaneTitle p t).map (fun _ => none)
   | .text t => return (Command.sendText p t).map (fun _ => none)
   | .keys ks => return (← Command.sendKeys p ks).map (fun _ => none)
+  | .resize dir amount => return (Command.resizePane p dir amount).map (fun _ => none)
+  | .respawn opts => return (← Command.respawnPane p opts).map (fun _ => none)
+  | .clearHistory => return (Command.clearHistory p).map (fun _ => none)
+  | .pipe cmd onlyIfClosed =>
+    return (← Command.pipePane p cmd onlyIfClosed).map (fun _ => none)
 
 /-- Preflight every step against the same daemon before the first operation can run. -/
 private def validate (c : Connection) (plan : Plan) : TmuxIO Unit := do

@@ -101,4 +101,30 @@ def pasteText (c : Connection) (target : PaneRef) (content : String)
     (options : RequestOptions := {}) : TmuxIO Unit := do
   TmuxIO.ofExcept (← c.pasteTextReport target content options).result
 
+/-- Load a file into a named buffer (or the default stack if {lit}`name` is {name}`Option.none`).
+Hashes in {lit}`path` stay literal. On tmux 3.7 and later, a backslash in {lit}`name` raises
+{name}`Error.unsupported` because tmux would store an escaped buffer name. -/
+def loadBuffer (c : Connection) (path : String) (name : Option String := none)
+    (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  if path.isEmpty || path.contains '\x00' then throw (.invalid "invalid buffer file path")
+  let mut args := #["load-buffer"]
+  if let some n := name then
+    bufferName n
+    args := args ++ #["-b", n]
+  let _ ← execute c b #[args ++ #["--", literalFormat path]] true
+
+/-- Save a named buffer (or top buffer if {lit}`name` is {name}`Option.none`) to {lit}`path`.
+Hashes in {lit}`path` stay literal. -/
+def saveBuffer (c : Connection) (path : String) (name : Option String := none)
+    (append := false) (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  if path.isEmpty || path.contains '\x00' then throw (.invalid "invalid buffer file path")
+  let mut args := #["save-buffer"]
+  if append then args := args.push "-a"
+  if let some n := name then
+    bufferName n
+    args := args ++ #["-b", n]
+  let _ ← execute c b #[args ++ #["--", literalFormat path]] true
+
 end Tmux.Connection

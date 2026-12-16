@@ -147,6 +147,20 @@ def waitForText (c : Connection) (pane : PaneRef) (needle : String)
     IO.sleep 10
   throw (.protocol "wait ended without a result")
 
+/-- Poll a caller predicate with one monotonic outer deadline and cancellation check per attempt.
+Return {name}`Option.some` with a value to stop, or {name}`Option.none` to keep polling.
+The {lit}`probe` callback manages its own per-attempt {name}`RequestOptions`. -/
+def waitFor (c : Connection) (probe : Connection → TmuxIO (Option α))
+    (options : RequestOptions := {}) : TmuxIO α := do
+  let b ← budget options
+  repeat
+    b.check "wait for predicate"
+    if let some found ← probe c then
+      b.check "wait for predicate" .response
+      return found
+    IO.sleep 10
+  throw (.protocol "wait ended without a result")
+
 /-- Read one process observation with a target witness. Refuse printers known to
 transform control bytes. The empty string remains a distinct native result. -/
 def processField (c : Connection) (pane : PaneRef) (field : ProcessField)

@@ -241,4 +241,37 @@ public theorem decode_clients (c : AttachedClient) (pid : c.pid ≤ 4294967295)
     initial.seq (scalar "session_id" "session ID or empty" parse ok)
   exact row.decode (by simp [clientValues]) fits
 
+/-- Any validated custom text field composes identically to a built-in string field. -/
+public theorem Schema.Represents.stringField (f : FieldName) (value : String) :
+    (Format.stringField (k := k) f).Represents [value] value :=
+  text f.value value
+
+/-- Any validated custom numeric field composes identically to a built-in decimal field. -/
+public theorem Schema.Represents.natField (f : FieldName) (n : Nat) (fits : n ≤ 4294967295) :
+    (Format.natField (k := k) f).Represents [toString n] n :=
+  numeric f.value n fits
+
+/-- Any validated custom Boolean field composes identically to a built-in flag field. -/
+public theorem Schema.Represents.boolField (f : FieldName) (value : Bool) :
+    (Format.boolField (k := k) f).Represents [flag value] value :=
+  bit f.value value
+
+/-- Decodes one row requested via {name}`Format.stringField` verbatim. -/
+public theorem decode_stringField (f : FieldName) (value : String) {limits : Bounds}
+    (fits : Fits [value] limits) :
+    (stringField (k := k) f).decode (wireRow [value]) limits = .ok #[value] :=
+  (Schema.Represents.stringField f value).decode (by simp) fits
+
+/-- Decodes one row requested via {name}`Format.natField` verbatim within 32-bit bounds. -/
+public theorem decode_natField (f : FieldName) (n : Nat) (h : n ≤ 4294967295) {limits : Bounds}
+    (fits : Fits [toString n] limits) :
+    (natField (k := k) f).decode (wireRow [toString n]) limits = .ok #[n] :=
+  (Schema.Represents.natField f n h).decode (by simp) fits
+
+/-- Decodes one row requested via {name}`Format.boolField` verbatim. -/
+public theorem decode_boolField (f : FieldName) (value : Bool) {limits : Bounds}
+    (fits : Fits [flag value] limits) :
+    (boolField (k := k) f).decode (wireRow [flag value]) limits = .ok #[value] :=
+  (Schema.Represents.boolField f value).decode (by simp) fits
+
 end Tmux.Format

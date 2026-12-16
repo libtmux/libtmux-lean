@@ -66,6 +66,21 @@ def raw (c : Connection) (words : Array String) (options : RequestOptions := {})
   let item ← TmuxIO.ofExcept (Native.prepare c.daemon.version words true)
   return ⟨← execute c b #[item] true⟩
 
+/--
+Submit one unreviewed native argv item without consulting the command allowlist or release
+guards. Use this opt-in escape hatch when a tmux command, flag or release behavior is not
+covered by {name}`Connection.raw`. No shell interprets the outer arguments, and
+{name}`Command.argv` still rejects NUL bytes and escapes trailing {lit}`;` separators.
+
+Because the command is unreviewed, callers must ensure the command is appropriate for the
+target daemon. Connection liveness, socket pinning, server generation checks, bounded
+output, cancellation, deadlines and {name}`Error.uncertain` post-dispatch error semantics are
+all still enforced.
+-/
+def rawUnchecked (c : Connection) (words : Array String) (options : RequestOptions := {}) :
+    TmuxIO NativeOutput := do
+  return ⟨← executeUnchecked c (← budget options) #[words] true⟩
+
 /-- Name a placement from this connection's observation. -/
 def linkRef (c : Connection) (s : Snapshot) (link : WindowLink) : TmuxIO LinkRef := do
   let session ← c.sessionRef s link.sessionId
@@ -221,6 +236,241 @@ def runJob (c : Connection) (source : String) (options : RequestOptions := {}) :
   let b ← budget options
   TmuxIO.ofExcept (avoid c.daemon.version .jobOutput)
   execute c b #[#["run-shell", "--", source]] true
+
+/-- Validate a pair of optional dimensions ({lit}`-x` / {lit}`-y`), requiring at least one. -/
+private def sizeFlags (width height : Option Cells) : TmuxIO (Array String) := do
+  let mut flags := #[]
+  if let some w := width then flags := flags ++ #["-x", toString w.value]
+  if let some h := height then flags := flags ++ #["-y", toString h.value]
+  if flags.isEmpty then throw (.invalid "expected width or height cell count")
+  return flags
+
+/-- Validate non-empty identifier free of NUL and control characters. -/
+private def checkToken (label value : String) : TmuxIO Unit := do
+  if value.isEmpty || value.contains '\x00' ||
+      value.toList.any (fun ch => ch.isWhitespace || ch.toNat < 32 || ch.toNat == 127) then
+    throw (.invalid s!"invalid {label}")
+
+/-- Resize one pane along a direction by a positive cell count. -/
+def resizePane (c : Connection) (p : PaneRef) (dir : ResizeDirection) (amount : Cells)
+    (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  checkRef c p
+  submit c b (Command.resizePane p.id dir amount) (some p.id.render)
+
+/-- Resize one pane to an explicit width and/or height in cells. -/
+def resizePaneTo (c : Connection) (p : PaneRef) (width height : Option Cells := none)
+    (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  checkRef c p
+  let dims ← sizeFlags width height
+  let _ ← execute c b #[#["resize-pane", "-t", p.id.render] ++ dims] true (some p.id.render)
+
+/-- Resize one window to an explicit width and/or height in cells. -/
+def resizeWindow (c : Connection) (w : WindowRef) (width height : Option Cells := none)
+    (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  checkRef c w
+  let dims ← sizeFlags width height
+  let _ ← execute c b #[#["resize-window", "-t", w.id.render] ++ dims] true (some w.id.render)
+
+/-- Swap two distinct panes. Set {lit}`follow` to move focus to the swapped position. -/
+def swapPane (c : Connection) (source destination : PaneRef) (follow := false)
+    (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  checkRef c source
+  checkRef c destination
+  if source.id == destination.id then throw (.invalid "cannot swap a pane with itself")
+  let keep := if follow then #[] else #["-d"]
+  let _ ← execute c b #[#["swap-pane"] ++ keep ++ #["-s", source.id.render,
+    "-t", destination.id.render]] true (some source.id.render) (some destination.id.render)
+
+/-- Swap two distinct windows. Set {lit}`follow` to follow the swapped slot. -/
+def swapWindow (c : Connection) (source destination : WindowRef) (follow := false)
+    (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  checkRef c source
+  checkRef c destination
+  if source.id == destination.id then throw (.invalid "cannot swap a window with itself")
+  let keep := if follow then #[] else #["-d"]
+  let _ ← execute c b #[#["swap-window"] ++ keep ++ #["-s", source.id.render,
+    "-t", destination.id.render]] true (some source.id.render) (some destination.id.render)
+
+/-- Restart a pane's command cleanly, optionally replacing directory, env or program. -/
+def respawnPane (c : Connection) (p : PaneRef) (opts : RespawnOptions := {})
+    (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  checkRef c p
+  let cmd ← TmuxIO.ofExcept (Command.respawnPane p.id opts)
+  submit c b cmd (some p.id.render)
+
+/-- Restart every pane in a window, optionally replacing directory, env or program. -/
+def respawnWindow (c : Connection) (w : WindowRef) (opts : RespawnOptions := {})
+    (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  checkRef c w
+  let words ← TmuxIO.ofExcept (Command.respawnWords "respawn-window" w.id.render opts)
+  let _ ← execute c b #[words] true (some w.id.render)
+
+/-- Select a physical window in its active session context. -/
+def selectWindow (c : Connection) (w : WindowRef) (options : RequestOptions := {}) :
+    TmuxIO Unit :=
+  targetUnit c w "select-window" #[] options
+
+/-- Rotate pane positions inside a window ({lit}`-U` forward, or {lit}`-D` when {lit}`reverse`). -/
+def rotateWindow (c : Connection) (w : WindowRef) (reverse := false)
+    (options : RequestOptions := {}) : TmuxIO Unit :=
+  targetUnit c w "rotate-window" #[if reverse then "-D" else "-U"] options
+
+/-- Attach, replace or stop a shell output pipe on one pane. -/
+def pipePane (c : Connection) (p : PaneRef) (shellCommand : Option String)
+    (onlyIfClosed := false) (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  checkRef c p
+  let cmd ← TmuxIO.ofExcept (Command.pipePane p.id shellCommand onlyIfClosed)
+  submit c b cmd (some p.id.render)
+
+/-- Clear scrollback history on one pane. -/
+def clearHistory (c : Connection) (p : PaneRef) (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  checkRef c p
+  submit c b (Command.clearHistory p.id) (some p.id.render)
+
+/-- Enter copy mode on one pane, optionally scrolling up by one page ({lit}`-u`). -/
+def copyMode (c : Connection) (p : PaneRef) (scrollUp := false)
+    (options : RequestOptions := {}) : TmuxIO Unit :=
+  targetUnit c p "copy-mode" (if scrollUp then #["-u"] else #[]) options
+
+/-- Probe whether a named session exists on the connected server without mutating state. -/
+def hasSession (c : Connection) (name : String) (options : RequestOptions := {}) :
+    TmuxIO Bool := do
+  let b ← budget options
+  if name.isEmpty || name.contains '\x00' then throw (.invalid "empty or NUL session name")
+  let outcome ← (execute c b #[#["has-session", "-t", name]] false).toBaseIO
+  match outcome with
+  | .ok _ => return true
+  | .error (.command f) =>
+    if f.exitCode == some 1 && !f.uncertain then return false
+    throw (.command f)
+  | .error e => throw e
+
+/-- Resolve scope flags and target for {lit}`set-environment` and {lit}`show-environment`. -/
+private def envScope (c : Connection) (session : Option SessionRef) :
+    TmuxIO (Array String × Option String) := do
+  match session with
+  | none => pure (#["-g"], none)
+  | some s =>
+    checkRef c s
+    pure (#["-t", s.id.render], some s.id.render)
+
+/-- Validate an environment variable name before passing it to tmux. -/
+private def validEnvName (name : String) : TmuxIO Unit := do
+  if name.isEmpty || name.contains '=' || name.contains '\x00' then
+    throw (.invalid "invalid environment variable name")
+
+/-- Set an environment variable globally ({name}`Option.none`) or on a session. -/
+def setEnvironment (c : Connection) (name value : String)
+    (session : Option SessionRef := none) (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  validEnvName name
+  if value.contains '\x00' then throw (.invalid "NUL in environment variable value")
+  let (flags, id) ← envScope c session
+  let _ ← execute c b #[#["set-environment"] ++ flags ++ #["--", name, value]] true id
+
+/-- Unset or mark-removed an environment variable globally or on a session ({lit}`-u`). -/
+def unsetEnvironment (c : Connection) (name : String)
+    (session : Option SessionRef := none) (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  validEnvName name
+  let (flags, id) ← envScope c session
+  let _ ← execute c b #[#["set-environment", "-u"] ++ flags ++ #["--", name]] true id
+
+/-- Read tmux environment entries globally or for a session.
+{name}`Option.none` marks unset ({lit}`-NAME`). -/
+def showEnvironment (c : Connection) (session : Option SessionRef := none)
+    (options : RequestOptions := {}) : TmuxIO (Array (String × Option String)) := do
+  let b ← budget options
+  let (flags, id) ← envScope c session
+  let bytes ← execute c b #[#["show-environment"] ++ flags] false id
+  let some text := String.fromUTF8? bytes | throw (.protocol "invalid UTF-8 in environment")
+  if text.isEmpty then return #[]
+  let trimmed := if text.endsWith "\n" then (text.dropEnd 1).toString else text
+  let mut out := #[]
+  for line in trimmed.splitOn "\n" do
+    if line.isEmpty then continue
+    if line.startsWith "-" then
+      out := out.push ((line.drop 1).toString, none)
+    else
+      match line.splitOn "=" with
+      | k :: v :: rest =>
+        if k.isEmpty then throw (.protocol "malformed environment line")
+        out := out.push (k, some (String.intercalate "=" (v :: rest)))
+      | _ => throw (.protocol "malformed environment line")
+  return out
+
+/-- Bind one key in {lit}`table` to a native command vector ({lit}`bind-key`).
+The bound command words are re-parsed by tmux when the binding fires. -/
+def bindKey (c : Connection) (table : String) (key : Key) (command : Array String)
+    (repeatKey := false) (note : Option String := none) (options : RequestOptions := {}) :
+    TmuxIO Unit := do
+  let b ← budget options
+  checkToken "key table" table
+  if command.isEmpty || command.any (·.contains '\x00') then
+    throw (.invalid "invalid command for bind-key")
+  let mut args := #["bind-key", "-T", table]
+  if repeatKey then args := args.push "-r"
+  if let some n := note then
+    if n.contains '\x00' then throw (.invalid "NUL in key binding note")
+    args := args ++ #["-N", n]
+  let _ ← execute c b #[args ++ #["--", key.token] ++ command] true
+
+/-- Remove one key binding from {lit}`table` ({lit}`unbind-key`). -/
+def unbindKey (c : Connection) (table : String) (key : Key)
+    (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  checkToken "key table" table
+  let _ ← execute c b #[#["unbind-key", "-T", table, "--", key.token]] true
+
+/-- Wait for another tmux client to call {lit}`signalChannel` on {lit}`channel`. -/
+def waitForChannel (c : Connection) (channel : String) (options : RequestOptions := {}) :
+    TmuxIO Unit := do
+  let b ← budget options
+  checkToken "wait-for channel" channel
+  let _ ← execute c b #[#["wait-for", "--", channel]] true
+
+/-- Wake any clients waiting on {lit}`channel` via {lit}`wait-for -S`. -/
+def signalChannel (c : Connection) (channel : String) (options : RequestOptions := {}) :
+    TmuxIO Unit := do
+  let b ← budget options
+  checkToken "wait-for channel" channel
+  let _ ← execute c b #[#["wait-for", "-S", "--", channel]] true
+
+/-- Switch a client (or the current client when {lit}`client` is {name}`Option.none`)
+to {lit}`session`. -/
+def switchClient (c : Connection) (session : SessionRef) (client : Option String := none)
+    (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  checkRef c session
+  let mut args := #["switch-client"]
+  if let some cl := client then
+    checkToken "client name" cl
+    args := args ++ #["-c", cl]
+  let _ ← execute c b #[args ++ #["-t", session.id.render]] true (some session.id.render)
+
+/-- Detach a named client ({lit}`-t`) or all clients attached to a session ({lit}`-s`). -/
+def detachClient (c : Connection) (client : Option String := none)
+    (session : Option SessionRef := none) (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  let mut args := #["detach-client"]
+  let mut targetId : Option String := none
+  if let some s := session then
+    checkRef c s
+    args := args ++ #["-s", s.id.render]
+    targetId := some s.id.render
+  if let some cl := client then
+    checkToken "client name" cl
+    args := args ++ #["-t", cl]
+  let _ ← execute c b #[args] true targetId
 
 end Connection
 end Tmux

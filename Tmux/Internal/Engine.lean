@@ -261,12 +261,10 @@ private def missingTarget (text source : String) (destination : Option String) :
         text.startsWith "no sessions" then some source
     else none
 
-/-- Run prevalidated native items with a shared status. -/
-def execute (c : Connection) (b : Budget) (items : Array (Array String))
+/-- Dispatch already-validated and grouped argv words on this connection. -/
+private def dispatchChecked (c : Connection) (b : Budget) (argv : Array String)
     (effect : Bool) (target : Option String := none) (destination : Option String := none) :
     TmuxIO ByteArray := do
-  let checked ← TmuxIO.ofExcept (items.mapM (fun item => Native.prepare c.daemon.version item))
-  let argv ← TmuxIO.ofExcept (groupArgs checked)
   let verb := argv[0]?.getD "tmux"
   withClient c b verb fun exe flags => do
     let reply ← try run exe (flags ++ argv) verb b effect catch e => throw (annotate c target e)
@@ -281,6 +279,24 @@ def execute (c : Connection) (b : Budget) (items : Array (Array String))
         throw (.uncertain { f with uncertain := true } "lost client reply")
       throw (.command f)
     return reply.stdout
+
+/-- Run prevalidated native items with a shared status. -/
+def execute (c : Connection) (b : Budget) (items : Array (Array String))
+    (effect : Bool) (target : Option String := none) (destination : Option String := none) :
+    TmuxIO ByteArray := do
+  let checked ← TmuxIO.ofExcept (items.mapM (fun item => Native.prepare c.daemon.version item))
+  let argv ← TmuxIO.ofExcept (groupArgs checked)
+  dispatchChecked c b argv effect target destination
+
+/-- Run unreviewed native items after {name}`Native.prepareUnchecked` and {name}`groupArgs`
+encoding, preserving liveness, pinning, generation checks, bounded output and error semantics. -/
+def executeUnchecked (c : Connection) (b : Budget) (items : Array (Array String))
+    (effect : Bool) (target : Option String := none) (destination : Option String := none) :
+    TmuxIO ByteArray := do
+  let checked ← TmuxIO.ofExcept
+    (items.mapM (fun item => Native.prepareUnchecked c.daemon.version item))
+  let argv ← TmuxIO.ofExcept (groupArgs checked)
+  dispatchChecked c b argv effect target destination
 
 /-- Preserve an uncertain effect when successful output fails to decode. -/
 def submit (c : Connection) (b : Budget) (cmd : Command α) (id : Option String := none) :
@@ -414,8 +430,9 @@ private def scope (privateOpts : Option PrivateOptions) (opts : ConnectOptions)
     if let some config := privateOpts then
       endpoint := ⟨dir / "s"⟩
       checkPath endpoint.path
-      let session ← TmuxIO.ofExcept (Command.newSession
-        ⟨config.initialSession, config.width, config.height, config.command⟩)
+      let session ← TmuxIO.ofExcept (Command.newSession {
+        name := config.initialSession, width := config.width, height := config.height,
+        command := config.command })
       let _ ← TmuxIO.ofExcept (Native.prepare client session.words)
       b.check "start daemon"
       let child : IO.Process.Child DaemonIO ← IO.toEIO (fun e => .launch "server" e.toString)
@@ -426,8 +443,9 @@ private def scope (privateOpts : Option PrivateOptions) (opts : ConnectOptions)
       owner := some child.pid
     let c ← connect opts.executable endpoint (dir / "lease") client b owner
     if let some config := privateOpts then
-      let cmd ← TmuxIO.ofExcept (Command.newSession
-        ⟨config.initialSession, config.width, config.height, config.command⟩)
+      let cmd ← TmuxIO.ofExcept (Command.newSession {
+        name := config.initialSession, width := config.width, height := config.height,
+        command := config.command })
       let _ ← submit c b cmd
     exposed.set true
     try f c finally c.closed.set true

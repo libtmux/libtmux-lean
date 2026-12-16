@@ -113,9 +113,42 @@ public def queries : Suite Unit := do
   let linked : AttachedClient := ⟨"tty", 20, some ⟨0⟩⟩
   let observed ← must (Snapshot.ofListings { fixture with clients := #[detached, linked] })
   check ((observed.panes.matching (.clients .some "tt")).size == 1) "client relationship"
+  check ((observed.panes.matching (.textContains .title "ev")).size == 1 &&
+    (observed.panes.matching (.windowId ⟨4⟩)).size == 1 &&
+    (observed.panes.matching (.natAtMost .width 100)).size == 1) "enriched PanePred"
   let parent := observed.sessionFor? detached
   check (!parent.any (·.name != "dev") && !parent.any (·.name == "dev")) "optional absence"
   check ((observed.sessionFor? linked).any (·.name == "dev")) "present relation"
+  let sessPred : SessionPred :=
+    .both (.nameContains "ev") (.negate (.negate (.clients .some "tt")))
+  let sessEnc ← must (Query.sessions sessPred).encode
+  let sessDec ← must (Query.decodeSessions sessEnc)
+  check ((sessDec.evaluate observed).toArray ==
+    (observed.sessions.matchingSessions sessPred).toArray) "session query round trip"
+  check (((Query.sessions sessPred).normalize.evaluate observed).toArray ==
+    ((Query.sessions sessPred).evaluate observed).toArray) "session normalization"
+  let winPred : WindowPred :=
+    .both (.natAtLeast .width 100) (.either (.textContains .name "ool") (.panes .some true))
+  let winEnc ← must (Query.windows winPred).encode
+  let winDec ← must (Query.decodeWindows winEnc)
+  check ((winDec.evaluate observed).toArray ==
+    (observed.windows.matchingWindows winPred).toArray) "window query round trip"
+  let cliPred : ClientPred := .both (.attached true) (.sessionNamePrefix "de")
+  let cliEnc ← must (Query.clients cliPred).encode
+  let cliDec ← must (Query.decodeClients cliEnc)
+  check ((cliDec.evaluate observed).toArray ==
+    (observed.attachedClients.matchingClients cliPred).toArray) "client query round trip"
+  check (Query.decodeSessions cliEnc matches .error (.invalid "$.model: expected session"))
+    "reject mismatched query model"
+  check (Query.decodeSessions
+    "{\"v\":1,\"model\":\"session\",\"pred\":[\"windowId\",\"windowId\",0]}"
+    matches .error (.invalid _)) "reject pane operator in SessionPred"
+  check (Query.decodeWindows
+    "{\"v\":1,\"model\":\"window\",\"pred\":[\"windowId\",\"windowId\",0]}"
+    matches .error (.invalid _)) "reject pane operator in WindowPred"
+  check (Query.decodeClients
+    "{\"v\":1,\"model\":\"client\",\"pred\":[\"links\",\"some\",true]}"
+    matches .error (.invalid _)) "reject window operator in ClientPred"
 
 /-- Count the processes used by a fresh request and verify the origin of its result. -/
 private def fresh (c : Connection) : TmuxIO Nat := do

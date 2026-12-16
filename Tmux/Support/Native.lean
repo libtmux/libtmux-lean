@@ -22,13 +22,20 @@ private structure Spec where
 -- Exclude server/client control and arbitrary nested command syntax at the public boundary.
 /-- List the native commands whose argument boundaries the library understands. -/
 private def specs : List Spec := [
-  ⟨"new-session", "new", "dEP", "cFnsxy"⟩,
-  ⟨"new-window", "neww", "abdP", "cFnt"⟩,
+  ⟨"new-session", "new", "AdDEPX", "ceFfnstxy"⟩,
+  ⟨"new-window", "neww", "abdEkPS", "ceFnt"⟩,
   ⟨"new-pane", "newp", "dOP", "Ft"⟩,
-  ⟨"split-window", "splitw", "bdfhPvZ", "cFlpt"⟩,
+  ⟨"split-window", "splitw", "bdfhIPvZ", "ceFlpt"⟩,
   ⟨"break-pane", "breakp", "abdP", "Fnst"⟩,
+  ⟨"resize-pane", "resizep", "DLMRTUZ", "txy"⟩,
+  ⟨"resize-window", "resizew", "aADLRU", "txy"⟩,
+  ⟨"swap-pane", "swapp", "dDUZ", "st"⟩,
+  ⟨"swap-window", "swapw", "d", "st"⟩,
+  ⟨"respawn-pane", "respawnp", "Ek", "cet"⟩,
+  ⟨"respawn-window", "respawnw", "Ek", "cet"⟩,
   ⟨"select-layout", "selectl", "", "t"⟩,
   ⟨"select-pane", "selectp", "de", "Tt"⟩,
+  ⟨"select-window", "selectw", "lnpT", "t"⟩,
   ⟨"move-pane", "movep", "bdfhv", "lst"⟩,
   ⟨"join-pane", "joinp", "bdfhv", "lst"⟩,
   ⟨"rename-window", "renamew", "", "t"⟩,
@@ -39,13 +46,26 @@ private def specs : List Spec := [
   ⟨"kill-pane", "killp", "", "t"⟩,
   ⟨"unlink-window", "unlinkw", "", "t"⟩,
   ⟨"link-window", "linkw", "abd", "st"⟩,
-  ⟨"send-keys", "send", "Hl", "t"⟩,
+  ⟨"rotate-window", "rotatew", "DUZ", "t"⟩,
+  ⟨"has-session", "has", "", "t"⟩,
+  ⟨"send-keys", "send", "FHKlMRX", "cNt"⟩,
+  ⟨"copy-mode", "", "dekHMqSu", "st"⟩,
+  ⟨"bind-key", "bind", "nr", "NT"⟩,
+  ⟨"unbind-key", "unbind", "anq", "T"⟩,
   ⟨"show-hooks", "", "gpw", "t"⟩,
   ⟨"set-hook", "", "agpRuw", "t"⟩,
   ⟨"show-options", "show", "AgHpqsvw", "t"⟩,
   ⟨"set-option", "set", "agopqsuUw", "t"⟩,
   ⟨"set-window-option", "setw", "agoqu", "t"⟩,
+  ⟨"show-environment", "showenv", "hgs", "t"⟩,
+  ⟨"set-environment", "setenv", "Fhgru", "t"⟩,
   ⟨"capture-pane", "capturep", "CeFJNpPqT", "ESt"⟩,
+  ⟨"clear-history", "clearhist", "H", "t"⟩,
+  ⟨"pipe-pane", "pipep", "IOo", "t"⟩,
+  ⟨"display-popup", "popup", "BCEkN", "bcdhsStTwxye"⟩,
+  ⟨"wait-for", "wait", "ELSUlv", "Fw"⟩,
+  ⟨"switch-client", "switchc", "EFlnprZ", "cOtT"⟩,
+  ⟨"detach-client", "detach", "aP", "Est"⟩,
   ⟨"list-keys", "lsk", "1aN", "FPT"⟩,
   ⟨"list-panes", "lsp", "as", "Fft"⟩,
   ⟨"list-windows", "lsw", "a", "Fft"⟩,
@@ -55,6 +75,8 @@ private def specs : List Spec := [
   ⟨"run-shell", "run", "", "t"⟩,
   ⟨"set-buffer", "setb", "a", "bn"⟩,
   ⟨"paste-buffer", "pasteb", "dpr", "bst"⟩,
+  ⟨"load-buffer", "loadb", "w", "bt"⟩,
+  ⟨"save-buffer", "saveb", "a", "b"⟩,
   ⟨"delete-buffer", "deleteb", "", "b"⟩,
   ⟨"show-buffer", "showb", "", "b"⟩,
   ⟨"list-buffers", "lsb", "", "Ff"⟩,
@@ -63,18 +85,14 @@ private def specs : List Spec := [
 -- Other native commands matter when deciding whether a prefix is unambiguous.
 /-- Account for unexposed native commands when deciding whether a prefix is unique. -/
 private def other : List String := [
-  "attach-session", "bind-key", "choose-buffer", "choose-client", "choose-tree",
-  "clear-history", "clear-prompt-history", "clock-mode", "command-prompt",
-  "confirm-before", "copy-mode", "customize-mode", "detach-client", "display-menu",
-  "display-panes", "display-popup", "find-window", "has-session", "kill-server",
-  "last-pane", "last-window", "list-commands", "load-buffer", "lock-client",
-  "lock-server", "lock-session", "next-layout", "next-window", "pipe-pane",
-  "previous-layout", "previous-window", "refresh-client", "resize-pane", "resize-window",
-  "respawn-pane", "respawn-window", "rotate-window", "save-buffer", "select-window",
-  "send-prefix", "server-access", "set-environment", "show-environment", "show-messages",
-  "show-prompt-history", "show-window-options", "source-file", "start-server",
-  "suspend-client", "swap-pane", "swap-window", "switch-client", "switch-mode",
-  "unbind-key", "wait-for"]
+  "attach-session", "choose-buffer", "choose-client", "choose-tree",
+  "clear-prompt-history", "clock-mode", "command-prompt", "confirm-before",
+  "customize-mode", "display-menu", "display-panes", "find-window", "kill-server",
+  "last-pane", "last-window", "list-commands", "lock-client", "lock-server",
+  "lock-session", "next-layout", "next-window", "previous-layout",
+  "previous-window", "refresh-client", "send-prefix", "server-access",
+  "show-messages", "show-prompt-history", "show-window-options", "source-file",
+  "start-server", "suspend-client", "switch-mode"]
 
 /-- Resolve an exact command, intrinsic alias or unambiguous reviewed prefix. -/
 private def resolve (name : String) : Except Error Spec := do
@@ -171,6 +189,10 @@ private def requireFlags (v : Version) (verb : String) (p : Parts) (literal : Bo
       throw (.unsupported "literal buffer name" (toString v))
     -- tmux accepts zero bytes without creating a buffer or replacing the old contents.
     if p.operands == #[""] then throw (.invalid "empty buffer content")
+  | "load-buffer" =>
+    if v.atLeast (.stable 7) &&
+        p.values.any (fun (flag, value) => flag == 'b' && value.contains '\\') then
+      throw (.unsupported "literal buffer name" (toString v))
   | "select-layout" =>
     let #[arg] := p.operands | throw (.invalid "one explicit layout required")
     layout v arg literal
@@ -188,25 +210,69 @@ private def requireFlags (v : Version) (verb : String) (p : Parts) (literal : Bo
         v.require .paneBorder
   | "break-pane" => avoid v .breakName
   | "split-window" => if p.has 'p' then avoid v .splitPercent
-  | "new-session" | "new-window" =>
+  | "new-session" =>
+    for (flag, arg) in p.values do
+      if flag == 'n' || flag == 's' then name v arg
+  | "new-window" =>
+    if p.has 'E' && !v.atLeast (.stable 8) then
+      throw (.unsupported "new-window -E" (toString v))
     for (flag, arg) in p.values do
       if flag == 'n' || flag == 's' then name v arg
   | "rename-session" | "rename-window" =>
     for arg in p.operands do name v arg
+  | "clear-history" =>
+    if p.has 'H' && !v.atLeast (.stable 4) then
+      throw (.unsupported "clear-history -H" (toString v))
+  | "copy-mode" =>
+    if p.has 'd' && !v.atLeast (.stable 5) then throw (.unsupported "copy-mode -d" (toString v))
+    if p.has 'S' && !v.atLeast (.stable 6) then throw (.unsupported "copy-mode -S" (toString v))
+    if p.has 'k' && !v.atLeast (.stable 8) then throw (.unsupported "copy-mode -k" (toString v))
+  | "respawn-pane" | "respawn-window" =>
+    if p.has 'E' && !v.atLeast (.stable 8) then throw (.unsupported s!"{verb} -E" (toString v))
+  | "display-popup" =>
+    if (p.has 'k' || p.has 'N') && !v.atLeast (.stable 6) then
+      throw (.unsupported "display-popup -k/-N" (toString v))
+  | "wait-for" =>
+    if (p.has 'E' || p.has 'F' || p.has 'l' || p.has 'v' || p.has 'w') &&
+        !v.atLeast (.stable 8) then
+      throw (.unsupported "wait-for options" (toString v))
+  | "switch-client" =>
+    if p.has 'O' && !v.atLeast (.stable 7) then throw (.unsupported "switch-client -O" (toString v))
+  | "send-keys" =>
+    if (p.has 'c' || p.has 'K') && !v.atLeast (.stable 4) then
+      throw (.unsupported "send-keys -c/-K" (toString v))
   | _ => pure ()
+
+/-- Validate non-empty argv, a non-empty non-option verb without control characters,
+and absence of NUL bytes before either reviewed or unchecked dispatch. -/
+private def checkBasic (words : Array String) : Except Error String := do
+  let some verb := words[0]? | throw (.invalid "empty command")
+  if verb.isEmpty then throw (.invalid "empty command verb")
+  if verb.startsWith "-" then throw (.invalid "command verb cannot start with '-'")
+  if verb.toList.any (fun c => c.toNat < 32 || c.toNat == 127) then
+    throw (.invalid "control character in command verb")
+  if words.any (·.contains '\x00') then throw (.invalid "NUL in command argument")
+  return verb
 
 /-- Resolve intrinsic aliases and reviewed flags. Caller-authored shell, FORMAT and
 hook program bodies remain opaque. Only library builders can supply nested conditions. -/
 public def prepare (v : Version) (words : Array String) (literal := false) :
     Except Error (Array String) := do
   v.qualify
-  let some verb := words[0]? | throw (.invalid "empty command")
-  if words.any (·.contains '\x00') then throw (.invalid "NUL in command argument")
+  let verb ← checkBasic words
   let spec ← resolve verb
   if literal && spec.verb == "if-shell" then throw (.invalid "nested conditional")
   let args := words.extract 1 words.size
   let p ← parse spec args
   requireFlags v spec.verb p literal
   return #[spec.verb] ++ args
+
+/-- Validate daemon qualification and basic argv boundaries (non-empty command, non-empty
+non-option verb without control characters, and no NUL bytes) without checking command
+allowlists or feature guards. -/
+public def prepareUnchecked (v : Version) (words : Array String) : Except Error (Array String) := do
+  v.qualify
+  let _ ← checkBasic words
+  return words
 
 end Tmux.Internal.Native

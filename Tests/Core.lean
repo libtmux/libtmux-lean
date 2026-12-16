@@ -137,8 +137,83 @@ public def core : Suite Unit := do
     check (!(Protocol.argument arg.toUTF8).isOk) s!"bad argument {repr arg}"
   for cmd in [#[], #[""], #["s"], #["set-"], #["-C", "attach-session"],
       #["source-file", "/dev/null"], #["lsp", "-F"], #["lsp", "-z"],
-      #["if", "-F", "1", "select-layout"], #["select-layout", "not a layout"]] do
-    check (!(Internal.Native.prepare (.stable 8) cmd true).isOk) "unreviewed raw command"
+      #["if", "-F", "1", "select-layout"], #["select-layout", "not a layout"],
+      #["list-commands"], #["show-messages"]] do
+    check (Internal.Native.prepare (.stable 8) cmd true matches .error (.invalid _))
+      "unreviewed raw command"
+  check (Internal.Native.prepare .minimum #["clear-history", "-H"] true matches
+    .error (.unsupported ..)) "clear-history -H gated before 3.4"
+  check (Internal.Native.prepare (.stable 7) #["respawn-pane", "-E"] true matches
+    .error (.unsupported ..)) "respawn-pane -E gated before 3.8"
+  check (Internal.Native.prepare (.stable 7) #["wait-for", "-F", "x", "ch"] true matches
+    .error (.unsupported ..)) "wait-for -F gated before 3.8"
+  check (Internal.Native.prepare .minimum #["send-keys", "-c", "tty", "a"] true matches
+    .error (.unsupported ..)) "send-keys -c gated before 3.4"
+  check (Internal.Native.prepare .minimum #["send-keys", "-N", "2", "-R", "a"] true).isOk
+    "send-keys -N/-R reviewed on 3.3a"
+  check (Internal.Native.prepare .minimum #["resize-pane", "-D", "-t", "%0", "2"] true).isOk
+    "resize-pane reviewed on 3.3a"
+  for cmd in [#["list-commands"], #["source-file", "/dev/null"], #["show-messages"],
+      #["lsp", "-z"], #["if", "-F", "1", "select-layout"], #["display-message", "end;"]] do
+    let prepared ← must (Internal.Native.prepareUnchecked (.stable 8) cmd)
+    check (prepared == cmd) "unchecked prepare preserves words"
+    check (Command.argv prepared).isOk "unchecked argv encoding"
+  let escaped ← must (Internal.groupArgs #[← must (Internal.Native.prepareUnchecked (.stable 8)
+    #["display-message", "end;"])])
+  check (escaped == #["display-message", "end\\;"]) "unchecked trailing semicolon escaped"
+  for bad in [#[], #[""], #["", "-t", "$0"], #["-C", "attach-session"],
+      #["-S", "/tmp/other", "list-commands"], #["list-commands\n"],
+      #["list-commands\x00"], #["list-commands", "a\x00b"]] do
+    check (Internal.Native.prepareUnchecked (.stable 8) bad matches .error (.invalid _))
+      "unchecked rejects invalid argv"
+  check (Internal.Native.prepareUnchecked ⟨3, 7, .rc (some 1)⟩ #["list-commands"] matches
+    .error (.unsupportedVersion _)) "unchecked rejects prerelease version"
+  check ((Key.named "C-x").token == "C-x" && (Key.f12).token == "F12" &&
+    (← must (Key.withCtrl .left)).token == "C-Left" &&
+    (← must (Key.withAlt .enter)).token == "M-Enter" &&
+    (← must (Key.withShift .tab)).token == "S-Tab" &&
+    (Key.withCtrl .ctrlC).toOption.isNone &&
+    (Key.checked "bad key").toOption.isNone) "open Key tokens and modifiers"
+  let semiKeys ← must (Command.sendKeys ⟨0⟩ #[Key.named ";"])
+  check ((← must (Internal.groupArgs #[semiKeys.words])).back? == some "\\;")
+    "Key.named semicolon escaped"
+  check ((Hook.named "pane-exited").token == "pane-exited" &&
+    (Hook.checked "bad[0]").toOption.isNone &&
+    (Hook.checked "-g").toOption.isNone) "open Hook names"
+  check (OptionKey.historyLimit.token == "history-limit" &&
+    (OptionKey.user "custom").token == "@custom" &&
+    (OptionKey.user "my.opt").token == "@my.opt" &&
+    (OptionKey.checked "@").toOption.isNone &&
+    (OptionKey.checked "a@b").toOption.isNone &&
+    (OptionKey.checked "-g").toOption.isNone) "open OptionKey names"
+  let customSchema : Format.Schema .panes (String × Nat) :=
+    Prod.mk <$> Format.stringField (.ofString "@tag") <*> Format.natField (.ofString "pane_pid")
+  check (customSchema.render == "#{n:@tag}:#{@tag},#{n:pane_pid}:#{pane_pid},")
+    "open counted FORMAT rendering"
+  check ((customSchema.decode "2:ok,3:123,\n".toUTF8).toOption == some #[("ok", 123)])
+    "open counted FORMAT decoding"
+  let rawBytes := ByteArray.mk #[255, 128]
+  check (((Format.bytesField (k := .panes) (.ofString "@raw")).decode
+    ("2:".toUTF8 ++ rawBytes ++ ",\n".toUTF8)).toOption == some #[rawBytes])
+    "open bytesField preserves non-UTF8"
+  check (((Format.boolField (k := .panes) (.ofString "pane_dead")).decode
+    "1:1,\n".toUTF8).toOption == some #[true]) "open boolField"
+  check ((Format.FieldName.checked "bad{name").toOption.isNone &&
+    (Format.FieldName.checked "a:b").toOption.isNone &&
+    (Format.FieldName.checked "-x").toOption.isNone &&
+    (Format.FieldName.checked "@").toOption.isNone) "invalid Format FieldName rejected"
+  check (Internal.Native.prepare (.stable 7) #["load-buffer", "-b", "a\\b", "/tmp/x"] true
+    matches .error (.unsupported ..)) "load-buffer backslash guard on 3.7+"
+  check (Command.respawnPane ⟨0⟩ { directory := some "" }).toOption.isNone "empty respawn dir"
+  check (Command.pipePane ⟨0⟩ (some "")).toOption.isNone "empty pipe command"
+  check ((Command.clearHistory ⟨0⟩).words == #["clear-history", "-t", "%0"]) "clearHistory cmd"
+  check ((Command.resizePane ⟨0⟩ .up (.ofNat 3)).words == #["resize-pane", "-t", "%0", "-U", "3"])
+    "resizePane cmd"
+  let envSession ← must (Command.newSession { name := "env", env := #[("FOO", "bar")] })
+  check (envSession.words.contains "-e" && envSession.words.contains "FOO=bar")
+    "session -e environment encoding"
+  check (Command.newSession { name := "env", env := #[("A=B", "1")] }).toOption.isNone
+    "invalid env key rejected"
   let lower ← must (Internal.Native.prepare .minimum #["pasteb", "-db", "exact"] true)
   check (lower[0]? == some "paste-buffer") "named paste-and-delete on 3.3a"
   let progress ← must (Command.splitPane ⟨0⟩ { size := .percent (Percent.ofNat 40) })

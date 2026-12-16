@@ -65,3 +65,43 @@ but is expected to have type
 -/
 #guard_msgs in
 example : TmuxIO Unit := do IO.println "x"
+
+/--
+error: could not synthesize default value for parameter '_valid' using tactics
+---
+error: Tactic `decide` proved that the proposition
+  Format.FieldName.valid "bad{field" = true
+is false
+-/
+#guard_msgs in
+example : Format.FieldName := .ofString "bad{field"
+
+/--
+error: could not synthesize default value for parameter '_valid' using tactics
+---
+error: Tactic `decide` proved that the proposition
+  Key.validToken "bad key" = true
+is false
+-/
+#guard_msgs in
+example : Key := .named "bad key"
+
+/--
+error: could not synthesize default value for parameter '_valid' using tactics
+---
+error: Tactic `decide` proved that the proposition
+  HookName.valid "bad[0]" = true
+is false
+-/
+#guard_msgs in
+example : Hook := .named "bad[0]"
+
+/--
+error: could not synthesize default value for parameter '_valid' using tactics
+---
+error: Tactic `decide` proved that the proposition
+  OptionName.valid "@" = true
+is false
+-/
+#guard_msgs in
+example : OptionKey := .named "@"

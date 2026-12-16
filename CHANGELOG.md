@@ -4,6 +4,21 @@
 
 ### What's new
 
+#### Expand native command coverage, open schemas and entity queries
+
+Promote 22 tmux commands (`resize-pane`, `resize-window`, `swap-pane`,
+`swap-window`, `respawn-pane`, `respawn-window`, `select-window`,
+`set-environment`, `show-environment`, `pipe-pane`, `clear-history`,
+`wait-for`, `copy-mode`, `display-popup`, `bind-key`, `unbind-key`,
+`load-buffer`, `save-buffer`, `has-session`, `rotate-window`,
+`switch-client`, `detach-client`) and `-e`/`-a`/`-X`/`-R`/`-N` flags
+into reviewed support with `Connection.rawUnchecked` as an explicit
+unchecked escape hatch, typed wrappers (`waitFor`, `PaneStep`
+additions, session/window/buffer/env/key ops), open validated `Key`,
+`Hook`, `OptionKey` and counted `Format` schemas (`FieldName`) and
+typed `Query.sessions`/`windows`/`clients` requests with proofs. See the
+[command guide](docs/commands.md) and [query guide](docs/queries.md). (#36)
+
 #### Resolve selections directly and index snapshot lookups
 
 Call `oneSessionRef`, `oneWindowRef`, `onePaneRef` or `oneLinkRef` to

@@ -1,8 +1,8 @@
 # Choose a supported tmux operation
 
-The [Lean package](../lakefile.toml) targets Linux and stable tmux
-**3.3a or newer**. A newer executable can reach an older daemon. Check
-the [daemon's supported features](../Tmux/Support.lean) before selecting
+The [Lean package](../lakefile.toml) targets Unix (`Linux` and `macOS`) and
+stable tmux **3.3a or newer**. A newer executable can reach an older daemon.
+Check the [daemon's supported features](../Tmux/Support.lean) before selecting
 a command. For the exact releases tested, see
 [the matrix](#qualify-the-library).
 
@@ -15,10 +15,11 @@ development builds and release candidates fail
 [qualification](../Tmux/Support/Versions.lean).
 
 To borrow a running daemon, supply an explicit socket to `withConnection`.
-The library checks for a socket and makes a hard link in its temporary
-directory. This requires the same filesystem and permission to link the
-socket. A missing path yields `Error.absent`. A symlink or a failed hard
-link stops setup. The borrower never starts a missing server.
+The library checks for a socket and hard-links it into a `0700` sibling pin
+directory beside the socket (falling back to the scope directory, or direct
+probing under `PinPolicy.fallbackDirect` when hard linking fails). A missing
+path yields `Error.absent`, and a symlink always raises `Error.invalid`.
+The borrower never starts a missing server.
 
 The non-starting client uses a deliberately unknown command through
 `run-shell -C`. The library checks a per-request marker, version, PID and
@@ -87,10 +88,11 @@ cannot satisfy a wait. The library leaves the owner's hooks intact.
 
 ## Qualify the library
 
-[CI](../.github/workflows/ci.yml) checks the package without tmux. Its two
-live jobs on Ubuntu 24.04 x64 cover the oldest supported release, 3.3a,
-and the newest pinned release, 3.8a. Each verifies the executable and the
-daemon and installs the proposed revision in a new Lake project.
+[CI](../.github/workflows/ci.yml) gates Ubuntu 24.04 on Lean `4.36.0` without
+tmux, and its live jobs cover 3.3a and 3.8a. The package, `IO.Process`
+handling, offline and live suites, proofs and axiom checks have also been
+verified locally on Lean `4.37.0`. Each live job verifies the executable and
+the daemon and installs the proposed revision in a new Lake project.
 
 Use the [release runner](../scripts/README.md#reproduce-one-release-job)
 for the other [pinned releases](../scripts/tmux-versions.txt). When a

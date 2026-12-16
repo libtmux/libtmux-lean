@@ -249,5 +249,19 @@ public def core : Suite Unit := do
   check (emptyRows.isEmpty && emptyRest == "tail".toUTF8) "decodeUntil empty section"
   check ((Protocol.decodeUntil #["id"] sentinel "no-boundary".toUTF8).isOk == false)
     "decodeUntil rejects missing sentinel"
+  let req : ConnectOptions := { endpoint := ⟨"/tmp/s"⟩ }
+  let direct : ConnectOptions := { req with pinPolicy := .fallbackDirect }
+  check (req.pinPolicy == .require && direct.pinPolicy == .fallbackDirect &&
+    req.pinPolicy != direct.pinPolicy) "PinPolicy variants"
+  let limit := if System.Platform.isOSX then 104 else 108
+  let fits := "/" ++ String.ofList (List.replicate (limit - 2) 'x')
+  let almostRes ← (withConnection {
+    endpoint := ⟨fits⟩, executable := "missing-tmux" } fun _ => pure ()).toBaseIO
+  check (almostRes matches .error (.launch "-V" _))
+    "socket path just below platform max reaches executable check"
+  let tooLong := "/" ++ String.ofList (List.replicate (limit - 1) 'x')
+  let maxRes ← (withConnection {
+    endpoint := ⟨tooLong⟩, executable := "missing-tmux" } fun _ => pure ()).toBaseIO
+  check (maxRes matches .error (.invalid _)) "socket path limit enforces platform max"
 
 end Tests

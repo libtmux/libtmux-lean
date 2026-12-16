@@ -202,28 +202,32 @@ private def drain (handle : IO.FS.Handle) (limit : Nat) (excess : IO.Ref Bool)
 abbrev Pipes : IO.Process.StdioConfig :=
   { stdin := .null, stdout := .piped, stderr := .piped }
 
+/-- Signal {lit}`done` and wake {lit}`waitGate` inside the worker task before it completes. -/
+private def spawnTracked (done : IO.Ref Bool) (waitGate : Gate) (action : IO α) :
+    BaseIO (Task (Except IO.Error α)) :=
+  IO.asTask (try action finally done.set true; waitGate.broadcast) .dedicated
+
 /-- Collect both reader results and the direct child's exit within the cleanup deadline. -/
 private def harvest (child : IO.Process.Child Pipes) (out err : Task (Except IO.Error ByteArray))
-    (waitGate : Gate) (untilMs : Nat)
+    (outDone errDone exitDone : IO.Ref Bool) (waitGate : Gate) (untilMs : Nat)
     (existingExit : Option (Task (Except IO.Error UInt32)) := none) : TmuxIO Output := do
   let exitTask ← IO.mkRef existingExit
   let ready : BaseIO Bool := do
-    if !((← IO.hasFinished out) && (← IO.hasFinished err)) then return false
+    if !((← outDone.get) && (← errDone.get)) then return false
     match ← exitTask.get with
     | none => return true
-    | some t => IO.hasFinished t
+    | some _ => return (← exitDone.get)
   repeat
-    if (← IO.hasFinished out) && (← IO.hasFinished err) then
+    if (← outDone.get) && (← errDone.get) then
       match ← exitTask.get with
       | some t =>
-        if ← IO.hasFinished t then
+        if ← exitDone.get then
           let status ← TmuxIO.ofIO (IO.ofExcept t.get)
           return ⟨status, ← TmuxIO.ofIO (IO.ofExcept out.get), ← TmuxIO.ofIO (IO.ofExcept err.get)⟩
       | none =>
         if let some status ← TmuxIO.ofIO child.tryWait then
           return ⟨status, ← TmuxIO.ofIO (IO.ofExcept out.get), ← TmuxIO.ofIO (IO.ofExcept err.get)⟩
-        let t ← IO.asTask child.wait .dedicated
-        let _ ← BaseIO.chainTask t (fun _ => waitGate.broadcast)
+        let t ← spawnTracked exitDone waitGate child.wait
         exitTask.set (some t)
         continue
     if (← IO.monoMsNow) ≥ untilMs then
@@ -242,18 +246,19 @@ def run (exe : String) (args : Array String) (verb : String) (b : Budget)
     (IO.Process.spawn { Pipes with cmd := exe, args, setsid := true, env := isolatedEnv })
   let excess ← IO.mkRef false
   let waitGate ← Gate.new
-  let out ← IO.asTask (drain child.stdout b.stdoutLimit excess waitGate) .dedicated
-  let err ← IO.asTask (drain child.stderr b.stderrLimit excess waitGate) .dedicated
-  let _ ← BaseIO.chainTask out (fun _ => waitGate.broadcast)
-  let _ ← BaseIO.chainTask err (fun _ => waitGate.broadcast)
+  let outDone ← IO.mkRef false
+  let errDone ← IO.mkRef false
+  let exitDone ← IO.mkRef false
+  let out ← spawnTracked outDone waitGate (drain child.stdout b.stdoutLimit excess waitGate)
+  let err ← spawnTracked errDone waitGate (drain child.stderr b.stderrLimit excess waitGate)
   let f : Failure := { command := verb, stage, uncertain := effect }
   let exitTask ← IO.mkRef (none : Option (Task (Except IO.Error UInt32)))
   let ready : BaseIO Bool := do
     if ← excess.get then return true
-    if (← IO.hasFinished out) && (← IO.hasFinished err) then
+    if (← outDone.get) && (← errDone.get) then
       match ← exitTask.get with
       | none => return true
-      | some t => return (← IO.hasFinished t)
+      | some _ => return (← exitDone.get)
     return false
   repeat
     let stop ← b.interruption f
@@ -262,11 +267,11 @@ def run (exe : String) (args : Array String) (verb : String) (b : Budget)
       let cause := stop.getD (.overflow f)
       let currentExit ← exitTask.get
       let killed ← match currentExit with
-        | some t =>
-          if ← IO.hasFinished t then pure (Except.ok ()) else child.kill.toBaseIO
+        | some _ =>
+          if ← exitDone.get then pure (Except.ok ()) else child.kill.toBaseIO
         | none => child.kill.toBaseIO
-      let result ←
-        (harvest child out err waitGate ((← IO.monoMsNow) + 1500) currentExit).toBaseIO
+      let result ← (harvest child out err outDone errDone exitDone waitGate
+        ((← IO.monoMsNow) + 1500) currentExit).toBaseIO
       match result with
       | .error cleanup =>
         let issues := if killed.isOk then #[] else #["failed to signal client group"]
@@ -277,17 +282,16 @@ def run (exe : String) (args : Array String) (verb : String) (b : Budget)
         | .deadline _ => throw (.deadline info)
         | .cancelled _ => throw (.cancelled info)
         | _ => throw (.overflow info)
-    if (← IO.hasFinished out) && (← IO.hasFinished err) then
+    if (← outDone.get) && (← errDone.get) then
       let doneStatus ← match ← exitTask.get with
         | some t =>
-          if ← IO.hasFinished t then pure (some (← TmuxIO.ofIO (IO.ofExcept t.get)))
+          if ← exitDone.get then pure (some (← TmuxIO.ofIO (IO.ofExcept t.get)))
           else pure none
         | none =>
           match ← TmuxIO.ofIO child.tryWait with
           | some s => pure (some s)
           | none =>
-            let t ← IO.asTask child.wait .dedicated
-            let _ ← BaseIO.chainTask t (fun _ => waitGate.broadcast)
+            let t ← spawnTracked exitDone waitGate child.wait
             exitTask.set (some t)
             pure none
       if let some status := doneStatus then

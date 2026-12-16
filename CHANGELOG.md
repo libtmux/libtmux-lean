@@ -4,6 +4,17 @@
 
 ### What's new
 
+#### Improve Unix portability, sibling pinning and Lean 4.37 compatibility
+
+Resolve `kill` from `PATH` instead of hardcoding `/bin/kill`, replace the
+`/usr/bin/test` subprocess in socket pinning cleanup with pure-Lean
+`symlinkMetadata` checks, parameterize Unix socket path limits via
+`System.Platform.isOSX`, and add `PinPolicy` (`require | fallbackDirect`)
+plus private sibling pin directories (`.lt-<tag>/l`) for borrowed cross-mount
+sockets (`EXDEV`). Verify offline tests, live tests, `IO.Process` handling
+and axiom checks on Lean `4.37.0` alongside the `4.36.0` pin. See
+[compatibility](docs/compatibility.md) and [control](docs/control.md). (#42)
+
 #### Eliminate polling loops and add typed control mode with 3.3a support
 
 Replace `IO.sleep` polling and per-write control threads with race-free

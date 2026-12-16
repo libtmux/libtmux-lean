@@ -28,15 +28,41 @@ def windowLayout (c : Connection) (window : WindowRef) (options : RequestOptions
     TmuxIO Layout := do
   readLayout c window (← budget options)
 
+end Tmux.Connection
+
+namespace Tmux.Internal
+
 /--
 Compare assignments by native index in version 2 and by traversal order in the legacy format.
 -/
-private def identityOrder (l : Layout) : Array (PaneId × Nat) :=
+def identityOrder (l : Layout) : Array (PaneId × Nat) :=
   let entries := l.panes.map fun p =>
     match p.metadata with
     | .legacy => (p.id, 0)
     | .json index .. => (p.id, index)
   if l.encoding == .legacy then entries else entries.qsort (·.2 < ·.2)
+
+/-- Check version and encoding eligibility of a desired layout before reading current state. -/
+def validateApplyDesired (version : Version) (desired : Layout) : Except Error Unit := do
+  version.qualify
+  if desired.encoding == .json then version.require .jsonLayout
+  if desired.encoding == .legacy && !desired.floating.isEmpty then
+    throw (.unsupported "restore legacy floating layout" (toString version))
+
+/-- Verify the live window population and encoding match the desired layout before restoring. -/
+def validateApplyCurrent (version : Version) (window : WindowId)
+    (current desired : Layout) : Except Error Unit := do
+  if current.encoding != desired.encoding then
+    throw (.invalid "expected the daemon's native layout encoding")
+  if current.encoding == .legacy && !current.floating.isEmpty then
+    throw (.unsupported "restore over legacy floating panes" (toString version))
+  unless identityOrder current == identityOrder desired do
+    throw (.stale s!"pane assignment for {window}")
+
+end Tmux.Internal
+
+namespace Tmux.Connection
+open Internal
 
 /-- Apply a validated layout to the same window population. tmux assigns leaves by
 position or index and can ignore the embedded ID. Require a fresh match first. Legacy
@@ -46,17 +72,9 @@ def applyLayout (c : Connection) (window : WindowRef) (desired : Layout)
   let b ← budget options
   checkRef c window
   let version := c.daemon.version
-  TmuxIO.ofExcept version.qualify
-  if desired.encoding == .json then TmuxIO.ofExcept (version.require .jsonLayout)
-  if desired.encoding == .legacy && !desired.floating.isEmpty then
-    throw (.unsupported "restore legacy floating layout" (toString version))
+  TmuxIO.ofExcept (validateApplyDesired version desired)
   let current ← readLayout c window b
-  if current.encoding != desired.encoding then
-    throw (.invalid "expected the daemon's native layout encoding")
-  if current.encoding == .legacy && !current.floating.isEmpty then
-    throw (.unsupported "restore over legacy floating panes" (toString version))
-  unless identityOrder current == identityOrder desired do
-    throw (.stale s!"pane assignment for {window.id}")
+  TmuxIO.ofExcept (validateApplyCurrent version window.id current desired)
   let _ ← execute c b #[#["select-layout", "-t", window.id.render, desired.source]] true
     (some window.id.render)
 

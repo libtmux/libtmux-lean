@@ -170,22 +170,45 @@ public def core : Suite Unit := do
     .error (.unsupportedVersion _)) "unchecked rejects prerelease version"
   check ((Key.named "C-x").token == "C-x" && (Key.f12).token == "F12" &&
     (← must (Key.withCtrl .left)).token == "C-Left" &&
+    (← must (Key.withAlt .enter)).token == "M-Enter" &&
+    (← must (Key.withShift .tab)).token == "S-Tab" &&
     (Key.withCtrl .ctrlC).toOption.isNone &&
     (Key.checked "bad key").toOption.isNone) "open Key tokens and modifiers"
+  let semiKeys ← must (Command.sendKeys ⟨0⟩ #[Key.named ";"])
+  check ((← must (Internal.groupArgs #[semiKeys.words])).back? == some "\\;")
+    "Key.named semicolon escaped"
   check ((Hook.named "pane-exited").token == "pane-exited" &&
-    (Hook.checked "bad[0]").toOption.isNone) "open Hook names"
+    (Hook.checked "bad[0]").toOption.isNone &&
+    (Hook.checked "-g").toOption.isNone) "open Hook names"
   check (OptionKey.historyLimit.token == "history-limit" &&
     (OptionKey.user "custom").token == "@custom" &&
-    (OptionKey.checked "@").toOption.isNone) "open OptionKey names"
+    (OptionKey.user "my.opt").token == "@my.opt" &&
+    (OptionKey.checked "@").toOption.isNone &&
+    (OptionKey.checked "a@b").toOption.isNone &&
+    (OptionKey.checked "-g").toOption.isNone) "open OptionKey names"
   let customSchema : Format.Schema .panes (String × Nat) :=
     Prod.mk <$> Format.stringField (.ofString "@tag") <*> Format.natField (.ofString "pane_pid")
   check (customSchema.render == "#{n:@tag}:#{@tag},#{n:pane_pid}:#{pane_pid},")
     "open counted FORMAT rendering"
   check ((customSchema.decode "2:ok,3:123,\n".toUTF8).toOption == some #[("ok", 123)])
     "open counted FORMAT decoding"
+  let rawBytes := ByteArray.mk #[255, 128]
+  check (((Format.bytesField (k := .panes) (.ofString "@raw")).decode
+    ("2:".toUTF8 ++ rawBytes ++ ",\n".toUTF8)).toOption == some #[rawBytes])
+    "open bytesField preserves non-UTF8"
+  check (((Format.boolField (k := .panes) (.ofString "pane_dead")).decode
+    "1:1,\n".toUTF8).toOption == some #[true]) "open boolField"
   check ((Format.FieldName.checked "bad{name").toOption.isNone &&
     (Format.FieldName.checked "a:b").toOption.isNone &&
+    (Format.FieldName.checked "-x").toOption.isNone &&
     (Format.FieldName.checked "@").toOption.isNone) "invalid Format FieldName rejected"
+  check (Internal.Native.prepare (.stable 7) #["load-buffer", "-b", "a\\b", "/tmp/x"] true
+    matches .error (.unsupported ..)) "load-buffer backslash guard on 3.7+"
+  check (Command.respawnPane ⟨0⟩ { directory := some "" }).toOption.isNone "empty respawn dir"
+  check (Command.pipePane ⟨0⟩ (some "")).toOption.isNone "empty pipe command"
+  check ((Command.clearHistory ⟨0⟩).words == #["clear-history", "-t", "%0"]) "clearHistory cmd"
+  check ((Command.resizePane ⟨0⟩ .up (.ofNat 3)).words == #["resize-pane", "-t", "%0", "-U", "3"])
+    "resizePane cmd"
   let envSession ← must (Command.newSession { name := "env", env := #[("FOO", "bar")] })
   check (envSession.words.contains "-e" && envSession.words.contains "FOO=bar")
     "session -e environment encoding"

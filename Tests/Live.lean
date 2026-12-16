@@ -116,11 +116,21 @@ private def inspect (c : Connection) (expected : String) : TmuxIO (Connection ×
   expect (sessionRows.size == 1) "Query.sessions mismatch"
   let windowRows ← (Query.windows (.natAtLeast .width 10)).fetch c
   expect (windowRows.size == 1) "Query.windows mismatch"
+  let winRef ← c.oneWindowRef windowRows
   c.clearHistory target
   let paired ← c.splitPane target { command := owned.command }
   c.resizePane paired .left (.ofNat 4)
   c.swapPane target paired
-  c.rotateWindow (← c.oneWindowRef windowRows)
+  c.rotateWindow winRef
+  c.selectWindow winRef
+  c.pipePane target none
+  c.sendKeys target #[Key.named "Space", ← TmuxIO.ofExcept (Key.withCtrl .left)]
+  c.bindKey "w2-test-table" .f5 #["display-message", "ok"] false (some "w2 test note")
+  c.unbindKey "w2-test-table" .f5
+  c.setHook .global (.named "after-display-message") "display-message -p ok"
+  let hooks ← c.getHooks .global (.named "after-display-message")
+  expect (hooks.any fun hs => hs.size == 1) "hook round trip missing entry"
+  c.unsetHook .global (.named "after-display-message")
   c.killPane paired
   let seen ← c.waitFor (fun conn => do
     let snaps ← conn.project Format.paneTitle

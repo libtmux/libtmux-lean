@@ -140,6 +140,15 @@ public def queries : Suite Unit := do
     (observed.attachedClients.matchingClients cliPred).toArray) "client query round trip"
   check (Query.decodeSessions cliEnc matches .error (.invalid "$.model: expected session"))
     "reject mismatched query model"
+  check (Query.decodeSessions
+    "{\"v\":1,\"model\":\"session\",\"pred\":[\"windowId\",\"windowId\",0]}"
+    matches .error (.invalid _)) "reject pane operator in SessionPred"
+  check (Query.decodeWindows
+    "{\"v\":1,\"model\":\"window\",\"pred\":[\"windowId\",\"windowId\",0]}"
+    matches .error (.invalid _)) "reject pane operator in WindowPred"
+  check (Query.decodeClients
+    "{\"v\":1,\"model\":\"client\",\"pred\":[\"links\",\"some\",true]}"
+    matches .error (.invalid _)) "reject window operator in ClientPred"
 
 /-- Count the processes used by a fresh request and verify the origin of its result. -/
 private def fresh (c : Connection) : TmuxIO Nat := do

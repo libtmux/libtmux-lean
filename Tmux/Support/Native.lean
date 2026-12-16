@@ -189,6 +189,10 @@ private def requireFlags (v : Version) (verb : String) (p : Parts) (literal : Bo
       throw (.unsupported "literal buffer name" (toString v))
     -- tmux accepts zero bytes without creating a buffer or replacing the old contents.
     if p.operands == #[""] then throw (.invalid "empty buffer content")
+  | "load-buffer" =>
+    if v.atLeast (.stable 7) &&
+        p.values.any (fun (flag, value) => flag == 'b' && value.contains '\\') then
+      throw (.unsupported "literal buffer name" (toString v))
   | "select-layout" =>
     let #[arg] := p.operands | throw (.invalid "one explicit layout required")
     layout v arg literal

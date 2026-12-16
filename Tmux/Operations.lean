@@ -401,13 +401,15 @@ def showEnvironment (c : Connection) (session : Option SessionRef := none)
     if line.startsWith "-" then
       out := out.push ((line.drop 1).toString, none)
     else
-      let parts := line.splitOn "="
-      match parts with
-      | k :: rest => out := out.push (k, some (String.intercalate "=" rest))
-      | [] => throw (.protocol "malformed environment line")
+      match line.splitOn "=" with
+      | k :: v :: rest =>
+        if k.isEmpty then throw (.protocol "malformed environment line")
+        out := out.push (k, some (String.intercalate "=" (v :: rest)))
+      | _ => throw (.protocol "malformed environment line")
   return out
 
-/-- Bind one key in {lit}`table` to a native command vector ({lit}`bind-key`). -/
+/-- Bind one key in {lit}`table` to a native command vector ({lit}`bind-key`).
+The bound command words are re-parsed by tmux when the binding fires. -/
 def bindKey (c : Connection) (table : String) (key : Key) (command : Array String)
     (repeatKey := false) (note : Option String := none) (options : RequestOptions := {}) :
     TmuxIO Unit := do

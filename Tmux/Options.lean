@@ -38,13 +38,14 @@ structure HookName where
   name : String
 deriving DecidableEq, Repr
 
-/-- True for valid bare hook event name characters. -/
+/-- True for valid bare hook event name characters without a leading dash. -/
 @[expose] def HookName.valid (s : String) : Bool :=
-  match s.toList with
-  | [] => false
-  | cs => cs.all fun c =>
+  let ok (c : Char) : Bool :=
     let n := c.toNat
     (48 ≤ n && n ≤ 57) || (65 ≤ n && n ≤ 90) || (97 ≤ n && n ≤ 122) || n == 45 || n == 95
+  match s.toList with
+  | [] => false
+  | c :: rest => c != '-' && ok c && rest.all ok
 
 /-- A named event. The program installed for it is explicit tmux syntax. -/
 inductive Hook where
@@ -90,15 +91,23 @@ structure OptionName where
   value : String
 deriving DecidableEq, Repr
 
+/-- True when characters form a valid option identifier body without leading dash. -/
+@[expose] def OptionName.validBody : List Char → Bool
+  | [] => false
+  | c :: rest =>
+    let ok (ch : Char) : Bool :=
+      let n := ch.toNat
+      (48 ≤ n && n ≤ 57) || (65 ≤ n && n ≤ 90) || (97 ≤ n && n ≤ 122) ||
+        n == 45 || n == 95 || n == 46
+    c != '-' && ok c && rest.all ok
+
 /-- True when {lit}`name` matches tmux's valid native or {lit}`@user` option spelling. -/
 @[expose] def OptionName.valid (name : String) : Bool :=
   match name.toList with
   | [] => false
   | ['@'] => false
-  | cs => cs.all fun c =>
-    let n := c.toNat
-    (48 ≤ n && n ≤ 57) || (65 ≤ n && n ≤ 90) || (97 ≤ n && n ≤ 122) ||
-      n == 64 || n == 45 || n == 95 || n == 46
+  | '@' :: rest => OptionName.validBody rest
+  | cs => OptionName.validBody cs
 
 /-- Construct a statically verified custom {name}`OptionName`. -/
 def OptionName.ofString (s : String) (_valid : OptionName.valid s = true := by decide) :
@@ -176,7 +185,7 @@ def OptionKey.named (s : String) (_valid : OptionName.valid s = true := by decid
 
 /-- Construct a typed user option ({lit}`@name`) after ensuring a valid non-empty suffix. -/
 def OptionKey.user (suffix : String)
-    (_valid : HookName.valid suffix = true := by decide) : OptionKey :=
+    (_valid : OptionName.validBody suffix.toList = true := by decide) : OptionKey :=
   .custom ⟨"@" ++ suffix⟩
 
 /-- Validate a custom or user option name at runtime. -/
@@ -326,14 +335,14 @@ def unsetHook (c : Connection) (scope : HookScope) (hook : Hook) (index : Option
     (options : RequestOptions := {}) : TmuxIO Unit := do
   let b ← budget options
   let (flags, id) ← hookLocation c scope
-  let _ ← execute c b #[#["set-hook", "-u"] ++ flags ++ #[hookName hook index]] true id
+  let _ ← execute c b #[#["set-hook", "-u"] ++ flags ++ #["--", hookName hook index]] true id
 
 /-- Read the selected hook array. An absent local override and an empty override differ. -/
 def getHooks (c : Connection) (scope : HookScope) (hook : Hook)
     (options : RequestOptions := {}) : TmuxIO (Option (Array HookEntry)) := do
   let b ← budget options
   let (flags, id) ← hookLocation c scope
-  let bytes ← execute c b #[#["show-hooks"] ++ flags ++ #[hook.token]] false id
+  let bytes ← execute c b #[#["show-hooks"] ++ flags ++ #["--", hook.token]] false id
   TmuxIO.ofExcept (parseHooks hook bytes)
 
 /-- Trigger the effective hook for a particular session, including native inheritance. -/
@@ -342,7 +351,7 @@ def invokeHook (c : Connection) (session : SessionRef) (hook : Hook)
   let b ← budget options
   checkRef c session
   let id := session.id.render
-  let _ ← execute c b #[#["set-hook", "-R", "-t", id, hook.token]] true (some id)
+  let _ ← execute c b #[#["set-hook", "-R", "-t", id, "--", hook.token]] true (some id)
 
 end Connection
 end Tmux

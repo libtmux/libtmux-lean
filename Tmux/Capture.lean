@@ -147,8 +147,9 @@ def waitForText (c : Connection) (pane : PaneRef) (needle : String)
     IO.sleep 10
   throw (.protocol "wait ended without a result")
 
-/-- Poll a caller predicate with one monotonic deadline and cancellation check per attempt.
-Return {name}`Option.some` with a value to stop, or {name}`Option.none` to keep polling. -/
+/-- Poll a caller predicate with one monotonic outer deadline and cancellation check per attempt.
+Return {name}`Option.some` with a value to stop, or {name}`Option.none` to keep polling.
+The {lit}`probe` callback manages its own per-attempt {name}`RequestOptions`. -/
 def waitFor (c : Connection) (probe : Connection → TmuxIO (Option α))
     (options : RequestOptions := {}) : TmuxIO α := do
   let b ← budget options

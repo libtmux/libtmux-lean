@@ -29,7 +29,7 @@ structure FieldName where
 deriving Repr, DecidableEq
 
 /-- Validate that text is a safe bare tmux field name (or {lit}`@user` option) without
-braces, colons, commas, hashes, spaces or control characters. -/
+leading dashes, braces, colons, commas, hashes, spaces or control characters. -/
 @[expose] def FieldName.valid (s : String) : Bool :=
   let ok (c : Char) : Bool :=
     let n := c.toNat
@@ -37,8 +37,8 @@ braces, colons, commas, hashes, spaces or control characters. -/
   match s.toList with
   | [] => false
   | ['@'] => false
-  | '@' :: rest => rest.all ok
-  | cs => cs.all ok
+  | '@' :: c :: rest => c != '-' && ok c && rest.all ok
+  | c :: rest => c != '-' && ok c && rest.all ok
 
 /-- Construct a statically verified {name}`FieldName` from a literal string. -/
 def FieldName.ofString (s : String) (_valid : FieldName.valid s = true := by decide) :

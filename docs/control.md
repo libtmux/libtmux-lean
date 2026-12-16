@@ -43,11 +43,9 @@ def main : IO Unit := do
     command := .program "/bin/cat" #["-u"]
   } fun c => do
     let graph ← c.snapshot
-    let p ← TmuxIO.ofExcept (graph.panes.one.mapError Error.selection)
-    let pane ← c.paneRef graph p.id
+    let pane ← c.onePaneRef graph.panes
     if c.supports .control then
-      let s ← TmuxIO.ofExcept (graph.sessions.one.mapError Error.selection)
-      let session ← c.sessionRef graph s.id
+      let session ← c.oneSessionRef graph.sessions
       c.withControl session { delivery := .bytes } fun client => do
         let expected := "ready".toUTF8
         let untilMs := (← IO.monoMsNow) + 5000

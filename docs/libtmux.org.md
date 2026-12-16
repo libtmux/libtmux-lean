@@ -8,7 +8,8 @@ while hosting and registry publication are pending.
 
 ## Check a local change
 
-Start with a clean checkout on Linux. Follow the
+Start with a clean checkout on Unix (Linux for supervised leak checks).
+Follow the
 [Lean setup](../.github/CONTRIBUTING.md#set-up-lean) and run the
 [offline checks](../scripts/README.md#check-the-package-offline).
 Verify [the linked-window program](architecture.md#select-one-pane) in

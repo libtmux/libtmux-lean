@@ -8,7 +8,7 @@ deciding how many commands to send.
 ## Select one pane
 
 [Build the library](../.github/CONTRIBUTING.md#check-the-package), then run
-[the linked-window example](../Examples/Linked.lean) on Linux with stable
+[the linked-window example](../Examples/Linked.lean) on Unix with stable
 tmux 3.3a or later.
 
 ```console
@@ -43,8 +43,7 @@ private def requireThat (condition : Bool) (reason : String) : TmuxIO Unit := do
 /-- Labels one pane, then checks the error after removal. -/
 private def labelPane (c : Connection) : TmuxIO Unit := do
   let initial ← c.snapshot
-  let window ← TmuxIO.ofExcept (initial.windows.one.mapError Error.selection)
-  let original ← c.windowRef initial window.id
+  let original ← c.oneWindowRef initial.windows
   let guest ← c.createSession {
     name := "guest", width := 80
     command := .program "/bin/cat" #["-u"]
@@ -55,7 +54,7 @@ private def labelPane (c : Connection) : TmuxIO Unit := do
   let launches ← c.clientCount
   let selected := before.panes.filter fun p =>
     p.active && decide (p.width ≥ 100)
-  let row ← TmuxIO.ofExcept (selected.one.mapError Error.selection)
+  let row ← selected.one
   let target ← c.paneRef before row.id
   requireThat ((← c.clientCount) == launches) "selection launched a client"
   requireThat (before.paneOccurrences.size == 3 && before.panes.size == 2)
@@ -101,7 +100,8 @@ gone. After the supervisor identifies tmux, expect this line.
 ```
 
 The call to [`Connection.paneRef`](../Tmux/Internal/Engine.lean) checks the
-snapshot origin and membership locally.
+snapshot origin and membership locally (or use `onePaneRef`, `oneWindowRef`,
+`oneSessionRef` and `Selection.oneIO` to select and resolve in one step).
 [`setPaneTitle`](../Tmux/Connection.lean) checks the local socket pin metadata
 before running one command client (falling back to a separate probe only on
 mismatch). The example checks that a second link causes no extra title command.

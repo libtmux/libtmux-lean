@@ -13,7 +13,7 @@ becomes `.ok none` and ambiguity remains an error. See the
 ## Fetch and act
 
 [The complete example](../Examples/Query.lean) saves a request for active
-panes at least 100 cells wide. From a built checkout on Linux with tmux
+panes at least 100 cells wide. From a built checkout on Unix with tmux
 3.3a or later, run the example on a private socket.
 
 ```console
@@ -32,11 +32,9 @@ open Tmux
 private def labelFromQuery (c : Connection) (request : Query Pane) :
     TmuxIO String := do
   let rows ← request.fetch c
-  let pane ← TmuxIO.ofExcept (rows.one.mapError Error.selection)
-  let target ← c.paneRef rows.snapshot pane.id
+  let target ← c.onePaneRef rows
   c.setPaneTitle target "wide"
-  let after ← request.fetch c
-  let current ← TmuxIO.ofExcept (after.one.mapError Error.selection)
+  let current ← (← request.fetch c).oneIO
   return current.title
 
 /-- Runs the same saved request twice on a private server. -/
@@ -58,9 +56,15 @@ After both reads and cleanup, the program prints the new title.
 wide
 ```
 
-The first [`Query.fetch`](../Tmux/Connection.lean) returns one pane. The
-caller passes `rows.snapshot` and the pane ID to `paneRef`, then changes
-the title. The second fetch reads the new value.
+The first [`Query.fetch`](../Tmux/Connection.lean) resolves one pane directly
+via [`Connection.onePaneRef`](../Tmux/Internal/Engine.lean), then changes the
+title. The second fetch reads the new value through `.oneIO`.
+
+[`Query`](../Tmux/Query.lean) covers sessions (`Query.sessions` with
+`SessionPred`), windows (`Query.windows` with `WindowPred`), panes
+(`Query.panes` with `PanePred`) and clients (`Query.clients` with
+`ClientPred`), with matching v1 codecs (`encode`/`decode`,
+`decodeSessions`, `decodeWindows`, `decodeClients`).
 
 A cardinality error leaves the title alone. On a stale target, read a fresh
 snapshot and decide which pane to address. When a write has an uncertain

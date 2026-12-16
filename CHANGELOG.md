@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.1 - 2026-12-16
+
 ### What's new
 
 #### Expand native command coverage, open schemas and entity queries

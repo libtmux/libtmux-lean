@@ -175,16 +175,18 @@ private def route (c : Shared) (s : State) : Frame → Except Error State
   | .event event => deliver c s event
   | .block block => routeBlock c s block
 
-/-- Latches the first failure and abandons a potentially blocked writer under the same lock. -/
+/-- Latches the first failure and abandons a potentially blocked writer without holding the mutex
+across signal dispatch. -/
 def fail (c : Shared) (reason : Error) (interrupt := true) : BaseIO Unit := do
-  c.state.atomically do
+  let stop? ← c.state.atomically do
     let s ← get
-    if s.closing || s.terminal.isSome then return
-    set { s with terminal := some reason }
+    if s.closing || s.terminal.isSome then return none
+    let stop := if interrupt then s.interrupt else none
+    set { s with terminal := some reason, interrupt := if interrupt then none else s.interrupt }
     discard <| c.writeQueue.close.toBaseIO
-    if interrupt then
-      if let some stop := s.interrupt then discard stop.toBaseIO
+    return stop
   c.gate.broadcast
+  if let some stop := stop? then discard stop.toBaseIO
 
 /-- Routes a frame without waiting for the application to empty its event queue. -/
 def receive (c : Shared) (frame : Frame) : BaseIO Bool := do

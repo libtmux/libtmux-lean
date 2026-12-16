@@ -40,7 +40,7 @@ private def untilEvent (client : Control) (accept : Control.Event → Bool) : Tm
 private def boundaries (c : Connection) : Scenario Unit := do
   let session ← firstSession c
   if !c.supports .control then
-    for mode in [Control.Delivery.events, .snapshots, .bytes, .events] do
+    for mode in [Control.Delivery.events, .snapshots, .bytes] do
       refused c (c.withControl session { delivery := mode } fun _ => pure ()) "control-mode"
     noClients c
     return

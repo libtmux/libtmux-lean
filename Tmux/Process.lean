@@ -206,15 +206,15 @@ abbrev Pipes : IO.Process.StdioConfig :=
 private def harvest (child : IO.Process.Child Pipes) (out err : Task (Except IO.Error ByteArray))
     (waitGate : Gate) (untilMs : Nat)
     (existingExit : Option (Task (Except IO.Error UInt32)) := none) : TmuxIO Output := do
-  let mut exitTask := existingExit
+  let exitTask ← IO.mkRef existingExit
   let ready : BaseIO Bool := do
     if !((← IO.hasFinished out) && (← IO.hasFinished err)) then return false
-    match exitTask with
+    match ← exitTask.get with
     | none => return true
     | some t => IO.hasFinished t
   repeat
     if (← IO.hasFinished out) && (← IO.hasFinished err) then
-      match exitTask with
+      match ← exitTask.get with
       | some t =>
         if ← IO.hasFinished t then
           let status ← TmuxIO.ofIO (IO.ofExcept t.get)
@@ -224,7 +224,7 @@ private def harvest (child : IO.Process.Child Pipes) (out err : Task (Except IO.
           return ⟨status, ← TmuxIO.ofIO (IO.ofExcept out.get), ← TmuxIO.ofIO (IO.ofExcept err.get)⟩
         let t ← IO.asTask child.wait .dedicated
         let _ ← BaseIO.chainTask t (fun _ => waitGate.broadcast)
-        exitTask := some t
+        exitTask.set (some t)
         continue
     if (← IO.monoMsNow) ≥ untilMs then
       throw (.cleanup none #["client group did not finish before cleanup deadline"])
@@ -247,11 +247,11 @@ def run (exe : String) (args : Array String) (verb : String) (b : Budget)
   let _ ← BaseIO.chainTask out (fun _ => waitGate.broadcast)
   let _ ← BaseIO.chainTask err (fun _ => waitGate.broadcast)
   let f : Failure := { command := verb, stage, uncertain := effect }
-  let mut exitTask : Option (Task (Except IO.Error UInt32)) := none
+  let exitTask ← IO.mkRef (none : Option (Task (Except IO.Error UInt32)))
   let ready : BaseIO Bool := do
     if ← excess.get then return true
     if (← IO.hasFinished out) && (← IO.hasFinished err) then
-      match exitTask with
+      match ← exitTask.get with
       | none => return true
       | some t => return (← IO.hasFinished t)
     return false
@@ -260,11 +260,13 @@ def run (exe : String) (args : Array String) (verb : String) (b : Budget)
     if stop.isSome || (← excess.get) then
       -- No wait or tryWait has consumed the PID while pipes remain open. Kill the group.
       let cause := stop.getD (.overflow f)
-      let killed ← match exitTask with
+      let currentExit ← exitTask.get
+      let killed ← match currentExit with
         | some t =>
           if ← IO.hasFinished t then pure (Except.ok ()) else child.kill.toBaseIO
         | none => child.kill.toBaseIO
-      let result ← (harvest child out err waitGate ((← IO.monoMsNow) + 1500) exitTask).toBaseIO
+      let result ←
+        (harvest child out err waitGate ((← IO.monoMsNow) + 1500) currentExit).toBaseIO
       match result with
       | .error cleanup =>
         let issues := if killed.isOk then #[] else #["failed to signal client group"]
@@ -276,7 +278,7 @@ def run (exe : String) (args : Array String) (verb : String) (b : Budget)
         | .cancelled _ => throw (.cancelled info)
         | _ => throw (.overflow info)
     if (← IO.hasFinished out) && (← IO.hasFinished err) then
-      let doneStatus ← match exitTask with
+      let doneStatus ← match ← exitTask.get with
         | some t =>
           if ← IO.hasFinished t then pure (some (← TmuxIO.ofIO (IO.ofExcept t.get)))
           else pure none
@@ -286,7 +288,7 @@ def run (exe : String) (args : Array String) (verb : String) (b : Budget)
           | none =>
             let t ← IO.asTask child.wait .dedicated
             let _ ← BaseIO.chainTask t (fun _ => waitGate.broadcast)
-            exitTask := some t
+            exitTask.set (some t)
             pure none
       if let some status := doneStatus then
         if ← excess.get then

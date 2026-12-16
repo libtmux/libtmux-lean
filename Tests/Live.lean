@@ -132,8 +132,11 @@ private def inspect (c : Connection) (expected : String) : TmuxIO (Connection ×
   c.bindKey "w2-test-table" .f5 #["display-message", "ok"] false (some "w2 test note")
   c.unbindKey "w2-test-table" .f5
   c.setHook .global (.named "after-display-message") "display-message -p ok"
+  let beforeHookSnap ← c.clientCount
   let hookedSnap ← c.snapshot
   expect (hookedSnap.sessions.size == 1) "snapshot fallback under after-display-message hook"
+  expect ((← c.clientCount) == beforeHookSnap + 5)
+    "snapshot fallback did not run compound attempt plus four separate listings"
   let hooks ← c.getHooks .global (.named "after-display-message")
   expect (hooks.any fun hs => hs.size == 1) "hook round trip missing entry"
   c.unsetHook .global (.named "after-display-message")

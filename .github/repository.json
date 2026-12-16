@@ -15,7 +15,7 @@
     ]
   },
   "default_branch": "master",
-  "description": "tmux client library for Lean 4 (package scaffold)",
+  "description": "Typed tmux automation for Lean 4",
   "topics": [
     "lake",
     "lean",

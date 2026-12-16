@@ -241,7 +241,8 @@ $ lean --run scripts/Live.lean -- lake env lean --run scripts/Compare.lean
 The script starts an isolated daemon and two sessions. It compares the
 same six ordered lines for serial requests, three parallel borrowers,
 one native command group and a [warm control client](../docs/control.md).
-Below 3.7 it checks the explicit refusal instead of attaching.
+Supported releases from 3.3a attach directly; the refusal branch covers
+older daemons when invoked directly.
 
 Each result reports a setup interval, listing interval and cleanup
 interval in nanoseconds. The process count covers new tmux clients for

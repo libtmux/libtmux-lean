@@ -249,5 +249,9 @@ public def core : Suite Unit := do
   check (emptyRows.isEmpty && emptyRest == "tail".toUTF8) "decodeUntil empty section"
   check ((Protocol.decodeUntil #["id"] sentinel "no-boundary".toUTF8).isOk == false)
     "decodeUntil rejects missing sentinel"
+  let req : ConnectOptions := { endpoint := ⟨"/tmp/s"⟩ }
+  let direct : ConnectOptions := { req with pinPolicy := .fallbackDirect }
+  check (req.pinPolicy == .require && direct.pinPolicy == .fallbackDirect &&
+    req.pinPolicy != direct.pinPolicy) "PinPolicy variants"
 
 end Tests

@@ -107,7 +107,7 @@ private def stopGroup (pid : UInt32) : IO Unit := do
   let task ← BaseIO.asTask (do
     let b ← budget { timeoutMs := 750 }
     let args := #["-KILL", "--", "-" ++ toString pid]
-    (run "/bin/kill" args "stop control" b false .cleanup).toBaseIO) .dedicated
+    (run "kill" args "stop control" b false .cleanup).toBaseIO) .dedicated
   let result ← IO.ofExcept task.get
   unless result.status == 0 do throw (IO.userError "failed to signal control group")
 

@@ -1,7 +1,8 @@
 # Choose a supported tmux operation
 
-The [Lean package](../lakefile.toml) targets Linux and stable tmux
-**3.3a or newer**. A newer executable can reach an older daemon. Check
+The [Lean package](../lakefile.toml) targets Unix (`Linux` and `macOS`) and
+stable tmux **3.3a or newer**. A newer executable can reach an older daemon.
+Check
 the [daemon's supported features](../Tmux/Support.lean) before selecting
 a command. For the exact releases tested, see
 [the matrix](#qualify-the-library).
@@ -15,10 +16,11 @@ development builds and release candidates fail
 [qualification](../Tmux/Support/Versions.lean).
 
 To borrow a running daemon, supply an explicit socket to `withConnection`.
-The library checks for a socket and makes a hard link in its temporary
-directory. This requires the same filesystem and permission to link the
-socket. A missing path yields `Error.absent`. A symlink or a failed hard
-link stops setup. The borrower never starts a missing server.
+The library checks for a socket and hard-links it into a private sibling pin
+directory beside the socket (falling back to the temporary scope directory, or
+direct probing when `PinPolicy.fallbackDirect` is set). A missing path yields
+`Error.absent`. A symlink or a disallowed hard link under `PinPolicy.require`
+stops setup. The borrower never starts a missing server.
 
 The non-starting client uses a deliberately unknown command through
 `run-shell -C`. The library checks a per-request marker, version, PID and
@@ -87,7 +89,9 @@ cannot satisfy a wait. The library leaves the owner's hooks intact.
 
 ## Qualify the library
 
-[CI](../.github/workflows/ci.yml) checks the package without tmux. Its two
+[CI](../.github/workflows/ci.yml) checks the package on Lean `4.36.0` without
+tmux. The library, `IO.Process` handling, 693 offline assertions, 281 live
+assertions (tmux `3.4`) and 1511 axiom checks also pass on Lean `4.37.0`. Its two
 live jobs on Ubuntu 24.04 x64 cover the oldest supported release, 3.3a,
 and the newest pinned release, 3.8a. Each verifies the executable and the
 daemon and installs the proposed revision in a new Lake project.

@@ -234,5 +234,20 @@ public def core : Suite Unit := do
     (· matches .selection .empty) "lift Except CardinalityError"
   rejects (do let _ : Nat ← (Except.error ⟨2⟩ : Except TooMany Nat); pure ())
     (· matches .selection (.many 2)) "lift Except TooMany"
+  let sentinel := "@lt-test-1\n".toUTF8
+  let advCell := sentinel ++ "line2".toUTF8
+  let encodedSection :=
+    Protocol.encodeRow ["%0".toUTF8.data.toList, advCell.data.toList] ++
+    sentinel.data.toList ++ "rest\n".toUTF8.data.toList
+  let (secRows, secRest) ← must ((Protocol.decodeUntil #["id", "title"] sentinel
+    ⟨encodedSection.toArray⟩).mapError Error.decode)
+  check (secRows.size == 1 && secRest == "rest\n".toUTF8 &&
+    (secRows[0]?.bind (·[1]?) |>.map (·.bytes)) == some advCell)
+    "decodeUntil preserves sentinel payload inside cell"
+  let (emptyRows, emptyRest) ← must ((Protocol.decodeUntil #["id"] sentinel
+    (sentinel ++ "tail".toUTF8)).mapError Error.decode)
+  check (emptyRows.isEmpty && emptyRest == "tail".toUTF8) "decodeUntil empty section"
+  check ((Protocol.decodeUntil #["id"] sentinel "no-boundary".toUTF8).isOk == false)
+    "decodeUntil rejects missing sentinel"
 
 end Tests

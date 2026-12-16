@@ -40,7 +40,9 @@ private def inspect (c : Connection) (expected : String) : TmuxIO (Connection ×
   expect (toString c.daemon.version == expected && toString c.clientVersion == expected)
     "release mismatch"
   TmuxIO.ofIO <| IO.println s!"client {c.clientVersion}, daemon {c.daemon.version}"
+  let beforeSnap ← c.clientCount
   let s ← c.snapshot
+  expect ((← c.clientCount) == beforeSnap + 1) "snapshot launched more than one client"
   let some times := s.acquisition | throw (.invalid "missing acquisition interval")
   expect (times.startMs ≤ times.endMs && times.daemon == c.daemon) "wrong acquisition interval"
   let target ← c.onePaneRef s.panes
@@ -67,7 +69,9 @@ private def inspect (c : Connection) (expected : String) : TmuxIO (Connection ×
     c.setPaneTitle target value
     let titles ← c.project Format.paneTitle
     expect (titles == #[value]) s!"title {repr value} read as {repr titles}"
+  let beforeTitle ← c.clientCount
   c.setPaneTitle target "sentinel"
+  expect ((← c.clientCount) == beforeTitle + 1) "setPaneTitle launched more than one client"
   let .error (.stale _) ← (c.paneRef s ⟨42⟩).toBaseIO | throw (.invalid "unknown ID")
   let cancel ← CancelToken.new
   cancel.cancel
@@ -128,6 +132,8 @@ private def inspect (c : Connection) (expected : String) : TmuxIO (Connection ×
   c.bindKey "w2-test-table" .f5 #["display-message", "ok"] false (some "w2 test note")
   c.unbindKey "w2-test-table" .f5
   c.setHook .global (.named "after-display-message") "display-message -p ok"
+  let hookedSnap ← c.snapshot
+  expect (hookedSnap.sessions.size == 1) "snapshot fallback under after-display-message hook"
   let hooks ← c.getHooks .global (.named "after-display-message")
   expect (hooks.any fun hs => hs.size == 1) "hook round trip missing entry"
   c.unsetHook .global (.named "after-display-message")
@@ -147,6 +153,11 @@ private def inspect (c : Connection) (expected : String) : TmuxIO (Connection ×
     c.loadBuffer bufFile (some "w2loaded")
     let reloaded ← c.raw #["show-buffer", "-b", "w2loaded"]
     expect (reloaded.stdout == "saved-payload".toUTF8) "loadBuffer/saveBuffer mismatch"
+    let aliasPath := tmpDir / "alias.sock"
+    TmuxIO.ofIO (IO.FS.hardLink c.endpoint.path aliasPath)
+    let beforeAlias ← c.clientCount
+    let _ ← c.project Format.paneTitle
+    expect ((← c.clientCount) == beforeAlias + 1) "hard-linked socket alias forced extra probe"
   finally
     let _ ← (TmuxIO.ofIO (IO.FS.removeDirAll tmpDir)).toBaseIO
   let planReport ← ({

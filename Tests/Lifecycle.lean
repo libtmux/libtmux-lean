@@ -37,7 +37,7 @@ private def destinations (c : Connection) : Scenario Unit := do
   stale "link-window source" target.id.render (c.linkWindow target owner 12)
   stale "move-window destination" peer.id.render (c.moveWindow a peer 13)
   stale "move-window source" s!"{peer.id}:0" (c.moveWindow b owner 14)
-  verify ((← c.clientCount) == before + 12) "a failed lookup launched another command"
+  verify ((← c.clientCount) == before + 6) "a failed lookup launched another command"
   let after ← c.snapshot
   verify (after.panes.toArray == old.panes.toArray &&
     after.windowLinks.toArray == old.windowLinks.toArray) "a surviving target changed"

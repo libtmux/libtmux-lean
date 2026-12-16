@@ -88,10 +88,12 @@ is false. Both [`Quantifier.every`](../Tmux/Query/Predicate.lean) and
 requires a parent fails on absence. Negating that test includes absence.
 
 `Query.explain` lists all requested fields. A fetch reads sessions, window
-placements, pane appearances and clients. Each listing uses a qualification
-client and a data client, for eight subprocesses after connection setup.
-One retry on inconsistent rows can raise that to sixteen. Predicates run
-locally after the graph passes its checks. The reads span an interval.
+placements, pane appearances and clients. When local socket pinning holds and
+no `after-display-message` hook interferes, all four listings run in one
+nonce-framed compound subprocess after connection setup (falling back to four
+separate listings otherwise). One retry on inconsistent rows can raise that to
+two (or eight under fallback). Predicates run locally after the graph passes
+its checks. The reads span an interval.
 
 ## Exchange version 1 requests
 

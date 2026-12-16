@@ -105,14 +105,19 @@ def Schema.validate (s : Schema k α) (version : Version) : Except Error Unit :=
 def Schema.render (s : Schema k α) : String :=
   String.join (s.fields.toList.map fun t => "#{n:" ++ t ++ "}:#{" ++ t ++ "},")
 
-/-- Parse complete rows with the same field order that generated the FORMAT. -/
-def Schema.decode (s : Schema k α) (bytes : ByteArray) (bounds : Protocol.Bounds := {}) :
+/-- Decode already-framed cell rows using the same column order that generated the FORMAT. -/
+def Schema.decodeRows (s : Schema k α) (rows : Array (Array Protocol.Cell)) :
     Except Error (Array α) := do
-  let rows ← (Protocol.decode s.fields bytes bounds).mapError Error.decode
   let mut values := #[]
   for row in rows do
     values := values.push (← s.read values.size row 0)
   return values
+
+/-- Parse complete rows with the same field order that generated the FORMAT. -/
+def Schema.decode (s : Schema k α) (bytes : ByteArray) (bounds : Protocol.Bounds := {}) :
+    Except Error (Array α) := do
+  let rows ← (Protocol.decode s.fields bytes bounds).mapError Error.decode
+  s.decodeRows rows
 
 /-- The native argv for this listing, excluding executable and connection flags. -/
 def Schema.command (s : Schema k α) : Array String :=

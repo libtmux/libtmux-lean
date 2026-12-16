@@ -108,7 +108,7 @@ public theorem Schema.Represents.decode {s : Schema k α} {xs : List String} {a 
     exact List.length_pos_iff.mpr nonempty
   have value := represented.2 0 0 [] []
   simp only [List.nil_append, List.append_nil, List.length_nil] at value
-  unfold Schema.decode wireRow
+  unfold Schema.decode Schema.decodeRows wireRow
   rw [decode_encodeRow _ lengths room positive width rows]
   simp only [Except.mapError, bind, Except.bind]
   rw [← Array.forIn_toList]

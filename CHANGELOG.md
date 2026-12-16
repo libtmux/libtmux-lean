@@ -4,6 +4,17 @@
 
 ### What's new
 
+#### Eliminate polling loops and add typed control mode with 3.3a support
+
+Replace `IO.sleep` polling and per-write control threads with race-free
+`Selectable` wakeup gates, `CancellationToken` selectors, UV timers and a
+single persistent control writer task. Index `Control` by `Delivery` so
+mode-specific readers are enforced at compile time, add 0-subprocess
+`Control.snapshot`, typed control command parity, and lower `Capability.control`
+to tmux `3.3a` (retaining `3.7` for `refresh-client -A`). See the
+[control guide](docs/control.md) and [compatibility guide](docs/compatibility.md).
+(#40)
+
 #### Amortize endpoint qualification and compound snapshot listings
 
 Verify socket pin metadata locally via `symlinkMetadata` before spawning a

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.0.2 - 2026-12-16
+
 ### What's new
 
 #### Improve Unix portability, sibling pinning and Lean 4.37 compatibility
@@ -22,9 +24,8 @@ Replace `IO.sleep` polling and per-write control threads with race-free
 single persistent control writer task. Index `Control` by `Delivery` so
 mode-specific readers are enforced at compile time, add 0-subprocess
 `Control.snapshot`, typed control command parity, and lower `Capability.control`
-to tmux `3.3a` (retaining `3.7` for `refresh-client -A`). See the
-[control guide](docs/control.md) and [compatibility guide](docs/compatibility.md).
-(#40)
+to tmux `3.3a` (retaining `3.7` for `refresh-client -A`). See
+[control](docs/control.md) and [compatibility](docs/compatibility.md). (#40)
 
 #### Amortize endpoint qualification and compound snapshot listings
 

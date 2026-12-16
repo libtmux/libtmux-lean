@@ -48,8 +48,8 @@ public def explain {α : Type} (query : Query α) : Explanation :=
     order
     localSteps := #["check links", "deduplicate", step]
     remoteSteps := #[]
-    launches := 8
-    maximumLaunches := 16
+    launches := 1
+    maximumLaunches := 2
     minimum := Version.minimum }
 
 /-- Choose the stable wire spelling of a relation quantifier. -/

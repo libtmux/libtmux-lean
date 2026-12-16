@@ -65,6 +65,8 @@ structure Connection where
   private executable : String
   /-- Private hard link that keeps dispatch bound to the observed socket across a rename. -/
   private pin : System.FilePath
+  /-- Hard-link count observed on the pinned socket right after linking. -/
+  private pinLinks : UInt64
   /-- Object identity shared with all observations and effect targets from this scope. -/
   private token : IO.Ref Unit
   /-- Latch invalidation on disconnect, known replacement or scope exit. -/
@@ -136,15 +138,22 @@ private def probe (exe : String) (path : System.FilePath) (b : Budget) : TmuxIO 
   TmuxIO.ofExcept v.qualify
   return ⟨v, p, t⟩
 
-/-- Link the original socket into the connection's private directory without following symlinks. -/
-private def pinSocket (source pin : System.FilePath) : TmuxIO Unit := do
-  let info ← IO.toEIO (fun
+/-- Read link metadata without following symlinks, mapping absence to {name}`Error.absent`. -/
+private def statNoFollow (path : System.FilePath) : TmuxIO IO.FS.Metadata :=
+  IO.toEIO (fun
     | .noFileOrDirectory .. => .absent
-    | e => .io e.toString) source.symlinkMetadata
+    | e => .io e.toString) path.symlinkMetadata
+
+/-- Link the original socket into the connection's private directory without following symlinks. -/
+private def pinSocket (source pin : System.FilePath) : TmuxIO UInt64 := do
+  let info ← statNoFollow source
   unless info.type == .other do throw (.invalid "expected a socket, not a file or symlink")
   -- A hard link pins the inode even when the address is unlinked and reused between clients.
   IO.toEIO (fun e => .identity s!"cannot pin socket on this filesystem: {e}")
     (IO.FS.hardLink source pin)
+  let pinned ← statNoFollow pin
+  unless pinned.type == .other do throw (.invalid "expected a pinned socket")
+  return pinned.numLinks
 
 /-- Wait for an owned server to become ready or open an existing endpoint without starting it. -/
 private def connect (exe : String) (endpoint : Endpoint) (pin : System.FilePath)
@@ -156,7 +165,7 @@ private def connect (exe : String) (endpoint : Endpoint) (pin : System.FilePath)
     while !(← endpoint.path.pathExists) do
       b.check "server startup"
       IO.sleep 1
-  pinSocket endpoint.path pin
+  let pinLinks ← pinSocket endpoint.path pin
   let daemon ← (show TmuxIO Daemon from do
     repeat
       match ← (probe exe pin b).toBaseIO with
@@ -170,7 +179,7 @@ private def connect (exe : String) (endpoint : Endpoint) (pin : System.FilePath)
     throw (.identity "daemon unavailable"))
   if let some pid := owner then
     unless daemon.pid == pid.toNat do throw (.identity "unexpected foreground daemon")
-  return ⟨endpoint, daemon, client, exe, pin, ← IO.mkRef (), ← IO.mkRef false,
+  return ⟨endpoint, daemon, client, exe, pin, pinLinks, ← IO.mkRef (), ← IO.mkRef false,
     ← Std.BaseMutex.new, ← Std.BaseMutex.new, ← IO.mkRef 1⟩
 
 /-- Issue a target only for a checked observation or creation result. -/
@@ -185,9 +194,15 @@ def checkRef (c : Connection) {k : Kind} (r : Ref k) : TmuxIO Unit := do
 def observed (c : Connection) (s : Snapshot) (startMs endMs : Nat) : Snapshot :=
   stamp s c.token ⟨startMs, endMs, c.daemon⟩
 
-/-- Revalidate the public address. Only the original pinned inode receives the action. -/
-def qualify (c : Connection) (b : Budget) : TmuxIO Unit := do
-  if ← c.closed.get then throw .closed
+/-- Check that {lit}`endpoint` still matches the pinned socket inode metadata locally. -/
+private def pinValid (c : Connection) : BaseIO Bool := do
+  let .ok ep ← (statNoFollow c.endpoint.path).toBaseIO | return false
+  let .ok pin ← (statNoFollow c.pin).toBaseIO | return false
+  return ep.type == .other && pin.type == .other && ep.numLinks == pin.numLinks &&
+    pin.numLinks ≥ c.pinLinks && ep.modified == pin.modified
+
+/-- Run the external {lit}`probe` subprocess to diagnose endpoint replacement or server drift. -/
+private def probeEndpoint (c : Connection) (b : Budget) : TmuxIO Unit := do
   c.count.modify (· + 1)
   let current ← try probe c.executable c.endpoint.path b catch e => do
     if e matches .identity _ | .unsupportedVersion _ | .absent then c.closed.set true
@@ -195,6 +210,13 @@ def qualify (c : Connection) (b : Budget) : TmuxIO Unit := do
   if current != c.daemon then
     c.closed.set true
     throw (.stale "server generation")
+
+/-- Revalidate the public address via local pin metadata, falling back to {lit}`probe` on mismatch.
+Only the original pinned inode receives the action. -/
+def qualify (c : Connection) (b : Budget) : TmuxIO Unit := do
+  if ← c.closed.get then throw .closed
+  if ← pinValid c then return
+  probeEndpoint c b
 
 /-- Serialize a client operation against one checked generation. -/
 def withClient (c : Connection) (b : Budget) (verb : String)
@@ -270,6 +292,10 @@ private def dispatchChecked (c : Connection) (b : Budget) (argv : Array String)
     let reply ← try run exe (flags ++ argv) verb b effect catch e => throw (annotate c target e)
     if reply.status != 0 then
       let text := (String.fromUTF8? reply.stderr).getD ""
+      if reply.stdout.isEmpty &&
+          (text.startsWith "no server running on " || text.startsWith "error connecting to ") then
+        c.closed.set true
+        throw .absent
       if let some id := target.bind (missingTarget text · destination) then throw (.stale id)
       let f := evidence c target {
         command := verb, stage := .response,

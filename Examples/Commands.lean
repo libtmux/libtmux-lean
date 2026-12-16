@@ -6,12 +6,10 @@ open Tmux
 
 /-- Keep the new pane ID if a later step fails. -/
 private def send (c : Connection) : TmuxIO PaneId := do
-  let before ← c.snapshot
-  let row ← TmuxIO.ofExcept (before.panes.one.mapError Error.selection)
-  let start ← c.paneRef before row.id
+  let start ← c.onePaneRef (← c.snapshot).panes
   let split : SplitOptions := {
     placement := .right
-    size := .percent (Percent.ofNat 40 (by decide))
+    size := .percent (Percent.ofNat 40)
     command := .program "/bin/cat" #["-u"]
   }
   let plan : Plan := ⟨start, #[.split split, .text "-status;", .keys #[.enter]]⟩

@@ -12,70 +12,20 @@
 [![Lean](https://github.com/libtmux/libtmux-lean/actions/workflows/ci.yml/badge.svg)](https://github.com/libtmux/libtmux-lean/actions/workflows/ci.yml)
 [![License MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Use Lean to select panes in a tmux snapshot and run commands against their IDs.
-The [Lake package](lakefile.toml) is `libtmux`. Import `Tmux` for live
-operations or `Tmux.Pure` for offline work.
+Typed tmux automation for Lean 4 on Unix (`Linux` and `macOS`), supporting
+tmux **3.3a or newer** and [offline snapshot work](docs/offline.md) without
+tmux. The [Lake package](lakefile.toml) is `libtmux`: import `Tmux` for live
+control and `Tmux.Pure` for pure models.
 
-## Install from Git
+## Quick recipes
 
-Use [Lean 4.36.0](.github/CONTRIBUTING.md#set-up-lean) and Git. For live
-automation on Linux, install stable tmux 3.3a or later on `PATH`.
-You can also [select recorded panes](docs/offline.md) without tmux.
+Each recipe uses [`withPrivateServer`](Tmux/Internal/Engine.lean) to run an
+isolated tmux daemon and stop it on exit, leaving existing sessions untouched.
 
-Create a Lake project with the pinned Lean toolchain.
+### Count active panes in a fresh session
 
-```console
-$ lake new downstream exe
-```
-
-```console
-$ cd downstream
-```
-
-Append this dependency to the [`lakefile.toml`][package] in `downstream`.
-The four programs below use the public API at this revision.
-
-```toml
-[[require]]
-name = "libtmux"
-git = "https://github.com/libtmux/libtmux-lean.git"
-rev = "9b91c6d20471f72d99e8a028f59bd9ffcd269249"
-```
-
-Run the following command to resolve the revision. Commit your project's
-[`lean-toolchain`][toolchain] and [`lake-manifest.json`][manifest] so
-another checkout can reproduce the build.
-
-```console
-$ lake --wfail update
-```
-
-## Run an example
-
-Replace the contents of [`Main.lean`][main] in `downstream` with one program
-below. Build and run it from that directory. Repeat these two commands
-when you switch programs.
-
-```console
-$ lake --wfail build
-```
-
-```console
-$ .lake/build/bin/downstream
-```
-
-Each program uses [`withPrivateServer`](Tmux/Internal/Engine.lean) to start
-a private tmux server with `/bin/cat`. The library stops the server on
-success or failure. Existing sessions stay separate.
-
-If startup fails, check `tmux -V` and the
-[daemon requirements](docs/compatibility.md#check-the-daemon-before-dispatch).
-To use a running server, [borrow an explicit socket](docs/projections.md).
-
-## [`Selection.filter`](Tmux/Model.lean) selects active panes
-
-[`Connection.snapshot`](Tmux/Connection.lean) collects four listings.
-[Count the active panes](Examples/First.lean) without contacting tmux again.
+Read one immutable [`Snapshot`](Tmux/Model.lean) and filter active panes
+locally without launching another tmux client:
 
 <!-- example Examples/First.lean -->
 ```lean
@@ -100,60 +50,12 @@ def main : IO Unit := do
 1
 ```
 
-The new window has one pane. See
-[how to select a single pane](docs/architecture.md#select-one-pane)
-when two sessions share its window.
+### Split a pane, send input and label panes
 
-## [`Query.fetch`](Tmux/Connection.lean) reads back a new title
-
-[Save a request](Examples/Query.lean) for active panes at least 100 cells wide.
-Fetch once to choose a pane, then fetch again to read its new title.
-
-<!-- example Examples/Query.lean -->
-```lean
-import Tmux
-
-/-! Reuse a checked request and compare two independent observations. -/
-
-open Tmux
-
-/-- Checks the effect of a title change with a second fetch. -/
-private def labelFromQuery (c : Connection) (request : Query Pane) :
-    TmuxIO String := do
-  let rows ← request.fetch c
-  let pane ← TmuxIO.ofExcept (rows.one.mapError Error.selection)
-  let target ← c.paneRef rows.snapshot pane.id
-  c.setPaneTitle target "wide"
-  let after ← request.fetch c
-  let current ← TmuxIO.ofExcept (after.one.mapError Error.selection)
-  return current.title
-
-/-- Runs the same saved request twice on a private server. -/
-def main : IO Unit := do
-  let wide := PanePred.natAtLeast .width 100
-  let request := Query.panes (.both (.boolIs .active true) wide)
-  let saved ← IO.ofExcept request.encode
-  let query ← IO.ofExcept (Query.decode saved)
-  let title ← TmuxIO.run <| withPrivateServer {
-    command := .program "/bin/cat" #["-u"]
-  } fun c => labelFromQuery c query
-  IO.println title
-```
-
-<!-- example Examples/Query.expected -->
-```text
-wide
-```
-
-[Compare a local filter with a fresh fetch](docs/queries.md#fetch-and-act).
-If a pane disappears,
-[handle the selection error](docs/architecture.md#choose-a-cardinality-rule).
-
-## [`Plan.run`](Tmux/Plan.lean) splits a pane and sends input
-
-[Send text and Enter](Examples/Commands.lean) to the new pane. Label both
-panes with [`Connection.applyTo`](Tmux/Plan.lean) and check the results
-against a fresh snapshot.
+Resolve a singleton pane directly with
+[`Connection.onePaneRef`](Tmux/Internal/Engine.lean), pass `Percent.ofNat 40`,
+run a dependent [`Plan`](Tmux/Plan.lean), wait for output and update both
+panes with [`Connection.applyTo`](Tmux/Plan.lean):
 
 <!-- example Examples/Commands.lean -->
 ```lean
@@ -165,12 +67,10 @@ open Tmux
 
 /-- Keep the new pane ID if a later step fails. -/
 private def send (c : Connection) : TmuxIO PaneId := do
-  let before ← c.snapshot
-  let row ← TmuxIO.ofExcept (before.panes.one.mapError Error.selection)
-  let start ← c.paneRef before row.id
+  let start ← c.onePaneRef (← c.snapshot).panes
   let split : SplitOptions := {
     placement := .right
-    size := .percent (Percent.ofNat 40 (by decide))
+    size := .percent (Percent.ofNat 40)
     command := .program "/bin/cat" #["-u"]
   }
   let plan : Plan := ⟨start, #[.split split, .text "-status;", .keys #[.enter]]⟩
@@ -211,16 +111,58 @@ Echo observed in %1
 Labeled 2 panes
 ```
 
-If the send fails after the split,
-[keep the new pane ID](docs/commands.md#keep-the-successful-part).
-[Check the outcome](docs/cancel.md) before repeating an interrupted command.
+If sending fails after the split,
+[keep the created pane ID](docs/commands.md#keep-the-successful-part).
 
-## [`Connection.withControl`](Tmux/Control.lean) watches an echo
+### Query panes and update a title
 
-The [echo program](Examples/Control.lean) checks
-[`Connection.supports`](Tmux/Operations.lean) before reading pane bytes on tmux
-3.3a or newer, falling back to [`Connection.waitForText`](Tmux/Capture.lean) if
-control support is absent.
+Save a serializable [`Query.panes`](Tmux/Query/Predicate.lean) request, resolve one
+matching pane with [`onePaneRef`](Tmux/Internal/Engine.lean), change its title
+and read the updated row back via `oneIO`:
+
+<!-- example Examples/Query.lean -->
+```lean
+import Tmux
+
+/-! Reuse a checked request and compare two independent observations. -/
+
+open Tmux
+
+/-- Checks the effect of a title change with a second fetch. -/
+private def labelFromQuery (c : Connection) (request : Query Pane) :
+    TmuxIO String := do
+  let rows ← request.fetch c
+  let target ← c.onePaneRef rows
+  c.setPaneTitle target "wide"
+  let current ← (← request.fetch c).oneIO
+  return current.title
+
+/-- Runs the same saved request twice on a private server. -/
+def main : IO Unit := do
+  let wide := PanePred.natAtLeast .width 100
+  let request := Query.panes (.both (.boolIs .active true) wide)
+  let saved ← IO.ofExcept request.encode
+  let query ← IO.ofExcept (Query.decode saved)
+  let title ← TmuxIO.run <| withPrivateServer {
+    command := .program "/bin/cat" #["-u"]
+  } fun c => labelFromQuery c query
+  IO.println title
+```
+
+<!-- example Examples/Query.expected -->
+```text
+wide
+```
+
+[Compare local filters with typed fetches](docs/queries.md#fetch-and-act) across
+sessions, windows, panes and attached clients.
+
+## Stream live control output
+
+Check [`Connection.supports`](Tmux/Operations.lean) and attach a typed control
+client on tmux 3.3a or later with
+[`Control.Delivery.bytes`](Tmux/Control/Channel.lean) (or `.events` /
+`.snapshots`), falling back to polling when needed:
 
 <!-- example Examples/Control.lean -->
 ```lean
@@ -237,11 +179,9 @@ def main : IO Unit := do
     command := .program "/bin/cat" #["-u"]
   } fun c => do
     let graph ← c.snapshot
-    let p ← TmuxIO.ofExcept (graph.panes.one.mapError Error.selection)
-    let pane ← c.paneRef graph p.id
+    let pane ← c.onePaneRef graph.panes
     if c.supports .control then
-      let s ← TmuxIO.ofExcept (graph.sessions.one.mapError Error.selection)
-      let session ← c.sessionRef graph s.id
+      let session ← c.oneSessionRef graph.sessions
       c.withControl session { delivery := .bytes } fun client => do
         let expected := "ready".toUTF8
         let untilMs := (← IO.monoMsNow) + 5000
@@ -263,29 +203,80 @@ def main : IO Unit := do
 ready
 ```
 
-[Choose a reader](docs/control.md#choose-one-reader) for events, snapshots
-or ordered pane bytes.
+[Choose a control delivery mode](docs/control.md#choose-one-reader) for events,
+0-subprocess snapshots or ordered pane bytes.
+
+## Capabilities and design
+
+| Area | Highlight |
+| --- | --- |
+| Ergonomic refs | `onePaneRef`, `oneWindowRef`, `oneSessionRef`, `oneLinkRef`, `Selection.oneIO`, auto-proof `Percent.ofNat` |
+| Command coverage | Sessions, windows, panes, layouts, buffers, keys, hooks, options, env, popups, `pipe-pane`, `waitFor`, `rawUnchecked` |
+| Open schemas | Typed `Format.Schema` with counted `FieldName`, plus open validated `Key`, `Hook` and `OptionKey` |
+| Typed queries | `Query` over `sessions`, `windows`, `panes` and `clients` with v1 JSON codecs and `O(1)` ID indexes |
+| Amortized cost | 1-launch compound snapshots and local pin revalidation; 0-subprocess `Control.snapshot` |
+| Control streams | Compile-time `Delivery`-indexed readers and non-polling wakeup gates across tmux 3.3a+ |
+| Unix portability | `PATH`-resolved `kill`, pure-Lean pin checks, macOS/Linux socket limits, `0700` sibling pin dirs, `PinPolicy` |
+| Formal proofs | Optional `Tmux.Proofs` (standard axioms only) covering protocol codecs, snapshots, selection and layouts |
+
+## Install from Git
+
+Use [Lean 4.36.0](.github/CONTRIBUTING.md#set-up-lean) (also verified on Lean
+`4.37.0`) and Git. For live automation on Unix, install stable tmux 3.3a or
+later on `PATH`.
+
+```console
+$ lake new downstream exe
+$ cd downstream
+```
+
+Append this dependency to [`lakefile.toml`][package]. The four programs above
+compile against this revision:
+
+```toml
+[[require]]
+name = "libtmux"
+git = "https://github.com/libtmux/libtmux-lean.git"
+rev = "c0867bdf7255100b6700d51e5a13a25ba1ed5c0d"
+```
+
+### Run an example
+
+Replace [`Main.lean`][main] with any recipe above, then build and run:
+
+```console
+$ lake --wfail update
+$ lake --wfail build
+$ .lake/build/bin/downstream
+```
+
+Commit your project's [`lean-toolchain`][toolchain] and
+[`lake-manifest.json`][manifest] for reproducible builds. If startup fails,
+check `tmux -V` and the
+[daemon requirements](docs/compatibility.md#check-the-daemon-before-dispatch).
+To use a running server, [borrow an explicit socket](docs/projections.md).
 
 ## Explore the library
 
+- [Select shared panes](docs/architecture.md#select-one-pane) and distinguish
+  physical identities from window links.
+- [Handle cancellation and failure](docs/cancel.md) with `CancelToken` and
+  `ScopeReport`.
+- [Restore window layouts](docs/layouts.md) safely across tmux versions.
 - Import [`Tmux.Proofs`](Tmux/Proofs.lean) to
-  [prove a selection is a singleton](docs/proofs.md) or check
-  [`Selection.matching_normalize`](Tmux/Proofs/Query.lean).
-- [Restore a layout](docs/layouts.md) after checking the saved pane IDs.
-- [Run the examples in a checkout](scripts/README.md#run-live-tests) and
-  check for leaked processes.
+  [consume formal guarantees](docs/proofs.md).
+- [Run live checks in a checkout](scripts/README.md#run-live-tests) and audit
+  for leaked processes.
 
 ## Support
 
-- Find new features and fixes in the [changelog](CHANGELOG.md).
-- See the [compatibility guide](docs/compatibility.md) before borrowing
-  a server. Its socket must support a hard link into a private directory.
-- This [MIT-licensed](LICENSE) package is under development. Use an exact
-  Git revision. You can [build the reference](docs/libtmux.org.md)
-  locally while hosting and registry publication are pending.
-- Arbitrary FORMAT parsing and remote filtering are outside this package.
-  See [Contributing](.github/CONTRIBUTING.md) to run the checks or make
-  a change.
+- Read release notes in the [changelog](CHANGELOG.md).
+- Check [compatibility](docs/compatibility.md) before borrowing a server: the
+  library tries a private `0700` sibling pin directory first, then `TMPDIR`, or
+  direct probing under `PinPolicy.fallbackDirect`.
+- Build the API reference locally from [the site guide](docs/libtmux.org.md).
+- This [MIT-licensed](LICENSE) package has no external Lean dependencies. See
+  [Contributing](.github/CONTRIBUTING.md) before submitting a change.
 
 [main]: https://github.com/leanprover/lean4/blob/v4.36.0/src/lake/Lake/CLI/Init.lean#L50-L53
 [package]: https://lean-lang.org/doc/reference/4.36.0/Build-Tools-and-Distribution/Lake/#--tech-term-package-configuration

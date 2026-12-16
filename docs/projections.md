@@ -18,7 +18,7 @@ fields and leaves the scope. The owner then reads a
 of the pane with that ID. The private fixture stops on success or failure.
 
 Run from [a built checkout](../.github/CONTRIBUTING.md#check-the-package)
-on Linux.
+on Unix (`scripts/Live.lean` supervises zero leaks on Linux).
 
 ```console
 $ lean --run scripts/Live.lean -- lake env lean --run Examples/Projection.lean

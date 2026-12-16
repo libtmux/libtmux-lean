@@ -8,11 +8,12 @@ queueing, daemon qualification and client IO.
 ## Cancel before a title change
 
 Run [the example](../Examples/Cancel.lean) from a
-[built checkout](../.github/CONTRIBUTING.md#check-the-package) on Linux
+[built checkout](../.github/CONTRIBUTING.md#check-the-package) on Unix
 with stable tmux 3.3a or later. It deliberately cancels the request before
 dispatch so the result is reproducible. The second snapshot reads the same
 pane from the private server and compares its title. Each snapshot normally
-uses four qualification clients and four listing clients.
+uses one compound client launch (falling back to four listings when an owner
+hook interferes) after local pin checks.
 
 ```console
 $ lean --run scripts/Live.lean -- lake env lean --run Examples/Cancel.lean

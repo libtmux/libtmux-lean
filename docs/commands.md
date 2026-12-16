@@ -26,12 +26,10 @@ open Tmux
 
 /-- Keep the new pane ID if a later step fails. -/
 private def send (c : Connection) : TmuxIO PaneId := do
-  let before ← c.snapshot
-  let row ← TmuxIO.ofExcept (before.panes.one.mapError Error.selection)
-  let start ← c.paneRef before row.id
+  let start ← c.onePaneRef (← c.snapshot).panes
   let split : SplitOptions := {
     placement := .right
-    size := .percent (Percent.ofNat 40 (by decide))
+    size := .percent (Percent.ofNat 40)
     command := .program "/bin/cat" #["-u"]
   }
   let plan : Plan := ⟨start, #[.split split, .text "-status;", .keys #[.enter]]⟩
@@ -174,12 +172,20 @@ error. The library assumes the built-in commands keep their native names.
 argument escaping from 3.7. Process fields stay outside the counted core
 schema because a second lookup may differ.
 
-`raw` and `rawBatch` accept reviewed literal commands and flags. Use one
-array per command. The client escapes trailing separators, resolves native
-aliases and refuses ambiguous commands or unsupported features before the
-batch starts. Supply explicit targets. Embedded FORMAT expressions, hook
-programs and shell source can run code. Treat them as trusted input.
-`NativeOutput` includes all client output, including hook output.
+`raw` and `rawBatch` accept reviewed literal commands and flags (including
+`display-popup`). Use one array per command. The client escapes trailing
+separators, resolves native aliases and refuses ambiguous commands or
+unsupported features before the batch starts. Supply explicit targets. When a
+native flag or subcommand is not in the allowlist,
+[`rawUnchecked`](../Tmux/Operations.lean) bypasses review while preserving
+socket pinning, server identity checks, bounded I/O and cancellation. Typed
+helpers cover pane and window resizing, swapping, respawning, window rotation
+and selection, environment variables, `pipe-pane`, history clearing, copy mode,
+key bindings, buffer files, client switching and synchronization channels
+(`waitForChannel`/`signalChannel`), alongside open `Key`, `Hook`, `OptionKey`
+and counted `Format` schemas. Embedded FORMAT expressions, hook programs and
+shell source can run code. Treat them as trusted input. `NativeOutput` includes
+all client output, including hook output.
 
 See [the generated manifest](../capabilities.json) for the applicable
 stable releases. It describes the behavior required of the daemon. The

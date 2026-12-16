@@ -8,11 +8,9 @@ open Tmux
 private def labelFromQuery (c : Connection) (request : Query Pane) :
     TmuxIO String := do
   let rows ← request.fetch c
-  let pane ← TmuxIO.ofExcept (rows.one.mapError Error.selection)
-  let target ← c.paneRef rows.snapshot pane.id
+  let target ← c.onePaneRef rows
   c.setPaneTitle target "wide"
-  let after ← request.fetch c
-  let current ← TmuxIO.ofExcept (after.one.mapError Error.selection)
+  let current ← (← request.fetch c).oneIO
   return current.title
 
 /-- Runs the same saved request twice on a private server. -/

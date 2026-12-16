@@ -140,8 +140,8 @@ failures that a [connection scope](cancel.md#account-for-cleanup) cannot see.
   reconnect or replay occurs. The old handle stays closed.
 
 The callback owns the subscription. Return after joining any calls you
-started. Shutdown closes input and collects both readers and the process. On Unix
-the adapter resolves `kill` on `PATH` to stop the owned group if needed.
+started. Shutdown closes input and collects both readers and the process. On
+Unix the adapter resolves `kill` on `PATH` to stop the owned group if needed.
 [Lean 4.36's input extraction][stdin] preserves the PID but drops the
 group flag. The [pipe tests](../Tests/ControlPipe.lean) cover a stalled
 writer and a child that leaves the output pipe open.

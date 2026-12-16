@@ -161,18 +161,22 @@ private def inspect (c : Connection) (expected : String) : TmuxIO (Connection ×
     let beforeAlias ← c.clientCount
     let _ ← c.project Format.paneTitle
     expect ((← c.clientCount) == beforeAlias + 1) "hard-linked socket alias forced extra probe"
+    let uidOut ← TmuxIO.ofIO (IO.Process.output { cmd := "id", args := #["-u"] })
+    let isRoot := uidOut.stdout.trimAscii.toString == "0"
+    let chmodDir := fun (mode : String) (dir : System.FilePath) => do
+      let out ← TmuxIO.ofIO (IO.Process.output { cmd := "chmod", args := #[mode, dir.toString] })
+      expect (out.exitCode == 0) s!"chmod {mode} failed"
     let roDir := tmpDir / "ro"
     TmuxIO.ofIO (IO.FS.createDir roDir)
     let roSock := roDir / "s"
     TmuxIO.ofIO (IO.FS.hardLink c.endpoint.path roSock)
-    let _ ← TmuxIO.ofIO (IO.Process.output { cmd := "chmod", args := #["0555", roDir.toString] })
+    chmodDir "0555" roDir
     try
       let roTitles ← withConnection { endpoint := ⟨roSock⟩ } fun borrowed =>
         borrowed.project Format.paneTitle
       expect (roTitles == #["sentinel"]) "read-only sibling fallback failed"
     finally
-      let _ ← (TmuxIO.ofIO (IO.Process.output {
-        cmd := "chmod", args := #["0700", roDir.toString] })).toBaseIO
+      discard (chmodDir "0700" roDir).toBaseIO
     if let some sockParent := c.endpoint.path.parent then
       let entries ← TmuxIO.ofIO sockParent.readDir
       expect (!(entries.any (·.fileName.startsWith ".lt-"))) "sibling pin dir leaked"
@@ -193,34 +197,50 @@ private def inspect (c : Connection) (expected : String) : TmuxIO (Connection ×
               let untilMs := (← IO.monoMsNow) + 2000
               let mut ready := false
               while !ready && (← IO.monoMsNow) < untilMs do
-                match ← (withConnection { endpoint := ⟨shmSock⟩ } fun borrowed => do
-                  let _ ← borrowed.createSession
-                    { name := "shm", command := .program "/bin/cat" #["-u"] }
-                  borrowed.project Format.paneTitle).toBaseIO with
-                | .ok titles =>
-                  expect (!titles.isEmpty) "shm sibling pin failed"
-                  ready := true
-                | .error _ => Internal.pause untilMs 2
+                match ← (withConnection { endpoint := ⟨shmSock⟩ } fun _ => pure ()).toBaseIO with
+                | .ok () => ready := true
+                | .error .absent | .error (.identity _) => Internal.pause untilMs 2
+                | .error e => throw e
               expect ready "shm daemon did not listen in time"
+              let sibTitles ← withConnection { endpoint := ⟨shmSock⟩ } fun borrowed => do
+                let shmEntries ← TmuxIO.ofIO shmDir.readDir
+                let some sib := shmEntries.find? (·.fileName.startsWith ".lt-")
+                  | throw (.invalid "missing shm sibling pin dir")
+                let statArgs := if System.Platform.isOSX
+                  then #["-f", "%Lp", sib.path.toString] else #["-c", "%a", sib.path.toString]
+                let statOut ← TmuxIO.ofIO (IO.Process.output { cmd := "stat", args := statArgs })
+                expect (statOut.exitCode == 0 && statOut.stdout.trimAscii.toString == "700")
+                  "sibling pin dir is not mode 0700"
+                let _ ← borrowed.createSession
+                  { name := "shm", command := .program "/bin/cat" #["-u"] }
+                borrowed.project Format.paneTitle
+              expect (!sibTitles.isEmpty) "shm sibling pin failed"
               let sibEntries ← TmuxIO.ofIO shmDir.readDir
               expect (!(sibEntries.any (·.fileName.startsWith ".lt-"))) "shm sibling leaked"
-              let _ ← TmuxIO.ofIO (IO.Process.output {
-                cmd := "chmod", args := #["0555", shmDir.toString] })
-              try
-                let refused ←
-                  (withConnection { endpoint := ⟨shmSock⟩ } fun _ => pure ()).toBaseIO
-                expect (refused matches .error (.identity _))
-                  "EXDEV accepted under PinPolicy.require"
-                let directTitles ← withConnection {
-                    endpoint := ⟨shmSock⟩, pinPolicy := .fallbackDirect
-                  } fun borrowed => borrowed.project Format.paneTitle
-                expect (!directTitles.isEmpty) "PinPolicy.fallbackDirect failed on EXDEV"
-              finally
-                let _ ← (TmuxIO.ofIO (IO.Process.output {
-                  cmd := "chmod", args := #["0700", shmDir.toString] })).toBaseIO
+              if !isRoot then
+                chmodDir "0555" shmDir
+                try
+                  let refused ←
+                    (withConnection { endpoint := ⟨shmSock⟩ } fun _ => pure ()).toBaseIO
+                  expect (refused matches .error (.identity _))
+                    "EXDEV accepted under PinPolicy.require"
+                  let directTitles ← withConnection {
+                      endpoint := ⟨shmSock⟩, pinPolicy := .fallbackDirect
+                    } fun borrowed => borrowed.project Format.paneTitle
+                  expect (!directTitles.isEmpty) "PinPolicy.fallbackDirect failed on EXDEV"
+                finally
+                  discard (chmodDir "0700" shmDir).toBaseIO
             finally
-              let _ ← (TmuxIO.ofIO daemon.kill).toBaseIO
-              let _ ← (TmuxIO.ofIO daemon.wait).toBaseIO
+              let _ ← (TmuxIO.ofIO (IO.Process.output {
+                cmd := "kill", args := #["-TERM", toString daemon.pid] })).toBaseIO
+              let endMs := (← IO.monoMsNow) + 1000
+              let mut reaped := false
+              while !reaped && (← IO.monoMsNow) < endMs do
+                if (← TmuxIO.ofIO daemon.tryWait).isSome then reaped := true
+                else Internal.pause endMs 2
+              if !reaped then
+                let _ ← (TmuxIO.ofIO daemon.kill).toBaseIO
+                let _ ← (TmuxIO.ofIO daemon.wait).toBaseIO
         finally
           let _ ← (TmuxIO.ofIO (IO.FS.removeDirAll shmDir)).toBaseIO
   finally

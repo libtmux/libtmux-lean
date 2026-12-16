@@ -253,5 +253,9 @@ public def core : Suite Unit := do
   let direct : ConnectOptions := { req with pinPolicy := .fallbackDirect }
   check (req.pinPolicy == .require && direct.pinPolicy == .fallbackDirect &&
     req.pinPolicy != direct.pinPolicy) "PinPolicy variants"
+  let limit := if System.Platform.isOSX then 104 else 108
+  let tooLong := "/" ++ String.ofList (List.replicate (limit - 1) 'x')
+  let maxRes ← (withConnection { endpoint := ⟨tooLong⟩ } fun _ => pure ()).toBaseIO
+  check (maxRes matches .error (.invalid _)) "socket path limit enforces platform max"
 
 end Tests

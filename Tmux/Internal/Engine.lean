@@ -16,7 +16,7 @@ structure Endpoint where
   path : System.FilePath
 deriving Repr
 
-/-- Policy when {lit}`withConnection` borrows an endpoint that forbids socket hard links. -/
+/-- Policy for borrowing an existing endpoint when socket hard links are disallowed. -/
 inductive PinPolicy where
   /-- Require a hard-linked socket pin; fail before dispatching if hard linking fails. -/
   | require
@@ -32,7 +32,7 @@ structure ConnectOptions where
   executable : String := "tmux"
   /-- Budget for connecting. -/
   request : RequestOptions := {}
-  /-- Handling when hard-linking the socket fails across filesystems or permissions. -/
+  /-- Handling when socket hard linking fails (defaults to {name}`PinPolicy.require`). -/
   pinPolicy : PinPolicy := .require
 
 /-- Settings for a new foreground daemon on a unique private socket. -/
@@ -74,9 +74,14 @@ structure Connection where
   clientVersion : Version
   /-- Executable used during qualification and for every request in this scope. -/
   private executable : String
-  /-- Private hard link keeping dispatch bound to the observed inode when pinning succeeded. -/
+  /--
+  Private hard link pinning the observed inode, or {lit}`none` under
+  {name}`PinPolicy.fallbackDirect`.
+  -/
   private pin : Option System.FilePath
-  /-- Hard-link count observed on the pinned socket right after linking. -/
+  /--
+  Hard-link count observed after linking, or {lit}`0` under {name}`PinPolicy.fallbackDirect`.
+  -/
   private pinLinks : UInt64
   /-- Object identity shared with all observations and effect targets from this scope. -/
   private token : IO.Ref Unit
@@ -111,14 +116,18 @@ namespace Internal
 def baseArgs (path : System.FilePath) : Array String :=
   #["-S", path.toString, "-N", "-u", "-f", "/dev/null"]
 
-/-- Maximum Unix-domain socket path bytes allowed before the trailing NUL on this platform. -/
+/-- Maximum Unix-domain socket address buffer size in bytes (including trailing NUL). -/
 private def maxSocketPathBytes : Nat :=
   if System.Platform.isOSX then 104 else 108
 
+/-- Report whether {lit}`p` fits within a platform Unix-domain socket address buffer. -/
+private def pathFits (p : System.FilePath) : Bool :=
+  !p.toString.isEmpty && p.toString.utf8ByteSize < maxSocketPathBytes &&
+    !p.toString.contains '\x00'
+
 /-- Require a nonempty path with room for the platform Unix-domain socket terminator. -/
 private def checkPath (p : System.FilePath) : TmuxIO Unit := do
-  if p.toString.isEmpty || p.toString.utf8ByteSize ≥ maxSocketPathBytes ||
-      p.toString.contains '\x00' then
+  unless pathFits p do
     throw (.invalid s!"socket path must fit in a {maxSocketPathBytes}-byte Unix-domain address")
 
 /-- Parse the selected binary's own release before any command can start a daemon. -/
@@ -160,10 +169,13 @@ private def statNoFollow (path : System.FilePath) : TmuxIO IO.FS.Metadata :=
     | .noFileOrDirectory .. => .absent
     | e => .io e.toString) path.symlinkMetadata
 
-/-- Link the original socket into a private pin path without following symlinks. -/
-private def pinSocket (source pin : System.FilePath) : TmuxIO UInt64 := do
-  let info ← statNoFollow source
+/-- Verify without following symlinks that {lit}`path` names an existing Unix socket. -/
+private def requireSocket (path : System.FilePath) : TmuxIO Unit := do
+  let info ← statNoFollow path
   unless info.type == .other do throw (.invalid "expected a socket, not a file or symlink")
+
+/-- Hard-link a verified socket into a private pin path without following symlinks. -/
+private def linkSocket (source pin : System.FilePath) : TmuxIO UInt64 := do
   -- A hard link pins the inode even when the address is unlinked and reused between clients.
   IO.toEIO (fun e => .identity s!"cannot pin socket on this filesystem: {e}")
     (IO.FS.hardLink source pin)
@@ -171,40 +183,62 @@ private def pinSocket (source pin : System.FilePath) : TmuxIO UInt64 := do
   unless pinned.type == .other do throw (.invalid "expected a pinned socket")
   return pinned.numLinks
 
-/-- Remove a temporary file and its parent directory if both exist, ignoring cleanup misses. -/
-private def removePinDir (dir : System.FilePath) : IO Unit := do
-  let lease := dir / "l"
-  if ← lease.pathExists then IO.FS.removeFile lease
-  if ← dir.pathExists then IO.FS.removeDir dir
+/-- Check entry presence without following symlinks so dangling symlinks are still seen. -/
+private def existsNoFollow (path : System.FilePath) : IO Bool :=
+  return (← path.symlinkMetadata.toBaseIO).isOk
 
-/-- Acquire a same-filesystem socket pin when possible, trying a private sibling directory beside
-a borrowed endpoint before falling back to the temporary scope directory or {name}`PinPolicy`. -/
+/-- Remove a file or symlink if its directory entry exists, without following symlinks. -/
+private def removeIfPresent (path : System.FilePath) : IO Unit := do
+  if ← existsNoFollow path then IO.FS.removeFile path
+
+/-- Compare link metadata of {lit}`path` and {lit}`pin` against the observed pin link count. -/
+private def samePinnedSocket (path pin : System.FilePath) (minLinks : UInt64) : IO Bool := do
+  let ep ← path.symlinkMetadata
+  let pl ← pin.symlinkMetadata
+  return ep.type == .other && pl.type == .other && ep.numLinks == pl.numLinks &&
+    pl.numLinks ≥ minLinks && ep.modified == pl.modified
+
+/-- Remove a temporary file and its parent directory if present, ignoring absent paths. -/
+private def removePinDir (dir : System.FilePath) : IO Unit := do
+  removeIfPresent (dir / "l")
+  if ← existsNoFollow dir then IO.FS.removeDir dir
+
+/-- Acquire a same-filesystem socket pin when possible, trying a private {lit}`0700` sibling
+directory beside a borrowed endpoint before falling back to {lit}`tempDir` or {name}`PinPolicy`. -/
 private def acquirePin (endpoint tempDir : System.FilePath)
     (siblingRef : IO.Ref (Option System.FilePath)) (policy : PinPolicy) (owned : Bool) :
     TmuxIO (Option System.FilePath × UInt64) := do
-  let info ← statNoFollow endpoint
-  unless info.type == .other do throw (.invalid "expected a socket, not a file or symlink")
+  requireSocket endpoint
   if !owned then
     if let some parent := endpoint.parent then
-      let tag ← IO.rand 0 0x7FFFFFFF
-      let sibDir := parent / s!".lt-{tag}"
-      let sibPin := sibDir / "l"
-      if sibPin.toString.utf8ByteSize < maxSocketPathBytes then
-        if (← (IO.FS.createDir sibDir).toBaseIO).isOk then
+      for _ in [:4] do
+        let tag ← IO.rand 0 0x7FFFFFFF
+        let sibDir := parent / s!".lt-{tag}"
+        let sibPin := sibDir / "l"
+        if !pathFits sibPin then break
+        let mk ← (IO.Process.output {
+          cmd := "mkdir", args := #["-m", "0700", sibDir.toString] }).toBaseIO
+        if mk matches .ok { exitCode := 0, .. } then
           siblingRef.set (some sibDir)
-          match ← (pinSocket endpoint sibPin).toBaseIO with
+          match ← (linkSocket endpoint sibPin).toBaseIO with
           | .ok links => return (some sibPin, links)
-          | .error _ =>
+          | .error e =>
             discard (removePinDir sibDir).toBaseIO
             siblingRef.set none
+            if !(e matches .identity _) then throw e
+            break
+        if !(← TmuxIO.ofIO (existsNoFollow sibDir)) then break
   let tempPin := tempDir / "l"
-  checkPath tempPin
-  match ← (pinSocket endpoint tempPin).toBaseIO with
-  | .ok links => return (some tempPin, links)
-  | .error e =>
+  if !pathFits tempPin then
     match policy with
     | .fallbackDirect => return (none, 0)
-    | .require => throw e
+    | .require => checkPath tempPin
+  match ← (linkSocket endpoint tempPin).toBaseIO with
+  | .ok links => return (some tempPin, links)
+  | .error e =>
+    match policy, e with
+    | .fallbackDirect, .identity _ => return (none, 0)
+    | _, _ => throw e
 
 /-- Wait for an owned server to become ready or open an existing endpoint without starting it. -/
 private def connect (exe : String) (endpoint : Endpoint) (tempDir : System.FilePath)
@@ -254,16 +288,17 @@ def observed (c : Connection) (s : Snapshot) (startMs endMs : Nat) : Snapshot :=
 /-- Check that {lit}`endpoint` still matches the pinned socket inode metadata locally. -/
 private def pinValid (c : Connection) : BaseIO Bool := do
   let some pin := c.pin | return false
-  let .ok ep ← (statNoFollow c.endpoint.path).toBaseIO | return false
-  let .ok pinned ← (statNoFollow pin).toBaseIO | return false
-  return ep.type == .other && pinned.type == .other && ep.numLinks == pinned.numLinks &&
-    pinned.numLinks ≥ c.pinLinks && ep.modified == pinned.modified
+  return (← (samePinnedSocket c.endpoint.path pin c.pinLinks).toBaseIO).toOption == some true
 
 /-- Run the external {lit}`probe` subprocess to diagnose endpoint replacement or server drift. -/
 private def probeEndpoint (c : Connection) (b : Budget) : TmuxIO Unit := do
   c.count.modify (· + 1)
-  let current ← try probe c.executable c.endpoint.path b catch e => do
-    if e matches .identity _ | .unsupportedVersion _ | .absent then c.closed.set true
+  let current ← try
+    if c.pin.isNone then requireSocket c.endpoint.path
+    probe c.executable c.endpoint.path b
+  catch e => do
+    if e matches .identity _ | .unsupportedVersion _ | .absent | .invalid _ then
+      c.closed.set true
     throw e
   if current != c.daemon then
     c.closed.set true
@@ -480,30 +515,26 @@ private def stop (p : IO.Process.Child DaemonIO) : IO (Array String) := do
     pause forceEnd 2
   return #["foreground daemon could not be reaped"]
 
-/-- Verify via link metadata that {lit}`path` still refers to the same pinned socket inode. -/
-private def samePinnedSocket (path pin : System.FilePath) (minLinks : UInt64) : IO Bool := do
-  let ep ← path.symlinkMetadata
-  let pl ← pin.symlinkMetadata
-  return ep.type == .other && pl.type == .other && ep.numLinks == pl.numLinks &&
-    pl.numLinks ≥ minLinks && ep.modified == pl.modified
-
 /-- Remove only the scope's lease and any socket still identified as its own. -/
 private def remove (dir : System.FilePath) (siblingDir : Option System.FilePath)
     (owned exposed : Bool) (minLinks : UInt64) : IO Unit := do
   let pin := dir / "l"
   let path := dir / "s"
   let mut mismatch := false
-  if owned && (← path.pathExists) then
+  if owned && (← existsNoFollow path) then
     -- A socket in a caller-visible directory can have been replaced. Leave it alone.
     if exposed then
       let same ← (samePinnedSocket path pin minLinks).toBaseIO
       unless same.toOption == some true do mismatch := true
     unless mismatch do IO.FS.removeFile path
-  if ← pin.pathExists then IO.FS.removeFile pin
-  if let some sib := siblingDir then removePinDir sib
-  IO.FS.removeDir dir
+  removeIfPresent pin
+  let sibResult ← match siblingDir with
+    | some sib => (removePinDir sib).toBaseIO
+    | none => pure (.ok ())
   if mismatch then
     throw (IO.userError "server address changed, leaving replacement intact")
+  if ← existsNoFollow dir then IO.FS.removeDir dir
+  if let .error e := sibResult then throw e
 
 /--
 Keep the body result independent from errors while stopping the owner and removing the lease.

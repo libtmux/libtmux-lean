@@ -144,7 +144,7 @@ def waitForText (c : Connection) (pane : PaneRef) (needle : String)
     let screen ← TmuxIO.ofExcept (text "capture-pane" bytes)
     b.check "wait for text" .response
     if screen.contains needle then return screen
-    IO.sleep 10
+    pause b.untilMs 10 b.cancel
   throw (.protocol "wait ended without a result")
 
 /-- Poll a caller predicate with one monotonic outer deadline and cancellation check per attempt.
@@ -158,7 +158,7 @@ def waitFor (c : Connection) (probe : Connection → TmuxIO (Option α))
     if let some found ← probe c then
       b.check "wait for predicate" .response
       return found
-    IO.sleep 10
+    pause b.untilMs 10 b.cancel
   throw (.protocol "wait ended without a result")
 
 /-- Read one process observation with a target witness. Refuse printers known to

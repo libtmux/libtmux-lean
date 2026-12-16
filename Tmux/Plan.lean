@@ -1,7 +1,6 @@
 module
 
 public import Tmux.Operations
-import Std.Data.HashSet.Basic
 
 /-! Validate complete plans before dispatch. Results describe an attempted prefix and
 preserve every successful split even if a later action fails. -/

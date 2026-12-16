@@ -72,9 +72,9 @@ structure Connection where
   /-- Latch invalidation on disconnect, known replacement or scope exit. -/
   private closed : IO.Ref Bool
   /-- Keep identity checks and the subsequent client launch together on this connection. -/
-  private lock : Std.BaseMutex
+  private lock : Internal.AsyncLock
   /-- Serialize plans across their dependent requests while leaving ordinary reads independent. -/
-  private sequences : Std.BaseMutex
+  private sequences : Internal.AsyncLock
   /-- Count qualification and dispatch attempts separately for callers inspecting process cost. -/
   private count : IO.Ref Nat
 
@@ -164,7 +164,7 @@ private def connect (exe : String) (endpoint : Endpoint) (pin : System.FilePath)
   if owner.isSome then
     while !(← endpoint.path.pathExists) do
       b.check "server startup"
-      IO.sleep 1
+      pause b.untilMs 1 b.cancel
   let pinLinks ← pinSocket endpoint.path pin
   let daemon ← (show TmuxIO Daemon from do
     repeat
@@ -174,16 +174,19 @@ private def connect (exe : String) (endpoint : Endpoint) (pin : System.FilePath)
         -- bind(2) publishes the socket before the server enters listen(2).
         if owner.isNone then throw (.identity msg)
         b.check "server startup"
-        IO.sleep 1
+        pause b.untilMs 1 b.cancel
       | .error e => throw e
     throw (.identity "daemon unavailable"))
   if let some pid := owner then
     unless daemon.pid == pid.toNat do throw (.identity "unexpected foreground daemon")
   return ⟨endpoint, daemon, client, exe, pin, pinLinks, ← IO.mkRef (), ← IO.mkRef false,
-    ← Std.BaseMutex.new, ← Std.BaseMutex.new, ← IO.mkRef 1⟩
+    ← AsyncLock.new, ← AsyncLock.new, ← IO.mkRef 1⟩
 
 /-- Issue a target only for a checked observation or creation result. -/
 private def issued (c : Connection) {k : Kind} (id : Id k) : Ref k := ⟨id, c.token⟩
+
+/-- Bind an ID returned by a qualified control client to its parent connection. -/
+def bindRef (c : Connection) {k : Kind} (id : Id k) : Ref k := issued c id
 
 /-- Check that the target belongs to this connection and the scope is still open. -/
 def checkRef (c : Connection) {k : Kind} (r : Ref k) : TmuxIO Unit := do
@@ -414,12 +417,12 @@ private def stop (p : IO.Process.Child DaemonIO) : IO (Array String) := do
   let finish := (← IO.monoMsNow) + 1500
   while (← IO.monoMsNow) < finish do
     if let some _ ← p.tryWait then return #[]
-    IO.sleep 2
+    pause finish 2
   p.kill
   let forceEnd := (← IO.monoMsNow) + 1000
   while (← IO.monoMsNow) < forceEnd do
     if let some _ ← p.tryWait then return #["foreground daemon required forced termination"]
-    IO.sleep 2
+    pause forceEnd 2
   return #["foreground daemon could not be reaped"]
 
 /-- Remove only the scope's lease and any socket still identified as its own. -/

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.1.1 - 2026-12-16
+
+### What's changed
+
+- Align [Compare.lean guidance](scripts/README.md#compare-listing-strategies)
+  with 3.3a+ control attachment and sync
+  [repository metadata](.github/repository.json) with `lakefile.toml`. (#45)
+
 ## 0.1.0 - 2026-12-16
 
 ### What's new

@@ -60,7 +60,7 @@ The first [`Query.fetch`](../Tmux/Connection.lean) resolves one pane directly
 via [`Connection.onePaneRef`](../Tmux/Internal/Engine.lean), then changes the
 title. The second fetch reads the new value through `.oneIO`.
 
-[`Query`](../Tmux/Query.lean) covers sessions (`Query.sessions` with
+[`Query`](../Tmux/Query/Predicate.lean) covers sessions (`Query.sessions` with
 `SessionPred`), windows (`Query.windows` with `WindowPred`), panes
 (`Query.panes` with `PanePred`) and clients (`Query.clients` with
 `ClientPred`), with matching v1 codecs (`encode`/`decode`,

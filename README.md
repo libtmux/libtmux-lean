@@ -116,7 +116,7 @@ If sending fails after the split,
 
 ### Query panes and update a title
 
-Save a serializable [`Query.panes`](Tmux/Query.lean) request, resolve one
+Save a serializable [`Query.panes`](Tmux/Query/Predicate.lean) request, resolve one
 matching pane with [`onePaneRef`](Tmux/Internal/Engine.lean), change its title
 and read the updated row back via `oneIO`:
 
@@ -162,7 +162,7 @@ sessions, windows, panes and attached clients.
 Check [`Connection.supports`](Tmux/Operations.lean) and attach a typed control
 client on tmux 3.3a or later with
 [`Control.Delivery.bytes`](Tmux/Control/Channel.lean) (or `.events` /
-`.snapshot`), falling back to polling when needed:
+`.snapshots`), falling back to polling when needed:
 
 <!-- example Examples/Control.lean -->
 ```lean
@@ -212,12 +212,12 @@ ready
 | --- | --- |
 | Ergonomic refs | `onePaneRef`, `oneWindowRef`, `oneSessionRef`, `oneLinkRef`, `Selection.oneIO`, auto-proof `Percent.ofNat` |
 | Command coverage | Sessions, windows, panes, layouts, buffers, keys, hooks, options, env, popups, `pipe-pane`, `waitFor`, `rawUnchecked` |
-| Open schemas | Typed `Format.Schema` with counted `FieldName`, plus open validated `Key`, `Hook`, and `OptionKey` |
-| Typed queries | `Query` over `sessions`, `windows`, `panes`, and `clients` with v1 JSON codecs and `O(1)` ID indexes |
+| Open schemas | Typed `Format.Schema` with counted `FieldName`, plus open validated `Key`, `Hook` and `OptionKey` |
+| Typed queries | `Query` over `sessions`, `windows`, `panes` and `clients` with v1 JSON codecs and `O(1)` ID indexes |
 | Amortized cost | 1-launch compound snapshots and local pin revalidation; 0-subprocess `Control.snapshot` |
 | Control streams | Compile-time `Delivery`-indexed readers and non-polling wakeup gates across tmux 3.3a+ |
 | Unix portability | `PATH`-resolved `kill`, pure-Lean pin checks, macOS/Linux socket limits, `0700` sibling pin dirs, `PinPolicy` |
-| Formal proofs | Optional `Tmux.Proofs` (standard axioms only) covering protocol codecs, snapshots, selection, and layouts |
+| Formal proofs | Optional `Tmux.Proofs` (standard axioms only) covering protocol codecs, snapshots, selection and layouts |
 
 ## Install from Git
 
@@ -251,8 +251,8 @@ $ .lake/build/bin/downstream
 ```
 
 Commit your project's [`lean-toolchain`][toolchain] and
-[`lake-manifest.json`][manifest] (from [`Main.lean`][main]) for reproducible
-builds. If startup fails, check `tmux -V` and the
+[`lake-manifest.json`][manifest] for reproducible builds. If startup fails,
+check `tmux -V` and the
 [daemon requirements](docs/compatibility.md#check-the-daemon-before-dispatch).
 To use a running server, [borrow an explicit socket](docs/projections.md).
 

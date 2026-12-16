@@ -9,8 +9,9 @@
 Rework `README.md` to lead with short everyday recipes (`First`, `Commands`,
 `Query`), live control streaming (`Control`) and a capabilities summary table.
 Modernize `Examples/` (`onePaneRef`, `oneSessionRef`, `oneWindowRef`, `oneIO`,
-`Percent.ofNat 40`) and refresh `docs/` guides for Unix portability,
-compound snapshots, typed queries and expanded operations. (#44)
+`Percent.ofNat 40`) and refresh [commands](docs/commands.md),
+[queries](docs/queries.md) and [control](docs/control.md) for Unix
+portability, compound snapshots, typed queries and expanded operations. (#44)
 
 ## 0.0.2 - 2026-12-16
 

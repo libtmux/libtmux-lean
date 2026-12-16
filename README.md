@@ -116,7 +116,7 @@ If sending fails after the split,
 
 ### Query panes and update a title
 
-Save a serializable [`Query.panes`](Tmux/Query/Predicate.lean) request, resolve one
+Save a [`Query.panes`](Tmux/Query/Predicate.lean) request, resolve one
 matching pane with [`onePaneRef`](Tmux/Internal/Engine.lean), change its title
 and read the updated row back via `oneIO`:
 
@@ -237,7 +237,7 @@ compile against this revision:
 [[require]]
 name = "libtmux"
 git = "https://github.com/libtmux/libtmux-lean.git"
-rev = "c0867bdf7255100b6700d51e5a13a25ba1ed5c0d"
+rev = "46f8b7f869581cd66524ebd677f776982edcd5da"
 ```
 
 ### Run an example
@@ -272,7 +272,7 @@ To use a running server, [borrow an explicit socket](docs/projections.md).
 
 - Read release notes in the [changelog](CHANGELOG.md).
 - Check [compatibility](docs/compatibility.md) before borrowing a server: the
-  library tries a private `0700` sibling pin directory first, then `TMPDIR`, or
+  library tries a private `0700` sibling pin directory first, then `TMPDIR` or
   direct probing under `PinPolicy.fallbackDirect`.
 - Build the API reference locally from [the site guide](docs/libtmux.org.md).
 - This [MIT-licensed](LICENSE) package has no external Lean dependencies. See

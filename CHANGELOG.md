@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0 - 2026-12-16
+
 ### What's new
 
 #### Lead README with everyday recipes and refresh docs

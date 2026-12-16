@@ -219,7 +219,9 @@ public def external (mode path exe release client : String) : Suite Unit := do
     if mode == "identity" then
       let some v := Version.parse? release | throw (.invalid "unknown daemon release")
       expect (c.supports .deleteNamed == v.atLeast (.stable 4)) "wrong buffer eligibility"
-      expect (c.supports .control == v.atLeast (.stable 7)) "wrong control eligibility"
+      expect (c.supports .control) "wrong control eligibility"
+      expect (c.supports .controlPaneOff == v.atLeast (.stable 7))
+        "wrong control pane off eligibility"
       expect (c.supports .jsonLayout == v.atLeast (.stable 8)) "wrong layout eligibility"
       return c.daemon.pid
     if mode == "cleanup" then

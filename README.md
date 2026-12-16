@@ -217,9 +217,9 @@ If the send fails after the split,
 
 ## [`Connection.withControl`](Tmux/Control.lean) watches an echo
 
-The [echo program](Examples/Control.lean) reads pane bytes on tmux 3.7 or
-newer. On earlier supported releases,
-[`Connection.waitForText`](Tmux/Capture.lean) polls the screen.
+The [echo program](Examples/Control.lean) reads pane bytes on tmux 3.3a or
+newer. On earlier releases, [`Connection.waitForText`](Tmux/Capture.lean)
+polls the screen.
 
 <!-- example Examples/Control.lean -->
 ```lean
@@ -231,7 +231,7 @@ import Tmux.Control
 open Tmux
 
 /-- Read only the chosen pane. A single write can produce several chunks. -/
-private def echo (client : Control) (pane : PaneRef) : TmuxIO Unit := do
+private def echo (client : Control .bytes) (pane : PaneRef) : TmuxIO Unit := do
   let expected := "ready".toUTF8
   let untilMs := (← IO.monoMsNow) + 5000
   let _ ← client.sendText pane "ready"

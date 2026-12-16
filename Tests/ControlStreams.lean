@@ -10,7 +10,8 @@ namespace Tests
 open Tmux
 
 /-- Checks the caller's expected bytes across arbitrary boundaries in tmux notifications. -/
-private def readBytes (client : Control) (pane : PaneRef) (expected : ByteArray) : TmuxIO Unit := do
+private def readBytes (client : Control .bytes) (pane : PaneRef) (expected : ByteArray) :
+    TmuxIO Unit := do
   let untilMs := (← IO.monoMsNow) + 4000
   let mut seen := ByteArray.empty
   while seen.size < expected.size do
@@ -30,14 +31,11 @@ private def traffic (c : Connection) (session : SessionRef) (p : PaneRef) : Scen
   let _ ← c.waitForText source "READY"
   let hook := s!"send-keys -t {source.id} -l g"
   let _ ← c.raw #["set-hook", "-g", "client-attached", hook]
-  let (wrong, refusedGap) ← c.withControl session { delivery := .bytes } fun client => do
+  let _ ← c.withControl session { delivery := .bytes } fun client => do
     readBytes client source ⟨#[255, 0, 92, 13, 10]⟩
     let message := "界' \"$x\" \\%end #{pane_id};"
     let _ ← client.sendText source message
     readBytes client source message.toUTF8
-    return (← client.nextEvent.toBaseIO, ← (client.setOutput source .off).toBaseIO)
-  verify (wrong matches .error (.invalid _)) "event reader consumed bytes"
-  verify (refusedGap matches .error (.invalid _)) "ordered reader allowed intentional gap"
   let _ ← c.raw #["set-hook", "-gu", "client-attached"]
   c.killPane source
 
@@ -45,7 +43,10 @@ private def traffic (c : Connection) (session : SessionRef) (p : PaneRef) : Scen
 private def coalesced (c : Connection) (session : SessionRef) (p : PaneRef) : Scenario Unit := do
   c.setPaneTitle p "initial"
   let values ← c.withControl session { delivery := .snapshots, maxEvents := 1 } fun client => do
+    let before ← c.clientCount
     let original ← client.nextSnapshot
+    if (← c.clientCount) != before then
+      throw (.invalid "control nextSnapshot launched a subprocess")
     let token ← CancelToken.new
     token.cancel
     let .error (.cancelled _) ← (client.nextSnapshot { cancel := some token }).toBaseIO
@@ -57,6 +58,15 @@ private def coalesced (c : Connection) (session : SessionRef) (p : PaneRef) : Sc
     let new ← latest.panes.one
     return (old.title, new.title)
   verify (values == ("initial", "last")) "changed observation or stale watch"
+  c.setPaneTitle p "aaaa"
+  let eqTitle ← c.withControl session { delivery := .snapshots } fun client => do
+    let first ← client.nextSnapshot
+    if (← first.panes.one).title != "aaaa" then
+      throw (.invalid "missing equal-length initial title")
+    c.setPaneTitle p "bbbb"
+    let second ← client.nextSnapshot { timeoutMs := 3000 }
+    return (← second.panes.one).title
+  verify (eqTitle == "bbbb") "equal-length title change missed subscription"
 
 /-- Retained bytes precede a visible terminal failure. Catching it cannot hide the gap. -/
 private def overflow (c : Connection) (session : SessionRef) (p : PaneRef) : Scenario Unit := do

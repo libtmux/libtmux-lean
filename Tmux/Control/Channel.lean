@@ -2,6 +2,7 @@ module
 
 public import Tmux.Control.Protocol
 public import Tmux.Internal.Engine
+public import Std.Sync.Channel
 
 /-! One reply slot belongs to the serialized writer. The reader can fill that slot
 without taking the writer lock. It also buffers events that arrive before the attachment
@@ -77,10 +78,8 @@ structure Expected where
   /-- A 3.7 pause or continue can print its notification inside the requesting block. -/
   notice : Option String := none
 
-/-- Centralizes ownership of the input pipe, reply slot and delivery queue. -/
+/-- Centralizes ownership of the reply slot, interrupt hook and delivery queue. -/
 structure State where
-  /-- Releasing this handle closes the pipe once an outstanding write returns. -/
-  input : Option IO.FS.Handle
   /-- Released before reaping so an escaped client retains no process or read handles. -/
   interrupt : Option (IO Unit)
   /-- Set before the writer dispatches a line. -/
@@ -89,7 +88,7 @@ structure State where
   reply : Option Block := none
   /-- A handled command failure can make a healthy tmux client exit with status one. -/
   sawError : Bool := false
-  /-- Counts queued and running calls even while the writer mutex is unavailable. -/
+  /-- Counts queued and running calls even while the writer lock is unavailable. -/
   requests : Nat := 0
   /-- Coalesced change signal. The first watch read always fetches a snapshot. -/
   dirty : Bool := true
@@ -116,7 +115,11 @@ structure Shared where
   /-- Short critical sections protect the queues, never a possibly blocking pipe read. -/
   state : Std.Mutex State
   /-- Held from dispatch through consumption of the matching response. -/
-  writer : Std.BaseMutex
+  writer : AsyncLock
+  /-- Broadcast whenever reply, events, dirty flag, terminal error or closing changes. -/
+  gate : Gate
+  /-- Unbounded FIFO feeding the single persistent stdin writer task; closed on teardown. -/
+  writeQueue : Std.CloseableChannel (ByteArray × IO.Promise (Except IO.Error Unit))
 
 /-- Includes the content of unknown notifications and server-generated command replies. -/
 private def cost : Event → Nat
@@ -172,14 +175,18 @@ private def route (c : Shared) (s : State) : Frame → Except Error State
   | .event event => deliver c s event
   | .block block => routeBlock c s block
 
-/-- Latches the first failure and abandons a potentially blocked writer under the same lock. -/
-def fail (c : Shared) (reason : Error) (interrupt := true) : BaseIO Unit :=
-  c.state.atomically do
+/-- Latches the first failure and abandons a potentially blocked writer without holding the mutex
+across signal dispatch. -/
+def fail (c : Shared) (reason : Error) (interrupt := true) : BaseIO Unit := do
+  let stop? ← c.state.atomically do
     let s ← get
-    if s.closing || s.terminal.isSome then return
-    set { s with terminal := some reason, input := none }
-    if interrupt then
-      if let some stop := s.interrupt then discard stop.toBaseIO
+    if s.closing || s.terminal.isSome then return none
+    let stop := if interrupt then s.interrupt else none
+    set { s with terminal := some reason, interrupt := if interrupt then none else s.interrupt }
+    discard <| c.writeQueue.close.toBaseIO
+    return stop
+  c.gate.broadcast
+  if let some stop := stop? then discard stop.toBaseIO
 
 /-- Routes a frame without waiting for the application to empty its event queue. -/
 def receive (c : Shared) (frame : Frame) : BaseIO Bool := do
@@ -196,7 +203,9 @@ def receive (c : Shared) (frame : Frame) : BaseIO Bool := do
   | .error e =>
     fail c e
     return false
-  | .ok accepted => return accepted
+  | .ok accepted =>
+    c.gate.broadcast
+    return accepted
 
 /-- A raw reader first sees retained events, then the terminal loss or disconnect. -/
 def pop (c : Shared) : TmuxIO (Option Event) :=

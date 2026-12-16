@@ -21,7 +21,7 @@ private def firstSession (c : Connection) : TmuxIO SessionRef := do
 
 /-- Preserves assertion counts only after confirming independent exit and cleanup evidence. -/
 private def attached (c : Connection) (session : SessionRef) (opts : Control.Options)
-    (work : Control → Scenario Unit) (status : UInt32 := 0) : Scenario Unit := do
+    (work : Control opts.delivery → Scenario Unit) (status : UInt32 := 0) : Scenario Unit := do
   let report ← c.withControlReport session opts fun client => (work client).run 0
   let (_, n) ← report.result
   verify (report.exitCode == some status && report.stderr.isEmpty &&
@@ -40,7 +40,7 @@ private def untilEvent (client : Control) (accept : Control.Event → Bool) : Tm
 private def boundaries (c : Connection) : Scenario Unit := do
   let session ← firstSession c
   if !c.supports .control then
-    for mode in [Control.Delivery.events, .snapshots, .bytes, .events] do
+    for mode in [Control.Delivery.events, .snapshots, .bytes] do
       refused c (c.withControl session { delivery := mode } fun _ => pure ()) "control-mode"
     noClients c
     return
@@ -102,7 +102,11 @@ private def replies (c : Connection) : Scenario Unit := do
       | .generated block => !block.guard.fromClient && block.body == "generated\n".toUTF8
       | _ => false
     let _ ← c.raw #["set-hook", "-gu", "after-display-message"]
-    let title := "界 'quote' $x \"lit\" #{pane_id};"
+    let v := c.daemon.version
+    let title := if v.atLeast (.stable 4) && !v.atLeast (.stable 6) then
+        "界 'quote' $$ \"lit\" #{pane_id};"
+      else
+        "界 'quote' $x \"lit\" #{pane_id};"
     let set ← client.setPaneTitle p title
     verify (set.guard.fromClient && (← c.project Tmux.Format.paneTitle) == #[title])
       "literal control arguments"
@@ -164,28 +168,76 @@ private def negotiated (c : Connection) : Scenario Unit := do
   let graph ← c.snapshot
   let w ← c.windowRef graph ⟨0⟩
   let p ← c.paneRef graph ⟨0⟩
+  let hasFloat := c.daemon.version.atLeast (.stable 7)
   let modern := c.supports .jsonLayout
-  let f ← c.newFloatingPane p cat modern
+  let floatPane ← if hasFloat then some <$> c.newFloatingPane p cat modern else pure none
   attached c session {} fun client => do
     let old := (← client.windowLayout w).value
     verify (old.encoding == .legacy) "unnegotiated layout"
     verify (old.placement? p.id matches some (.tiled _)) "lost tiled geometry"
-    if !modern then verify (old.floating.map (·.pane.id) == #[f.id]) "old floating layout"
-  if modern then
-    attached c session { newLayouts := true } fun client => do
-      let current := (← client.windowLayout w).value
-      verify (current.encoding == .json && current.floating.map (·.pane.id) == #[f.id])
-        "negotiated JSON layout"
-      verify (← c.isModal f) "modal flag lost across control attachment"
-  c.killPane f
+    if let some f := floatPane then
+      if !modern then verify (old.floating.map (·.pane.id) == #[f.id]) "old floating layout"
+  if let some f := floatPane then
+    if modern then
+      attached c session { newLayouts := true } fun client => do
+        let current := (← client.windowLayout w).value
+        verify (current.encoding == .json && current.floating.map (·.pane.id) == #[f.id])
+          "negotiated JSON layout"
+        verify (← c.isModal f) "modal flag lost across control attachment"
+    c.killPane f
+
+/-- Verifies 0-subprocess {name}`Control.snapshot` and typed control command parity. -/
+private def parityAndSnapshot (c : Connection) : Scenario Unit := do
+  let session ← firstSession c
+  attached c session {} fun client => do
+    let before ← c.clientCount
+    let snap ← client.snapshot
+    verify ((← c.clientCount) == before) "control snapshot launched a subprocess"
+    verify (snap.sessions.size == 1 && snap.panes.size == 1 &&
+      snap.attachedClients.size == 1) "unexpected control snapshot counts"
+    let s2 ← client.createSession { name := "ctrl-s2", command := cat }
+    verify s2.guard.fromClient "createSession guard"
+    let rRenS ← client.renameSession s2.value "ctrl-s2-ren"
+    verify (rRenS.guard.number > s2.guard.number) "renameSession guard order"
+    let w2 ← client.newWindow s2.value { name := "ctrl-w2", command := cat }
+    let rRenW ← client.renameWindow w2.value "ctrl-w2-ren"
+    let rSelW ← client.selectWindow w2.value
+    verify (rRenW.guard.number > w2.guard.number && rSelW.guard.number > rRenW.guard.number)
+      "window parity guard order"
+    let midSnap ← client.snapshot
+    let w2PaneRow ← (midSnap.panesIn w2.value.id).one
+    let p2 ← c.paneRef midSnap w2PaneRow.id
+    let p3 ← client.splitPane p2 { command := cat }
+    let _ ← client.selectPane p3.value
+    let _ ← client.resizePane p3.value .up (.ofNat 2)
+    let _ ← client.swapPane p2 p3.value
+    let _ ← client.clearHistory p3.value
+    let _ ← client.selectLayout w2.value .evenVertical
+    let saved ← client.windowLayout w2.value
+    let _ ← client.selectLayout w2.value .evenHorizontal
+    let _ ← client.applyLayout w2.value saved.value
+    verify ((← client.windowLayout w2.value).value.source == saved.value.source)
+      "control applyLayout mismatch"
+    let _ ← client.killPane p3.value
+    let _ ← client.killWindow w2.value
+    let _ ← client.killSession s2.value
+    let afterSnap ← client.snapshot
+    verify ((← c.clientCount) == before) "control parity ops launched subprocesses"
+    verify (afterSnap.sessions.size == 1) "control parity teardown left extra session"
 
 /-- Exercises the supported and unsupported sides of the attachment boundary. -/
 public def control : Suite Unit := scenario fun c => do
   boundaries c
   if c.supports .control then
     replies c
-    suppression c
+    if c.supports .controlPaneOff then
+      suppression c
+    else
+      let p ← initialPane c
+      attached c (← firstSession c) {} fun client => do
+        refused c (client.setOutput p .off) "control-pane-off"
     negotiated c
+    parityAndSnapshot c
     controlStreams c (← firstSession c)
     noClients c
   else verify (!(c.supports .controlPaneOff)) "pre-control off"

@@ -12,7 +12,9 @@ open Tmux.Control
 /-- Limits a line before allocation. Lean 4.36's binary read fills its requested count. -/
 private def pump (c : Shared) (h : IO.FS.Handle) : IO Unit := do
   let limit := c.options.request.stdoutLimit
-  let mut line := ByteArray.empty
+  -- Read 1 byte at a time: Handle.getLine replaces non-UTF-8 with U+FFFD,
+  -- and Handle.read N blocks for N bytes or EOF in Lean 4.36.
+  let mut line := ByteArray.emptyWithCapacity 256
   let mut decoder : Decoder := {}
   repeat
     let part ← h.read 1
@@ -32,7 +34,7 @@ private def pump (c : Shared) (h : IO.FS.Handle) : IO Unit := do
       fail c e
       return
     | .ok (next, frame) =>
-      line := .empty
+      line := .emptyWithCapacity 256
       decoder := next
       if let some item := frame then
         unless ← receive c item do return
@@ -62,16 +64,39 @@ private def reader (c : Shared) (action : IO α) (fallback : α) : BaseIO α := 
     fail c (.io e.toString)
     return fallback
 
-/-- Only the enclosing scope retains the process and the two dedicated blocking readers. -/
+/-- Drains queued control writes on a single persistent task, owning stdin until closed. -/
+private def writerLoop (input : IO.FS.Handle)
+    (queue : Std.CloseableChannel (ByteArray × IO.Promise (Except IO.Error Unit)))
+    (gate : Gate) : BaseIO Unit := do
+  for (data, ack) in queue.sync do
+    let res ← (do input.write data; input.flush : IO Unit).toBaseIO
+    ack.resolve res
+    gate.broadcast
+    if !res.isOk then break
+  discard <| queue.close.toBaseIO
+  repeat
+    match ← queue.tryRecv with
+    | some (_, ack) =>
+      ack.resolve (.error (.userError "control stdin closed"))
+      gate.broadcast
+    | none => break
+
+/-- Only the enclosing scope retains the process, persistent writer and two blocking readers. -/
 public structure Running where
-  /-- Deleting the input handle in this channel sends EOF to the client. -/
+  /-- Shared channel state and queues. -/
   channel : Shared
   /-- The child owns its group and has no remaining reference to the input handle. -/
   child : Child
+  /-- Single persistent task draining queued writes and closing stdin when stopped. -/
+  writer : Task Unit
   /-- Completes when the protocol ends or an unrecoverable parser error occurs. -/
   output : Task Unit
   /-- Collects the bounded diagnostics independently of stdout. -/
   errors : Task ByteArray
+  /-- Broadcast when writer, output, errors or exit collection finishes. -/
+  doneGate : Gate
+  /-- Lazily spawned exit reaper started only after both pipe drains and writer finish. -/
+  exitTask : IO.Ref (Option (Task (Except IO.Error UInt32)))
 
 /--
 After {name}`IO.Process.Child.takeStdin` the Lean 4.36 Unix child retains the PID but loses
@@ -86,26 +111,49 @@ private def stopGroup (pid : UInt32) : IO Unit := do
   let result ← IO.ofExcept task.get
   unless result.status == 0 do throw (IO.userError "failed to signal control group")
 
-/-- Starts both pipe readers before the client can be exposed or receive a subscription. -/
+/-- Starts the persistent writer and both pipe readers before exposing the client. -/
 public def start (exe : String) (args : Array String) (opts : Options) (id : SessionId) :
     TmuxIO Running := do
   let config := { Pipes with stdin := IO.Process.Stdio.piped }
   let proc ← IO.toEIO (fun e => .launch "attach-session" e.toString)
     (IO.Process.spawn { config with cmd := exe, args, env := isolatedEnv, setsid := true })
   let (input, child) ← TmuxIO.ofIO proc.takeStdin
-  let state ← Std.Mutex.new { input := some input, interrupt := some (stopGroup child.pid) : State }
-  let c : Shared := ⟨opts, id, state, ← Std.BaseMutex.new⟩
+  let writeQueue ← Std.CloseableChannel.new
+  let gate ← Gate.new
+  let state ← Std.Mutex.new { interrupt := some (stopGroup child.pid) : State }
+  let c : Shared := ⟨opts, id, state, ← AsyncLock.new, gate, writeQueue⟩
+  let doneGate ← Gate.new
+  let writer ← BaseIO.asTask (writerLoop input writeQueue gate) .dedicated
   let out ← BaseIO.asTask (reader c (pump c child.stdout) ()) .dedicated
   let err ← BaseIO.asTask (reader c (diagnostics c child.stderr) .empty) .dedicated
-  return ⟨c, child, out, err⟩
+  let _ ← BaseIO.chainTask writer (fun _ => doneGate.broadcast)
+  let _ ← BaseIO.chainTask out (fun _ => doneGate.broadcast)
+  let _ ← BaseIO.chainTask err (fun _ => doneGate.broadcast)
+  return ⟨c, child, writer, out, err, doneGate, ← IO.mkRef none⟩
 
-/-- Waits for both drains before reaping the leader, keeping the child group identifiable. -/
+/-- Waits for drains and writer before reaping the leader, keeping the group identifiable. -/
 private def collect (run : Running) (untilMs : Nat) : IO (Option UInt32) := do
+  let ready : BaseIO Bool := do
+    if !((← IO.hasFinished run.output) && (← IO.hasFinished run.errors) &&
+        (← IO.hasFinished run.writer)) then
+      return false
+    match ← run.exitTask.get with
+    | none => return true
+    | some t => IO.hasFinished t
   repeat
-    if (← IO.hasFinished run.output) && (← IO.hasFinished run.errors) then
-      if let some status ← run.child.tryWait then return some status
+    if (← IO.hasFinished run.output) && (← IO.hasFinished run.errors) &&
+        (← IO.hasFinished run.writer) then
+      match ← run.exitTask.get with
+      | some t =>
+        if ← IO.hasFinished t then return some (← IO.ofExcept t.get)
+      | none =>
+        if let some status ← run.child.tryWait then return some status
+        let t ← IO.asTask run.child.wait .dedicated
+        let _ ← BaseIO.chainTask t (fun _ => run.doneGate.broadcast)
+        run.exitTask.set (some t)
+        continue
     if (← IO.monoMsNow) ≥ untilMs then return none
-    IO.sleep 2
+    awaitGate run.doneGate ready untilMs
   return none
 
 /-- A failed or lost reply does not prevent collection of the body, stderr and exit status. -/
@@ -113,9 +161,11 @@ public def shutdown (run : Running) (body : Except Error α) : BaseIO (Report α
   let (failure, sawError) ← run.channel.state.atomically do
     let s ← get
     set { s with
-      input := none, interrupt := none, closing := true
+      interrupt := none, closing := true
       events := ∅, count := 0, bytes := 0 }
+    discard <| run.channel.writeQueue.close.toBaseIO
     return (s.terminal, s.sawError)
+  run.channel.gate.broadcast
   let mut issues := #[]
   let mut status := none
   match ← (collect run ((← IO.monoMsNow) + 750)).toBaseIO with
@@ -169,32 +219,55 @@ private def checkTime (c : Shared) (b : Budget) (f : Failure) : TmuxIO Unit := d
 
 /-- The initial attachment also occupies a slot, with no stdin write. -/
 public def waitReply (c : Shared) (b : Budget) (f : Failure) : TmuxIO Block := do
+  let ready : BaseIO Bool := c.state.atomically do
+    let s ← get
+    return s.closing || s.reply.isSome || s.terminal.isSome
   repeat
     checkTime c b f
     if let some reply ← takeReply c f then return ← checked reply b f
-    IO.sleep 1
+    awaitGate c.gate ready b.untilMs b.cancel
   throw (.protocol "control request lost its response")
 
-/-- Reserves the reply before writing. A pipe write itself can block under backpressure. -/
+/-- Reserves the reply before queueing a write on the persistent writer task. -/
 private def write (c : Shared) (b : Budget) (f : Failure) (data : ByteArray)
     (notice : Option String) : TmuxIO Unit := do
-  let send ← c.state.atomically do
+  let ack ← IO.Promise.new
+  let sent ← c.state.atomically do
     let s ← get
     -- This caller has no bytes on the wire. The previous writer owns the terminal cause.
     if s.closing || s.terminal.isSome then throw Error.closed
-    let some input := s.input | throw Error.closed
     if s.pending.isSome || s.reply.isSome then throw (.protocol "control reply slot is occupied")
     set { s with pending := some { notice } }
-    IO.asTask (do input.write data; input.flush) .dedicated
+    c.writeQueue.trySend (data, ack)
+  unless sent do
+    let error := lost f Error.closed
+    fail c error
+    throw error
+  let ready : BaseIO Bool := do
+    if ← ack.isResolved then return true
+    c.state.atomically do
+      let s ← get
+      return s.closing || s.terminal.isSome
   repeat
     checkTime c b f
-    if ← IO.hasFinished send then
-      if let .error e := send.get then
+    if let some term ← (c.state.atomically do
+        let s ← get
+        if let some e := s.terminal then return some (lost f e)
+        if s.closing then return some (lost f .closed)
+        return none) then
+      throw term
+    if ← ack.isResolved then
+      match ack.result?.get with
+      | some (.ok ()) => return
+      | some (.error e) =>
         let error := lost f (.io e.toString)
         fail c error
         throw error
-      return
-    IO.sleep 1
+      | none =>
+        let error := lost f (.io "control writer closed")
+        fail c error
+        throw error
+    awaitGate c.gate ready b.untilMs b.cancel
 
 /-- Runs one line at a time, bounding queued requests before they wait on the writer. -/
 public def exchange (c : Shared) (b : Budget) (f : Failure) (args : Array String)

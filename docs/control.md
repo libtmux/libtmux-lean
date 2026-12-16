@@ -5,11 +5,12 @@ string is enough. On stable tmux 3.3a and later it polls joined screen
 rows, rejects a dead pane and checks for ambiguous hook output. No client
 attaches. A match says only that the text appeared on the screen.
 
-To read process bytes as they arrive on tmux 3.7 or later, import
+To read process bytes as they arrive on tmux 3.3a or later, import
 [`Tmux.Control`](../Tmux/Control.lean) and open a control client on one
 session. This changes the server's attached client list and can trigger
 the owner's hooks. The library asks tmux to ignore this client's size
-when choosing window dimensions.
+when choosing window dimensions. Per-pane output suppression via
+[`Control.setOutput`](../Tmux/Control.lean) requires tmux 3.7 or later.
 
 ## Observe one echo
 
@@ -36,17 +37,6 @@ import Tmux.Control
 
 open Tmux
 
-/-- Read only the chosen pane. A single write can produce several chunks. -/
-private def echo (client : Control) (pane : PaneRef) : TmuxIO Unit := do
-  let expected := "ready".toUTF8
-  let untilMs := (← IO.monoMsNow) + 5000
-  let _ ← client.sendText pane "ready"
-  let mut seen := ByteArray.empty
-  while seen.size < expected.size do
-    let chunk ← client.nextOutput { timeoutMs := untilMs - (← IO.monoMsNow) }
-    if chunk.pane == pane.id then seen := seen ++ chunk.bytes
-  unless seen == expected do throw (.protocol "unexpected echo")
-
 /-- Check the echo before printing the result. The scope owns both clients. -/
 def main : IO Unit := do
   TmuxIO.run <| withPrivateServer {
@@ -59,7 +49,15 @@ def main : IO Unit := do
       let s ← TmuxIO.ofExcept (graph.sessions.one.mapError Error.selection)
       let session ← c.sessionRef graph s.id
       c.withControl session { delivery := .bytes } fun client => do
-        echo client pane
+        let expected := "ready".toUTF8
+        let untilMs := (← IO.monoMsNow) + 5000
+        let _ ← client.sendText pane "ready"
+        let mut seen := ByteArray.empty
+        while seen.size < expected.size do
+          let ms := untilMs - (← IO.monoMsNow)
+          let chunk ← client.nextOutput { timeoutMs := ms }
+          if chunk.pane == pane.id then seen := seen ++ chunk.bytes
+        unless seen == expected do throw (.protocol "unexpected echo")
     else
       c.sendText pane "ready"
       discard <| c.waitForText pane "ready"
@@ -73,10 +71,10 @@ After the supervisor identifies tmux, the program prints one line.
 ready
 ```
 
-On 3.3a through 3.6b the example deliberately accepts the weaker screen
-observation. An explicit request to attach on those releases returns
-`Error.unsupported` before launching a client. If every byte matters,
-report the unsupported operation to your caller.
+On 3.3a through 3.6b the attached client supports events, snapshots, byte
+streams and typed command parity, while per-pane suppression via `setOutput`
+requires 3.7. When `c.supports .controlPaneOff` is false, calling `setOutput`
+returns `Error.unsupported` before dispatching.
 
 ## Choose one reader
 
@@ -101,19 +99,21 @@ setup count toward the queue limits.
   full snapshot. Later calls can combine several observed changes into
   one read.
 
-[`Control.listPanes`](../Tmux/Control.lean) can report rows for every
-session. Output notifications cover the attached session. The watch uses
-its notifications to trigger [fresh reads](architecture.md#interpret-the-graph).
-A change elsewhere may never trigger one. A reader for another mode
-returns `Error.invalid`.
+[`Control.listPanes`](../Tmux/Control.lean) and
+[`Control.snapshot`](../Tmux/Control.lean) read server state over the control
+channel with zero subprocesses. Output notifications cover the attached session.
+The watch uses its notifications to trigger
+[fresh control snapshots](architecture.md#interpret-the-graph). A change
+elsewhere may never trigger one. The handle type `Control mode` indexes the
+chosen delivery contract so mismatched readers are rejected at compile time.
 
 In events mode [`Control.setOutput`](../Tmux/Control.lean) can suppress
-future output. Already queued data can still arrive. When all attached
-clients turn output off, [tmux can suspend reads][off] from the pane.
-A second observer in the [delivery test](../Tests/Control.lean) checks
-what the pane actually printed. Pausing and continuing can leave a gap.
-The byte reader rejects intentional suppression and reports a gap if the
-server pauses delivery.
+future output on tmux 3.7 or later. Already queued data can still arrive. When
+all attached clients turn output off, [tmux can suspend reads][off] from the
+pane. A second observer in the [delivery test](../Tests/Control.lean) checks
+what the pane actually printed. Pausing and continuing can leave a gap. The
+byte reader statically disallows `setOutput` and reports a gap if the server
+pauses delivery.
 
 ## Resolve a failed request
 

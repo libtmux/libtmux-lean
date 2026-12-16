@@ -62,7 +62,7 @@ structure Claim where
 
 /-- First supported stable release and the behavior it gates. -/
 def capability : Capability → Version × Claim
-  | .control => (.stable 7, ⟨"control-mode", "Control mode",
+  | .control => (.minimum, ⟨"control-mode", "Control mode",
       "Attach a managed control client to one session.",
       ["Tmux.Connection.withControl", "Tmux.Connection.withControlReport"],
       [("attach-session", [])]⟩)

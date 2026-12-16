@@ -115,6 +115,9 @@ private def checkFailures : IO Unit := do
   diagnostic "import Tmux.Pure\nexample (w : Tmux.WindowId) : Tmux.PaneId := w\n" "Type mismatch"
   diagnostic "import Tmux.Pure\n#check Tmux.PanePred.textPrefix Tmux.PaneField.width \"100\"\n"
     "Application type mismatch"
+  diagnostic ("import Tmux\nimport Tmux.Control\n" ++
+    "example (c : Tmux.Control .snapshots) : Tmux.TmuxIO Tmux.Control.Output := c.nextOutput\n")
+    "Application type mismatch"
 
 /--
 Audit theorems and manifest bytes, then detect drift and missing guards on disposable copies.

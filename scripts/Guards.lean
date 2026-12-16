@@ -15,7 +15,7 @@ offline.
 -/
 private def cases : List (String × Except Error Unit) := [
   ("floor", literal (.stable 3) #["new", "-d"]),
-  ("control-mode", Version.require (.stable 6) .control),
+  ("control-mode", Version.require (.stable 3) .control),
   ("control-pane-off", Version.require (.stable 6) .controlPaneOff),
   ("buffer-delete-named", literal .minimum #["delete-b", "-bmissing"]),
   ("buffer-rename", literal .minimum #["setb", "-bmissing", "-n", "next"]),
@@ -38,7 +38,7 @@ def main : IO UInt32 := do
   for (name, result) in cases do
     let refused := match result with
       | .error (.unsupported feature _) => feature == name
-      | .error (.unsupportedVersion _) => name == "floor"
+      | .error (.unsupportedVersion _) => name == "floor" || name == "control-mode"
       | _ => false
     if !refused then
       IO.println ("UNGUARDED " ++ name)

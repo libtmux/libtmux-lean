@@ -40,7 +40,7 @@
  "floor": {"minimum": "3.3a"},
  "capabilities":
  [{"summary": "Attach a managed control client to one session.",
-   "since": "3.7",
+   "since": "3.3a",
    "name": "Control mode",
    "id": "control-mode",
    "handling": "refuse",

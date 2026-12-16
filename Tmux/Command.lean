@@ -451,6 +451,45 @@ def respawnPane (pane : PaneId) (opts : RespawnOptions := {}) : Except Error (Co
 def clearHistory (pane : PaneId) : Command Unit :=
   ⟨#["clear-history", "-t", pane.render], true, fun _ => .ok ()⟩
 
+/-- Build a no-output targeted command whose successful reply carries no body. -/
+def targeted (verb : String) (id : Id k) (args : Array String := #[]) : Command Unit :=
+  ⟨#[verb, "-t", id.render] ++ args, true, fun _ => .ok ()⟩
+
+/-- Destroy a session and any windows with no other placements. -/
+def killSession (session : SessionId) : Command Unit :=
+  targeted "kill-session" session
+
+/-- Rename a session by identity while keeping hashes literal. -/
+def renameSession (session : SessionId) (name : String) : Command Unit :=
+  targeted "rename-session" session #["--", Internal.literalFormat name]
+
+/-- Destroy a physical window and all of its session placements. -/
+def killWindow (window : WindowId) : Command Unit :=
+  targeted "kill-window" window
+
+/-- Rename a physical window in all placements while keeping hashes literal. -/
+def renameWindow (window : WindowId) (name : String) : Command Unit :=
+  targeted "rename-window" window #["--", Internal.literalFormat name]
+
+/-- Select a physical window in its active session context. -/
+def selectWindow (window : WindowId) : Command Unit :=
+  targeted "select-window" window
+
+/-- Destroy one pane, including every linked appearance of its window. -/
+def killPane (pane : PaneId) : Command Unit :=
+  targeted "kill-pane" pane
+
+/-- Select one pane within its window. -/
+def selectPane (pane : PaneId) : Command Unit :=
+  targeted "select-pane" pane
+
+/-- Swap two distinct panes, keeping focus on the current pane unless {lit}`follow` is set. -/
+def swapPane (source destination : PaneId) (follow := false) : Except Error (Command Unit) := do
+  if source == destination then throw (.invalid "cannot swap a pane with itself")
+  let keep := if follow then #[] else #["-d"]
+  return ⟨#["swap-pane"] ++ keep ++ #["-s", source.render, "-t", destination.render],
+    true, fun _ => .ok ()⟩
+
 /-- Attach or replace a shell output pipe on one pane, or stop piping with {name}`Option.none`. -/
 def pipePane (pane : PaneId) (shellCommand : Option String) (onlyIfClosed := false) :
     Except Error (Command Unit) := do

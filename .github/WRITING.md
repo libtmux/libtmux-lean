@@ -65,7 +65,10 @@ $ lean --run scripts/Documentation.lean --write
 Then [run the example](../scripts/README.md#run-live-tests). Use one
 `console` fence per shell command with a `$ ` prompt. Keep explanations
 outside the fence. Wrap displayed commands and example code at 80 columns.
-Wrap Markdown prose near 80. Use American spelling and sentence case.
+Wrap repository Markdown prose near 80. Do not hard-wrap GitHub release notes,
+issues, pull requests or comments, where GitHub renders single newlines as line
+breaks; keep each prose paragraph and list item on one line there. Use American
+spelling and sentence case.
 
 ## Structure the README
 
@@ -96,7 +99,8 @@ and end the entry with the pull request number in parentheses.
 
 Use the [documentation check](../scripts/README.md#check-the-documentation)
 to follow local links. Open external destinations separately. Leave dates
-and version numbers for the release.
+and version numbers for the release. When copying changelog entries into GitHub
+release notes, unwrap hard-wrapped paragraphs and list items to one line each.
 
 ## Check the meaning of saved queries
 

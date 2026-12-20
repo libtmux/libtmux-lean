@@ -37,15 +37,14 @@ public structure Limits where
 private def nibble (n : Nat) : Char := Char.ofNat (if n < 10 then n + 48 else n + 87)
 
 /-- Quote a Unicode string, escaping every ASCII control character. -/
-public def quote (s : String) : String := Id.run do
-  let mut out := "\""
-  for c in s.toList do
+public def quote (s : String) : String :=
+  let out := s.foldl (fun acc c =>
     if c == '"' || c == '\\' then
-      out := (out.push '\\').push c
+      (acc.push '\\').push c
     else if c.toNat < 32 then
-      out := ((out ++ "\\u00").push (nibble (c.toNat / 16))).push (nibble (c.toNat % 16))
-    else out := out.push c
-  return out.push '"'
+      ((acc ++ "\\u00").push (nibble (c.toNat / 16))).push (nibble (c.toNat % 16))
+    else acc.push c) "\""
+  out.push '"'
 
 /-- Keep path-aware parsing state separate from the requested resource limits. -/
 private structure Input where
@@ -208,6 +207,6 @@ public def parse (source : String) (limits : Limits := {}) : Except Error Value 
     spaces
     if (← peek).isSome then bad "$" "trailing input"
     return v
-  return (← parser.run ⟨source.toList.toArray, limits, 0, 0⟩).1
+  return (← parser.run ⟨source.foldl (·.push ·) #[], limits, 0, 0⟩).1
 
 end Tmux.Internal.Json

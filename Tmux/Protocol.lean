@@ -19,26 +19,26 @@ namespace Tmux.Protocol
 inductive Cursor where
   /-- Decimal digits before the colon. -/
   | header (digits : String)
-  /-- Bytes remaining and accumulated bytes in reverse order. Zero expects a comma. -/
-  | body (remaining : Nat) (rev : List UInt8)
+  /-- Bytes remaining and accumulated payload bytes in wire order. Zero expects a comma. -/
+  | body (remaining : Nat) (acc : ByteArray)
   /-- Completed payload. -/
-  | done (bytes : List UInt8)
+  | done (bytes : ByteArray)
   /-- Invalid syntax. -/
   | failed
-deriving Repr, DecidableEq
+deriving DecidableEq
 
 /-- Read one byte. A length limit applies before payload accumulation. -/
 @[expose] def Cursor.step (limit : Nat) : Cursor → UInt8 → Cursor
   | .header digits, b =>
     if b == 58 then
       match decimal? digits limit with
-      | some n => .body n []
+      | some n => .body n (ByteArray.emptyWithCapacity (min n 4096))
       | none => .failed
     else if digits.utf8ByteSize < 20 && 48 ≤ b && b ≤ 57 && digits != "0" then
       .header (digits.push (Char.ofNat b.toNat))
     else .failed
-  | .body (n+1) acc, b => .body n (b :: acc)
-  | .body 0 acc, b => if b == 44 then .done acc.reverse else .failed
+  | .body (n+1) acc, b => .body n (acc.push b)
+  | .body 0 acc, b => if b == 44 then .done acc else .failed
   | _, _ => .failed
 
 /-- Feed bytes to the same state machine used in a table. -/
@@ -90,7 +90,7 @@ structure Reader where
   match Cursor.step limits.field s.cursor b with
   | .failed => throw (problem names s "canonical length, exact payload and comma")
   | .done bytes =>
-    let field : Cell := ⟨s.offset - bytes.length, ⟨bytes.toArray⟩⟩
+    let field : Cell := ⟨s.offset - bytes.size, bytes⟩
     return { s with cursor := .header "", offset := next, current := s.current.push field }
   | c => return { s with cursor := c, offset := next }
 
@@ -110,35 +110,38 @@ def decode (columns : Array String) (input : ByteArray) (limits : Bounds := {}) 
     Except DecodeError (Array (Array Cell)) := do
   finish columns (← feed columns limits (.ok {}) input)
 
-/-- Strip an exact sentinel byte prefix when present. -/
-@[expose] def stripPrefix (pre bs : List UInt8) : Option (List UInt8) :=
-  match pre, bs with
-  | [], rest => some rest
-  | p :: ps, b :: bs => if p == b then stripPrefix ps bs else none
-  | _, [] => none
+/-- Compare {lit}`pre` against {lit}`input` starting at {lit}`pos` without list allocation. -/
+@[expose] def stripPrefixAt (pre input : ByteArray) (pos : Nat) : Bool :=
+  if h : pos + pre.size ≤ input.size then
+    let rec go (i : Nat) : Bool :=
+      if hi : i < pre.size then
+        if pre[i] == input[pos + i]'(by omega) then go (i + 1) else false
+      else true
+    termination_by pre.size - i
+    go 0
+  else false
 
-/-- Advance one byte stream until {lit}`sentinel` appears at an exact row boundary. -/
-@[expose] def stepSection (names : Array String) (limits : Bounds) (sentinel : List UInt8)
-    (state : Reader) : List UInt8 → Except DecodeError (Array (Array Cell) × List UInt8)
-  | [] =>
-    .error (problem names state "section boundary")
-  | b :: rest =>
+/-- Advance across {lit}`input` from {lit}`pos` until {lit}`sentinel` appears at an exact row
+boundary, without converting byte buffers to lists. -/
+@[expose] def stepSectionAt (names : Array String) (limits : Bounds)
+    (sentinel input : ByteArray) (pos : Nat) (state : Reader) :
+    Except DecodeError (Array (Array Cell) × ByteArray) :=
+  if h : pos < input.size then
     if !names.isEmpty && !sentinel.isEmpty &&
-        state.current.isEmpty && state.cursor == .header "" then
-      match stripPrefix sentinel (b :: rest) with
-      | some after => .ok (state.rows, after)
-      | none => do
-        let next ← advance names limits (.ok state) b
-        stepSection names limits sentinel next rest
+        state.current.isEmpty && state.cursor == .header "" &&
+        stripPrefixAt sentinel input pos then
+      .ok (state.rows, input.extract (pos + sentinel.size) input.size)
     else do
-      let next ← advance names limits (.ok state) b
-      stepSection names limits sentinel next rest
+      let next ← advance names limits (.ok state) input[pos]
+      stepSectionAt names limits sentinel input (pos + 1) next
+  else
+    .error (problem names state "section boundary")
+termination_by input.size - pos
 
 /-- Decode one section of framed records terminated at an exact row boundary by {lit}`sentinel`,
 returning the parsed cells and the remaining trailing bytes after the sentinel. -/
 def decodeUntil (columns : Array String) (sentinel input : ByteArray) (limits : Bounds := {}) :
-    Except DecodeError (Array (Array Cell) × ByteArray) := do
-  let (rows, rest) ← stepSection columns limits sentinel.data.toList {} input.data.toList
-  return (rows, ⟨rest.toArray⟩)
+    Except DecodeError (Array (Array Cell) × ByteArray) :=
+  stepSectionAt columns limits sentinel input 0 {}
 
 end Tmux.Protocol

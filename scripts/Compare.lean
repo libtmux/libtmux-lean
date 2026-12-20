@@ -108,7 +108,7 @@ private def measureControl (c : Connection) (session : SessionRef) : TmuxIO Unit
       throw (.protocol "control client failed after listing")
     cleaned "control" c done
   else
-    let .error (.unsupported "control-mode" _) := report.body
+    let .error (.unsupported (.capability .control) _) := report.body
       | throw (.protocol "expected a pre-attachment refusal")
     unless (← c.clientCount) == before && report.exitCode.isNone do
       throw (.protocol "unexpected attachment on an unsupported server")

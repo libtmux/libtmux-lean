@@ -55,8 +55,8 @@ private def mirrored (c : Connection) : Scenario Unit := do
       verify (lines.contains "%1:0" && !lines.contains "%0:0" &&
         lines.any (·.startsWith "%0:")) "mirrored main pane geometry"
     else
-      refused c (c.selectLayout window layout) "layout-mirrored-main"
-      refused c (c.raw #["selectl", "-t@0", layout.token]) "layout-mirrored-main"
+      refused c (c.selectLayout window layout) (.capability .mirroredLayout)
+      refused c (c.raw #["selectl", "-t@0", layout.token]) (.capability .mirroredLayout)
 
 /-- Compare counted fields and escaped arguments against a version-specific native corpus. -/
 public def wire : Suite Unit := do

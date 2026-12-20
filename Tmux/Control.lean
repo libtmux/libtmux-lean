@@ -493,42 +493,42 @@ def rawUnchecked {mode : Delivery} (c : Control mode) (words : Array String)
   let block ← c.exchangeUnchecked b words true
   return ⟨block.guard, ⟨block.body⟩⟩
 
-/-- Sets one option over the control channel without subprocess launches. -/
-def setOption {mode : Delivery} (c : Control mode) (scope : OptionScope) (name value : String)
-    (append := false) (options : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
+/-- Sets one typed option over the control channel without subprocess launches. -/
+def setOption {mode : Delivery} {α : Type} (c : Control mode) (scope : OptionScope)
+    (key : OptionKey α) (value : α) (append := false) (options : RequestOptions := {}) :
+    TmuxIO (Receipt Unit) := do
   let b ← budget options
-  validName name
   let (flags, id) ← location c.parent scope
   let mode := if append then #["-a"] else #[]
-  let block ← c.exchange b (#["set-option"] ++ flags ++ mode ++ #["--", name, value]) true id
+  let words := #["set-option"] ++ flags ++ mode ++ #["--", key.token, key.encode value]
+  let block ← c.exchange b words true id
   unless block.body.isEmpty do
     throw (.uncertain (c.failure "set-option" true id) "unexpected output")
   return ⟨block.guard, ()⟩
 
 /-- Removes a local option override over the control channel. -/
-def unsetOption {mode : Delivery} (c : Control mode) (scope : OptionScope) (name : String)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
+def unsetOption {mode : Delivery} {α : Type} (c : Control mode) (scope : OptionScope)
+    (key : OptionKey α) (options : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
   let b ← budget options
-  validName name
   let (flags, id) ← location c.parent scope
-  let block ← c.exchange b (#["set-option", "-u"] ++ flags ++ #["--", name]) true id
+  let block ← c.exchange b (#["set-option", "-u"] ++ flags ++ #["--", key.token]) true id
   unless block.body.isEmpty do
     throw (.uncertain (c.failure "set-option" true id) "unexpected output")
   return ⟨block.guard, ()⟩
 
-/-- Reads one printed option over the control channel. -/
-def getOption {mode : Delivery} (c : Control mode) (scope : OptionScope) (name : String)
-    (inheritValue := false) (options : RequestOptions := {}) :
-    TmuxIO (Receipt (Option String)) := do
+/-- Reads one typed option over the control channel. -/
+def getOption {mode : Delivery} {α : Type} (c : Control mode) (scope : OptionScope)
+    (key : OptionKey α) (inheritValue := false) (options : RequestOptions := {}) :
+    TmuxIO (Receipt (Option α)) := do
   let b ← budget options
-  validName name
   let (flags, id) ← location c.parent scope
   let includeParent := if inheritValue then #["-A"] else #[]
-  let words := #["show-options", "-qv"] ++ flags ++ includeParent ++ #["--", name]
+  let words := #["show-options", "-qv"] ++ flags ++ includeParent ++ #["--", key.token]
   let block ← c.exchange b words false id
   if block.body.isEmpty then return ⟨block.guard, none⟩
   let raw ← TmuxIO.ofExcept (printed block.body)
-  return ⟨block.guard, some (← TmuxIO.ofExcept (text name raw))⟩
+  let decoded ← TmuxIO.ofExcept (key.decode (← TmuxIO.ofExcept (text key.token raw)))
+  return ⟨block.guard, some decoded⟩
 
 /-- Installs a hook program over the control channel. -/
 def setHook {mode : Delivery} (c : Control mode) (scope : HookScope) (hook : Hook)

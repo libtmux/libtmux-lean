@@ -148,6 +148,19 @@ is false
 example : Hook := .named "bad[0]"
 
 /--
+error: Application type mismatch: The argument
+  "on"
+has type
+  String
+but is expected to have type
+  Bool
+in the application
+  @Connection.setOption Bool c OptionScope.globalSession OptionKey.mouse "on"
+-/
+#guard_msgs in
+example (c : Connection) : TmuxIO Unit := c.setOption .globalSession .mouse "on"
+
+/--
 error: could not synthesize default value for parameter '_valid' using tactics
 ---
 error: Tactic `decide` proved that the proposition
@@ -155,4 +168,4 @@ error: Tactic `decide` proved that the proposition
 is false
 -/
 #guard_msgs in
-example : OptionKey := .named "@"
+example : OptionKey String := .named "@"

@@ -37,7 +37,7 @@ def main : IO UInt32 := do
   let mut failed := false
   for (name, result) in cases do
     let refused := match result with
-      | .error (.unsupported feature _) => feature == name
+      | .error (.unsupported feature _) => feature.id == name
       | .error (.unsupportedVersion _) => name == "floor" || name == "control-mode"
       | _ => false
     if !refused then

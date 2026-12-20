@@ -17,7 +17,8 @@ def verify (ok : Bool) (label : String) : Scenario Unit := do
   modify (· + 1)
 
 /-- Require a preflight rejection with no subprocess launch. -/
-def refused (c : Connection) (action : TmuxIO α) (feature : String) : Scenario Unit := do
+def refused (c : Connection) (action : TmuxIO α) (feature : UnsupportedFeature) :
+    Scenario Unit := do
   let before ← c.clientCount
   match ← action.toBaseIO with
   | .error (.unsupported actual _) =>

@@ -149,8 +149,8 @@ private def breakAndName (c : Connection) : Scenario Unit := do
   for name in [some "separated", none] do
     let right ← c.splitPane p { command := cat }
     if c.daemon.version == .stable 7 then
-      refused c (c.breakPane right name) "break-pane-misnames-windows"
-      refused c (c.raw #["breakp", "-ds%1"]) "break-pane-misnames-windows"
+      refused c (c.breakPane right name) (.defect .breakName)
+      refused c (c.raw #["breakp", "-ds%1"]) (.defect .breakName)
       verify (((← c.snapshot).panesIn w.id).size == 2) "3.7 break moved a pane"
       c.killPane right
     else
@@ -164,19 +164,19 @@ private def breakAndName (c : Connection) : Scenario Unit := do
       c.killWindow out
   if c.daemon.version == .stable 7 then
     for text in ["a:b", "a.b"] do
-      refused c (c.renameWindow w text) "name-separators-rejected"
-      refused c (c.renameSession session text) "name-separators-rejected"
-      refused c (c.newWindow session { name := some text }) "name-separators-rejected"
-      refused c (c.createSession { name := text }) "name-separators-rejected"
+      refused c (c.renameWindow w text) (.defect .separators)
+      refused c (c.renameSession session text) (.defect .separators)
+      refused c (c.newWindow session { name := some text }) (.defect .separators)
+      refused c (c.createSession { name := text }) (.defect .separators)
       refused c (c.rawBatch #[#["renamew", "-t@0", "changed"],
-        #["neww", "-dn" ++ text]]) "name-separators-rejected"
+        #["neww", "-dn" ++ text]]) (.defect .separators)
     verify ((← c.snapshot).windows.first?.map (·.name) == s.windows.first?.map (·.name))
       "refusal after rename"
   else
     c.renameWindow w "a.b:c"
     verify ((← c.snapshot).windows.first?.map (·.name) == some "a.b:c") "native window name"
   if c.daemon.version == .stable 4 then
-    refused c (c.raw #["splitw", "-dhp40", "-t%0"]) "split-window-percent-size"
+    refused c (c.raw #["splitw", "-dhp40", "-t%0"]) (.defect .splitPercent)
 
 /-- Check intentional repetitions, unique targets and the receipt after a failed dependent step. -/
 private def plans (c : Connection) : Scenario Unit := do
@@ -207,7 +207,7 @@ private def plans (c : Connection) : Scenario Unit := do
   verify (((← c.snapshot).findPane? new.id).map (·.title) == some "sent") "last target"
   let raw ← c.rawBatch #[#["set", "-g", "@run", "x"], #["set", "-ag", "@run", "x"]]
   verify (raw.size == 2 && raw.all (·.isOk)) "native batch status"
-  verify ((← c.getOption .globalSession "@run") == some "xx") "intentional repeated commands"
+  verify ((← c.getOption .globalSession (.user "run")) == some "xx") "intentional repeated commands"
 
 /-- Verify idempotent {name}`Connection.ensureSession` and {name}`Connection.ensureWindow`. -/
 private def ensureLifecycle (c : Connection) : Scenario Unit := do

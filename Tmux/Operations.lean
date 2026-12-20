@@ -341,14 +341,20 @@ def copyMode (c : Connection) (p : PaneRef) (scrollUp := false)
     (options : RequestOptions := {}) : TmuxIO Unit :=
   targetUnit c p "copy-mode" (if scrollUp then #["-u"] else #[]) options
 
-/-- Probe whether a named session exists on the connected server without mutating state. -/
+/-- Probe whether an exact session name exists on the connected server without mutating state.
+Queries {lit}`list-sessions` instead of {lit}`has-session -t` because tmux still resolves
+{lit}`$` session IDs, client names/TTYs, and target delimiters even with an {lit}`=` prefix. -/
 def hasSession (c : Connection) (name : String) (options : RequestOptions := {}) :
     TmuxIO Bool := do
   let b ← budget options
   if name.isEmpty || name.contains '\x00' then throw (.invalid "empty or NUL session name")
-  let outcome ← (execute c b #[#["has-session", "-t", name]] false).toBaseIO
+  let outcome ← (execute c b #[#["list-sessions", "-F", "#{session_name}"]] false).toBaseIO
   match outcome with
-  | .ok _ => return true
+  | .ok bytes =>
+    let some text := String.fromUTF8? bytes | throw (.protocol "invalid UTF-8 in session list")
+    if text.isEmpty then return false
+    let trimmed := if text.endsWith "\n" then (text.dropEnd 1).toString else text
+    return (trimmed.splitOn "\n").contains name
   | .error (.command f) =>
     if f.exitCode == some 1 && !f.uncertain then return false
     throw (.command f)

@@ -221,9 +221,8 @@ ready
 
 ## Install from Git
 
-Use [Lean 4.36.0](.github/CONTRIBUTING.md#set-up-lean) (also verified on Lean
-`4.37.0`) and Git. For live automation on Unix, install stable tmux 3.3a or
-later on `PATH`.
+Use [Lean 4.37.0](.github/CONTRIBUTING.md#set-up-lean) and Git. For live
+automation on Unix, install stable tmux 3.3a or later on `PATH`.
 
 ```console
 $ lake new downstream exe
@@ -278,7 +277,7 @@ To use a running server, [borrow an explicit socket](docs/projections.md).
 - This [MIT-licensed](LICENSE) package has no external Lean dependencies. See
   [Contributing](.github/CONTRIBUTING.md) before submitting a change.
 
-[main]: https://github.com/leanprover/lean4/blob/v4.36.0/src/lake/Lake/CLI/Init.lean#L50-L53
-[package]: https://lean-lang.org/doc/reference/4.36.0/Build-Tools-and-Distribution/Lake/#--tech-term-package-configuration
-[toolchain]: https://lean-lang.org/doc/reference/4.36.0/Build-Tools-and-Distribution/Managing-Toolchains-with-Elan/#--tech-term-toolchain-file
-[manifest]: https://lean-lang.org/doc/reference/4.36.0/Build-Tools-and-Distribution/Lake/#--tech-term-manifest
+[main]: https://github.com/leanprover/lean4/blob/v4.37.0/src/lake/Lake/CLI/Init.lean#L50-L53
+[package]: https://lean-lang.org/doc/reference/4.37.0/Build-Tools-and-Distribution/Lake/#--tech-term-package-configuration
+[toolchain]: https://lean-lang.org/doc/reference/4.37.0/Build-Tools-and-Distribution/Managing-Toolchains-with-Elan/#--tech-term-toolchain-file
+[manifest]: https://lean-lang.org/doc/reference/4.37.0/Build-Tools-and-Distribution/Lake/#--tech-term-manifest

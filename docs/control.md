@@ -14,7 +14,7 @@ when choosing window dimensions. Per-pane output suppression via
 
 ## Observe one echo
 
-From a checkout with [Lean 4.36.0 and tmux](../.github/CONTRIBUTING.md#set-up-lean),
+From a checkout with [Lean 4.37.0 and tmux](../.github/CONTRIBUTING.md#set-up-lean),
 build the optional module and run [the example](../Examples/Control.lean).
 It starts a [private server](../Tmux/Internal/Engine.lean) with `cat` in
 its only pane. The terminal echoes `ready` as you type. Without Enter,
@@ -140,7 +140,7 @@ failures that a [connection scope](cancel.md#account-for-cleanup) cannot see.
 The callback owns the subscription. Return after joining any calls you
 started. Shutdown closes input and collects both readers and the process. On
 Unix the adapter resolves `kill` on `PATH` to stop the owned group if needed.
-[Lean 4.36's input extraction][stdin] preserves the PID but drops the
+[Lean 4.37's input extraction][stdin] preserves the PID but drops the
 group flag. The [pipe tests](../Tests/ControlPipe.lean) cover a stalled
 writer and a child that leaves the output pipe open.
 

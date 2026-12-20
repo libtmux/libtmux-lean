@@ -9,11 +9,11 @@ so another caller cannot accidentally consume the interrupted request's reply. -
 namespace Tmux.Internal.Channel
 open Tmux.Control
 
-/-- Limits a line before allocation. Lean 4.36's binary read fills its requested count. -/
+/-- Limits a line before allocation. Lean 4.37's binary read fills its requested count. -/
 private def pump (c : Shared) (h : IO.FS.Handle) : IO Unit := do
   let limit := c.options.request.stdoutLimit
   -- Read 1 byte at a time: Handle.getLine replaces non-UTF-8 with U+FFFD,
-  -- and Handle.read N blocks for N bytes or EOF in Lean 4.36.
+  -- and Handle.read N blocks for N bytes or EOF in Lean 4.37.
   let mut line := ByteArray.emptyWithCapacity 256
   let mut decoder : Decoder := {}
   repeat
@@ -107,7 +107,7 @@ public structure Running where
   exitDone : IO.Ref Bool
 
 /--
-After {name}`IO.Process.Child.takeStdin` the Lean 4.36 Unix child retains the PID but loses
+After {name}`IO.Process.Child.takeStdin` the Lean 4.37 Unix child retains the PID but loses
 the group flag. Address the owned process group explicitly while its leader is unreaped.
 A fresh task keeps a caller's cancellation from also cancelling the cleanup command.
 -/

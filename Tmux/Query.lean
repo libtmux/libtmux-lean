@@ -25,9 +25,9 @@ public structure Explanation where
   localSteps : Array String
   /-- Any filtering delegated to tmux. -/
   remoteSteps : Array String
-  /-- Subprocesses on a successful first observation. -/
+  /-- Subprocesses on a successful compound observation. -/
   launches : Nat
-  /-- Worst-case process count including the one allowed retry. -/
+  /-- Worst-case process count including hook fallback (1 + 4) and the one allowed retry (× 2). -/
   maximumLaunches : Nat
   /-- Minimum stable daemon release. -/
   minimum : Version
@@ -49,7 +49,7 @@ public def explain {α : Type} (query : Query α) : Explanation :=
     localSteps := #["check links", "deduplicate", step]
     remoteSteps := #[]
     launches := 1
-    maximumLaunches := 2
+    maximumLaunches := 10
     minimum := Version.minimum }
 
 /-- Choose the stable wire spelling of a relation quantifier. -/

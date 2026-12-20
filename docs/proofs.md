@@ -8,7 +8,7 @@ have moved or closed by then.
 
 ## Use a theorem from another module
 
-From a checkout with [Lean 4.36.0](../.github/CONTRIBUTING.md#set-up-lean),
+From a checkout with [Lean 4.37.0](../.github/CONTRIBUTING.md#set-up-lean),
 build the optional proof module. No tmux executable or running server is
 needed. The [program](../Examples/Proofs.lean) proves two general facts,
 then runs the same title decoder on a string with a comma, a colon, a
@@ -115,11 +115,11 @@ models shell evaluation, the full tmux command parser or command success.
 
 Run the [axiom audit](../scripts/README.md#check-the-package-offline) to list the
 dependencies of the main laws and scan every theorem in the library.
-The audit permits three axioms. [`propext`](https://lean-lang.org/doc/reference/4.36.0/The-Type-System/Propositions/#propext)
+The audit permits three axioms. [`propext`](https://lean-lang.org/doc/reference/4.37.0/The-Type-System/Propositions/#propext)
 identifies equivalent propositions.
-[`Classical.choice`](https://lean-lang.org/doc/reference/4.36.0/Axioms/#standard-axioms)
+[`Classical.choice`](https://lean-lang.org/doc/reference/4.37.0/Axioms/#standard-axioms)
 selects an element of a nonempty type.
-[`Quot.sound`](https://lean-lang.org/doc/reference/4.36.0/The-Type-System/Quotients/#Quot___sound)
+[`Quot.sound`](https://lean-lang.org/doc/reference/4.37.0/The-Type-System/Quotients/#Quot___sound)
 identifies related elements in a quotient.
 
 The offline suite also feeds the audit a deliberately admitted proof and

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-20
+
 ### Fixed
 
 - Require space delimiters on `%session-changed`, `%window-renamed`,

@@ -19,9 +19,6 @@
   runnable [Examples/Workspace.lean](Examples/Workspace.lean).
 - Refresh `README.md` for `v0.2.0` APIs and document the 1 to 5 ms bounded
   sleep backoff on `Gate`.
-
-### Changed
-
 - Collapse the four duplicated query predicate languages and proofs into
   generic `Pred α` with `Matches`, preserving v1 JSON wire tokens and adding
   symmetric `decodePanes`, `decodeSessions`, `decodeWindows`, and

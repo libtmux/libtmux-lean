@@ -120,6 +120,28 @@ private def checked {α} (file : FilePath) : Except String α → IO α
   | .ok value => pure value
   | .error msg => throw (IO.userError s!"{file}: {msg}")
 
+/-- Extract the pinned Lean version (e.g. {lit}`4.37.0`) from {lit}`lean-toolchain`. -/
+private def pinnedLeanVersion : IO String := do
+  let raw := (← IO.FS.readFile "lean-toolchain").trimAscii.toString
+  let [_, tag] := raw.splitOn ":v"
+    | throw (IO.userError s!"unexpected lean-toolchain format: {raw}")
+  if tag.isEmpty then throw (IO.userError "empty version in lean-toolchain")
+  return tag
+
+/-- Reject stale {lit}`Lean 4.XX` / {lit}`Lake 4.XX` / {lit}`v4.XX` / {lit}`reference/4.XX`
+references that disagree with {lit}`lean-toolchain`. -/
+private def checkToolchainRefs (pinned : String) (md : String) : Except String Unit := do
+  let minor := String.intercalate "." ((pinned.splitOn ".").take 2)
+  for line in md.splitOn "\n" do
+    for marker in ["Lean 4.", "Lake 4.", "/v4.", "/reference/4."] do
+      for rest in (line.splitOn marker).drop 1 do
+        let rawDigits := (rest.takeWhile (fun c => c.isDigit || c == '.')).toString
+        let digits := String.ofList (rawDigits.toList.reverse.dropWhile (· == '.') |>.reverse)
+        let found := "4." ++ digits
+        let ok := found == pinned || found == minor || found.startsWith (pinned ++ ".")
+        unless digits.isEmpty || ok do
+          throw s!"stale Lean toolchain reference '{found}' (expected {pinned})"
+
 /-- Exercise stale source, missing examples, broken links and incomplete inventories offline. -/
 private def selfTest : IO Unit := do
   let stale := "<!-- example Case -->\n```lean\nold\n```\n"
@@ -130,7 +152,9 @@ private def selfTest : IO Unit := do
       again == fixed && !(render #[] stale).isOk &&
       !(render examples (stale.dropEnd 4).toString).isOk &&
       !(inventory #["Hidden.lean"] #[]).isOk &&
-      !(links "[bad][missing]").isOk && !(links "[bad](file").isOk do
+      !(links "[bad][missing]").isOk && !(links "[bad](file").isOk &&
+      (checkToolchainRefs "4.37.0" "Use Lean 4.37.0 and Lake 4.37.").isOk &&
+      !(checkToolchainRefs "4.37.0" "Use Lean 4.36.0.").isOk do
     throw (IO.userError "stale documentation escaped validation")
   let pair := ["First.lean", "First.expected"]
   unless (checkPairs (pair ++ ["Next.lean", "Next.expected"])).isOk &&
@@ -145,6 +169,7 @@ private def selfTest : IO Unit := do
 def main (args : List String) : IO Unit := do
   unless args == [] || args == ["--write"] do throw (IO.userError "usage: [--write]")
   selfTest
+  let pinned ← pinnedLeanVersion
   let examples ← loadExamples
   let mut pages : Array FilePath := #["README.md", "CHANGELOG.md", "AGENTS.md", "scripts/README.md"]
   for dir in ["docs", ".github"] do
@@ -164,6 +189,8 @@ def main (args : List String) : IO Unit := do
     used := used ++ names
     if fixed != md then changed := changed.push (file, fixed)
     let urls ← checked file (links fixed)
+    if file.toString != "CHANGELOG.md" then
+      checked file (checkToolchainRefs pinned fixed)
     total := total + urls.size
     for url in urls do
       unless ← follow file url do throw (IO.userError s!"{file}: unresolved link {url}")

@@ -78,4 +78,46 @@ jobs:
         run: |
           export LIBTMUX_TEST_TMUX="$RUNNER_TEMP/server/tmux"
           lean --run scripts/Consumer.lean "$REVISION"
-          if [[ "$RELEASE" == 3.8a ]]; then lean --run scripts/Consumer.lean --readme; fi
+          if [[ "$RELEASE" == 3.8a ]]; then
+            if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+              lean --run scripts/Consumer.lean --readme --rev "$REVISION"
+            else
+              lean --run scripts/Consumer.lean --readme
+            fi
+          fi
+
+  macos:
+    name: macOS live
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          auto-config: false
+          use-github-cache: false
+          use-mathlib-cache: false
+      - name: Install tmux and build driver
+        run: |
+          brew install tmux
+          lake --wfail build tmuxTests Tmux.Proofs
+      - name: Run isolated live checks on macOS
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          chmod 700 "$tmp"
+          trap 'rm -rf "$tmp"' EXIT
+          ver="$(tmux -V | awk '{print $2}')"
+          env -u TMUX -u TMUX_PANE -u LIBTMUX_SOCKET -u LIBTMUX_SOCKET_PATH \
+            -u LIBTMUX_SOCKET_NAME -u LIBTMUX_TEST_TMUX \
+            TMUX_TMPDIR="$tmp" LIBTMUX_TEST_SANDBOX="$tmp" TMPDIR="$tmp" \
+            .lake/build/bin/tmuxTests live "$ver"
+          for ex in Examples/*.lean; do
+            base="${ex%.lean}"
+            env -u TMUX -u TMUX_PANE -u LIBTMUX_SOCKET -u LIBTMUX_SOCKET_PATH \
+              -u LIBTMUX_SOCKET_NAME -u LIBTMUX_TEST_TMUX \
+              TMUX_TMPDIR="$tmp" LIBTMUX_TEST_SANDBOX="$tmp" TMPDIR="$tmp" \
+              lake env lean --run "$ex" | diff -u "${base}.expected" -
+          done

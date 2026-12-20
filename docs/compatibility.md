@@ -88,10 +88,9 @@ cannot satisfy a wait. The library leaves the owner's hooks intact.
 
 ## Qualify the library
 
-[CI](../.github/workflows/ci.yml) gates Ubuntu 24.04 on Lean `4.36.0` without
-tmux, and its live jobs cover 3.3a and 3.8a. The package, `IO.Process`
-handling, offline and live suites, proofs and axiom checks have also been
-verified locally on Lean `4.37.0`. Each live job verifies the executable and
+[CI](../.github/workflows/ci.yml) gates Ubuntu 24.04 on Lean `4.37.0` without
+tmux, runs live Ubuntu jobs for 3.3a and 3.8a, and runs a live `macos-latest`
+job. Each live job verifies the executable and
 the daemon and installs the proposed revision in a new Lake project.
 
 Use the [release runner](../scripts/README.md#reproduce-one-release-job)

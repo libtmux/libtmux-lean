@@ -1,7 +1,7 @@
 # Handle zero, one and many matches
 
 Start with [`Tmux.Pure`](../Tmux/Pure.lean) to explore selection without
-a tmux installation. Use a [Lean 4.36.0 checkout](../.github/CONTRIBUTING.md#set-up-lean)
+a tmux installation. Use a [Lean 4.37.0 checkout](../.github/CONTRIBUTING.md#set-up-lean)
 of the library. This [program](../Examples/Offline.lean) constructs the
 four input listings in memory. An empty client listing records that no
 clients were present. Missing window or pane rows can make the graph

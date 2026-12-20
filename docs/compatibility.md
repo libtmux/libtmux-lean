@@ -12,7 +12,7 @@ a command. For the exact releases tested, see
 `-V` reply before starting a foreground daemon on a private socket. The
 library verifies that the server reports the PID of that child. Plain 3.3,
 development builds and release candidates fail
-[qualification](../Tmux/Support/Versions.lean).
+[qualification](../Tmux/Support.lean).
 
 To borrow a running daemon, supply an explicit socket to `withConnection`.
 The library checks for a socket and hard-links it into a `0700` sibling pin

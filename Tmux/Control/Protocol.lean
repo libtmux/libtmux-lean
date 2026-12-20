@@ -131,6 +131,14 @@ private def token (line : ByteArray) : String × ByteArray :=
   let n := line.data.idxOf 32
   ((String.fromUTF8? (line.extract 0 n)).getD "", line.extract (n + 1) line.size)
 
+/-- Splits one required ASCII token, failing with a protocol error when truncated. -/
+private def needToken (what : String) (line : ByteArray) : Except Error (String × ByteArray) :=
+  let n := line.data.idxOf 32
+  if n < line.size then
+    .ok ((String.fromUTF8? (line.extract 0 n)).getD "", line.extract (n + 1) line.size)
+  else
+    .error (.protocol s!"missing {what} delimiter")
+
 /-- Parses strict decimal metadata. Origin flags other than zero or one are unsupported. -/
 private def parseGuard (data : ByteArray) : Except Error Guard := do
   let failed := Error.protocol "invalid control guard"
@@ -179,7 +187,7 @@ def notification (line : ByteArray) : Except Error Event := do
   | "%exit" => return .exit rest
   | "%extended-output" => throw (.protocol "unexpected extended output on plain attachment")
   | "%session-changed" =>
-    let (id, nameBytes) := token rest
+    let (id, nameBytes) ← needToken "session-changed" rest
     return .notification (.sessionChanged (← sessionId id) (← utf8Field nameBytes))
   | "%sessions-changed" =>
     return .notification .sessionsChanged
@@ -194,23 +202,23 @@ def notification (line : ByteArray) : Except Error Event := do
   | "%unlinked-window-close" =>
     return .notification (.unlinkedWindowClose (← windowId ((String.fromUTF8? rest).getD "")))
   | "%window-renamed" =>
-    let (id, nameBytes) := token rest
+    let (id, nameBytes) ← needToken "window-renamed" rest
     return .notification (.windowRenamed (← windowId id) (← utf8Field nameBytes))
   | "%window-pane-changed" =>
-    let (wid, pidBytes) := token rest
+    let (wid, pidBytes) ← needToken "window-pane-changed" rest
     return .notification (.windowPaneChanged (← windowId wid) (← pane (← utf8Field pidBytes)))
   | "%layout-change" =>
-    let (wid, r1) := token rest
-    let (layout, r2) := token r1
-    let (visible, flagsBytes) := token r2
+    let (wid, r1) ← needToken "layout-change window" rest
+    let (layout, r2) ← needToken "layout-change layout" r1
+    let (visible, flagsBytes) ← needToken "layout-change flags" r2
     return .notification
       (.layoutChange (← windowId wid) layout visible (← utf8Field flagsBytes))
   | "%client-session-changed" =>
-    let (client, r1) := token rest
-    let (sid, nameBytes) := token r1
+    let (client, r1) ← needToken "client-session-changed client" rest
+    let (sid, nameBytes) ← needToken "client-session-changed session" r1
     return .notification (.clientSessionChanged client (← sessionId sid) (← utf8Field nameBytes))
   | "%subscription-changed" =>
-    let (name, value) := token rest
+    let (name, value) ← needToken "subscription-changed" rest
     return .notification (.subscriptionChanged name value)
   | _ =>
     unless kind.startsWith "%" do throw (.protocol "unguarded control line")

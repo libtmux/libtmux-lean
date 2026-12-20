@@ -153,5 +153,24 @@ to request version 2. A second attachment can still use the legacy
 encoding. See [layout geometry](layouts.md#read-the-geometry) and the
 [release boundaries](compatibility.md#check-each-operation).
 
+## Throughput and runtime limits
+
+On Lean 4.37.0, the control reader reads one byte per call (`Handle.read 1`
+in [`Transport.lean`](../Tmux/Control/Transport.lean)) because
+`IO.FS.Handle.read` delegates to blocking `std::fread`. Internal wait gates
+use a monotonic-epoch `Gate` with 1 to 5 ms bounded `IO.sleep` backoff
+because `Std.Condvar` has no timed wait and `Std.Async.Timer` /
+`Selectable.one` triggers the exit-139 race fixed in #50.
+
+Measured on WSL2 linux-arm64 against tmux 3.4 with
+[`scripts/Benchmark.lean`](../scripts/Benchmark.lean) (51 panes, 6 windows,
+2 sessions):
+
+- `Control.setPaneTitle`: 1 ms avg (20 iterations)
+- `Connection.setPaneTitle`: 5 to 7 ms avg (20 iterations)
+- `snapshot` (50 panes): 8 to 11 ms avg (10 iterations)
+- `queryRows` (narrow) vs `Query.fetch`: 12 ms vs 12 to 19 ms avg (10 launches)
+- Control output stream (65,536 bytes): 51 to 79 ms (0.8 to 1.2 MB/s)
+
 [off]: https://github.com/tmux/tmux/blob/81f88f8517c9fc5371b56cf117530c6b477c96ac/server-client.c#L1663-L1750
 [stdin]: https://github.com/leanprover/lean4/blob/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9/src/runtime/process.cpp#L550-L555

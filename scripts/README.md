@@ -1,6 +1,6 @@
 # Run the development scripts
 
-Start in the repository root with [Lean 4.36.0](../lean-toolchain).
+Start in the repository root with [Lean 4.37.0](../lean-toolchain).
 These programs run outside the [Lake targets](../lakefile.toml). A consumer
 importing `Tmux` needs none of them. See
 [Contributing](../.github/CONTRIBUTING.md) for toolchain setup and
@@ -27,12 +27,12 @@ and the [shared build instructions](../docs/libtmux.org.md#update-the-shared-wor
 A branch name or a different revision for the publisher fails before
 Lake runs. Review both upstream workflows before updating the pins.
 
-Lake 4.36 [imports each named module][lint-source] into a fresh environment.
+Lake 4.37 [imports each named module][lint-source] into a fresh environment.
 The script runs the default lint check and then lints every module in
 groups of four to bound peak memory on CI. Each command appears in the log
 before it runs. Copy a failing group to repeat just that check.
 
-[lint-source]: https://github.com/leanprover/lean4/blob/v4.36.0/src/lake/Lake/CLI/BuiltinLint.lean#L456-L467
+[lint-source]: https://github.com/leanprover/lean4/blob/v4.37.0/src/lake/Lake/CLI/BuiltinLint.lean#L456-L467
 
 Run one diagnostic check by compiling
 [Diagnostics.lean](../Tests/Diagnostics.lean). A changed message can indicate
@@ -104,7 +104,7 @@ $ lean --run scripts/Documentation.lean --write
 
 ## Export the Lean reference
 
-From a clean public checkout on Lean 4.36.0, run
+From a clean public checkout on Lean 4.37.0, run
 [Reference.lean](Reference.lean). It requires Git and GNU `sha256sum`.
 The script builds the library and runs its guide and capability checks.
 [Export.lean](../docbuild/Export.lean) then asks the compiler for names,
@@ -338,6 +338,14 @@ Verify the exact Git dependency and every program in the
 
 ```console
 $ lean --run scripts/Consumer.lean --readme
+```
+
+On pull requests that edit README recipes for unreleased APIs, pass `--rev` to
+check the README's dependency syntax while testing its examples against the
+proposed revision.
+
+```console
+$ lean --run scripts/Consumer.lean --readme --rev "$(git rev-parse HEAD)"
 ```
 
 The check uses the same temporary project for each example. It writes the

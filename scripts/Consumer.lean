@@ -91,13 +91,20 @@ private def checkRev (rev : String) : IO Unit := do
     throw (IO.userError "expected a full lowercase SHA")
 
 /-- Install the literal dependency from the README or a supplied candidate revision. -/
-private def downstream (root : FilePath) (pin : String) (pureOnly : Bool) : IO Unit := do
+private def downstream (root : FilePath) (pin : String) (pureOnly : Bool)
+    (readmeOverride : Option String := none) : IO Unit := do
   let readme ← IO.FS.readFile "README.md"
-  let dependency ← if pin == "--readme" then fence readme "toml" else pure (requireGit pin)
-  let [_, suffix] := dependency.splitOn "rev = \"" | throw (IO.userError "missing revision")
-  let rev := (suffix.dropEnd 2).toString
+  let isReadme := pin == "--readme"
+  let pinned ← do
+    let dependency ← fence readme "toml"
+    let [_, suffix] := dependency.splitOn "rev = \"" | throw (IO.userError "missing revision")
+    let rev := (suffix.dropEnd 2).toString
+    checkRev rev
+    unless dependency == requireGit rev do throw (IO.userError "unexpected Lake dependency")
+    pure rev
+  let rev := readmeOverride.getD (if isReadme then pinned else pin)
   checkRev rev
-  unless dependency == requireGit rev do throw (IO.userError "unexpected Lake dependency")
+  let dependency := requireGit rev
   IO.FS.writeFile (root / "lean-toolchain") (← IO.FS.readFile "lean-toolchain")
   launch root "lake" #["new", "downstream", "exe"]
   let dir := root / "downstream"
@@ -106,7 +113,7 @@ private def downstream (root : FilePath) (pin : String) (pureOnly : Bool) : IO U
   launch dir "lake" #["--wfail", "update"]
   verify dir rev
   if pureOnly then return ← offline dir
-  if pin == "--readme" then return ← runReadme dir readme
+  if isReadme then return ← runReadme dir readme
   let source ← IO.FS.readFile (dir / ".lake/packages/libtmux/Examples/Linked.lean")
   IO.FS.writeFile (dir / "Main.lean") ("import Tmux.Proofs\nimport Tmux.Control\n" ++ source ++ "
 example (s : Selection Pane) (p : PanePred) :
@@ -132,8 +139,14 @@ example {args : Array String} {bytes : ByteArray}
 
 /-- Create a clean project, inspect the pin and run its installed examples. -/
 def main (args : List String) : IO Unit := do
-  let rev :: flags := args | throw (IO.userError "expected the exact Git revision")
-  unless flags.isEmpty || (rev != "--readme" && flags == ["--pure"]) do
-    throw (IO.userError "usage: lean --run scripts/Consumer.lean REVISION [--pure] | --readme")
-  if rev != "--readme" then checkRev rev
-  IO.FS.withTempDir fun root => downstream root rev (flags == ["--pure"])
+  let usage :=
+    "usage: lean --run scripts/Consumer.lean REVISION [--pure] | --readme [--rev REVISION]"
+  let (pin, pureOnly, readmeOverride) ← match args with
+    | ["--readme"] => pure ("--readme", false, none)
+    | ["--readme", "--rev", rev] => checkRev rev *> pure ("--readme", false, some rev)
+    | [rev] => checkRev rev *> pure (rev, false, none)
+    | [rev, "--pure"] =>
+      if rev == "--readme" then throw (IO.userError usage)
+      checkRev rev *> pure (rev, true, none)
+    | _ => throw (IO.userError usage)
+  IO.FS.withTempDir fun root => downstream root pin pureOnly readmeOverride

@@ -98,7 +98,7 @@ private def checkLibrary : IO Unit := do
   lake #["--wfail", "shake", "--keep-public"]
   let lint := #["--wfail", "lint", "--builtin-only", "--linters=.missingDocs"]
   lake lint
-  -- Lake 4.36 loads a fresh environment per named module. Limit how many stay resident.
+  -- Lake 4.37 loads a fresh environment per named module. Limit how many stay resident.
   let batch := 4
   for start in [:modules.size:batch] do
     lake (lint ++ modules.extract start (start + batch))

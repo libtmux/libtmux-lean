@@ -68,14 +68,37 @@ private def clean : Array (String × Option String) :=
 private def get (cmd : String) (args : Array String) : IO String := do
   return (← IO.Process.run { cmd, args, env := clean }).trimAscii.toString
 
+/-- Resolve a real tmux binary, unwrapping {lit}`mise` shims when {lit}`LIBTMUX_TEST_TMUX` is
+unset. -/
+private def resolveTmux : IO String := do
+  let name := ((← IO.getEnv "LIBTMUX_TEST_TMUX").getD "").trimAscii.toString
+  if !name.isEmpty then
+    let path ← get "which" #[name]
+    return (← IO.FS.realPath path).toString
+  let path ← get "which" #["tmux"]
+  let real := (← IO.FS.realPath path).toString
+  let isMiseShim := (path.splitOn "/mise/shims/").length > 1 ||
+    (FilePath.mk real).fileName == some "mise"
+  if !isMiseShim then return real
+  let resolved ←
+    (IO.Process.output { cmd := "mise", args := #["which", "tmux"], env := clean }).toBaseIO
+  match resolved with
+  | .ok { exitCode := 0, stdout, .. } =>
+    let candidate := stdout.trimAscii.toString
+    if !candidate.isEmpty then
+      let candReal := (← IO.FS.realPath candidate).toString
+      if (FilePath.mk candReal).fileName != some "mise" then return candReal
+  | _ => pure ()
+  let system : FilePath := "/usr/bin/tmux"
+  if ← system.pathExists then return (← IO.FS.realPath system).toString
+  throw (IO.userError s!"tmux at {path} resolved to a mise shim; set LIBTMUX_TEST_TMUX")
+
 /--
 Checks the executable and directory ownership before a timed run with {lit}`-S`.
 -/
 private def check (root : FilePath) (expected : Option String) (seconds : Nat)
     (command : List String) : IO Unit := do
-  let name := ((← IO.getEnv "LIBTMUX_TEST_TMUX").getD "").trimAscii.toString
-  let path ← get "which" #[if name.isEmpty then "tmux" else name]
-  let bin := (← IO.FS.realPath path).toString
+  let bin ← resolveTmux
   let sandbox := root / "tmp"
   let tmp := sandbox.toString
   discard (get "mkdir" #["-m", "700", tmp])

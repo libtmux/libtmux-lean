@@ -373,8 +373,8 @@ namespace Connection
 /-- Set one typed option without requesting FORMAT expansion. Set {lit}`append` to use native
 append semantics, including an inherited value where tmux provides one. -/
 def setOption {α : Type} (c : Connection) (scope : OptionScope) (key : OptionKey α) (value : α)
-    (append := false) (options : RequestOptions := {}) : TmuxIO Unit := do
-  let b ← budget options
+    (append := false) (request : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget request
   let (flags, id) ← location c scope
   let mode := if append then #["-a"] else #[]
   let _ ← execute c b
@@ -382,8 +382,8 @@ def setOption {α : Type} (c : Connection) (scope : OptionScope) (key : OptionKe
 
 /-- Remove the exact local value and restore inheritance. -/
 def unsetOption {α : Type} (c : Connection) (scope : OptionScope) (key : OptionKey α)
-    (options : RequestOptions := {}) : TmuxIO Unit := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget request
   let (flags, id) ← location c scope
   let _ ← execute c b #[#["set-option", "-u"] ++ flags ++ #["--", key.token]] true id
 
@@ -393,8 +393,8 @@ scope has no local value. An empty override on a string option produces {lean}`s
 Use {name}`Connection.unsetOption` to restore inheritance.
 -/
 def getOption {α : Type} (c : Connection) (scope : OptionScope) (key : OptionKey α)
-    (inheritValue := false) (options : RequestOptions := {}) : TmuxIO (Option α) := do
-  let b ← budget options
+    (inheritValue := false) (request : RequestOptions := {}) : TmuxIO (Option α) := do
+  let b ← budget request
   let (flags, id) ← location c scope
   let includeParent := if inheritValue then #["-A"] else #[]
   let target := (id.map (fun t => #["-t", t])).getD #[]
@@ -415,8 +415,8 @@ def getOption {α : Type} (c : Connection) (scope : OptionScope) (key : OptionKe
 /-- Set an explicit tmux command program for an event. tmux parses the program on the server.
 Only supply trusted command text. -/
 def setHook (c : Connection) (scope : HookScope) (hook : Hook) (program : String)
-    (mode : HookUpdate := .replace) (options : RequestOptions := {}) : TmuxIO Unit := do
-  let b ← budget options
+    (mode : HookUpdate := .replace) (request : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget request
   let (flags, id) ← hookLocation c scope
   let args := if mode == .append then #["-a"] else #[]
   let suffix := match mode with | .slot n => some n | _ => none
@@ -425,23 +425,23 @@ def setHook (c : Connection) (scope : HookScope) (hook : Hook) (program : String
 
 /-- Remove one sparse entry or the complete override. -/
 def unsetHook (c : Connection) (scope : HookScope) (hook : Hook) (index : Option Nat := none)
-    (options : RequestOptions := {}) : TmuxIO Unit := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget request
   let (flags, id) ← hookLocation c scope
   let _ ← execute c b #[#["set-hook", "-u"] ++ flags ++ #["--", hookName hook index]] true id
 
 /-- Read the selected hook array. An absent local override and an empty override differ. -/
 def getHooks (c : Connection) (scope : HookScope) (hook : Hook)
-    (options : RequestOptions := {}) : TmuxIO (Option (Array HookEntry)) := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO (Option (Array HookEntry)) := do
+  let b ← budget request
   let (flags, id) ← hookLocation c scope
   let bytes ← execute c b #[#["show-hooks"] ++ flags ++ #["--", hook.token]] false id
   TmuxIO.ofExcept (parseHooks hook bytes)
 
 /-- Trigger the effective hook for a particular session, including native inheritance. -/
 def invokeHook (c : Connection) (session : SessionRef) (hook : Hook)
-    (options : RequestOptions := {}) : TmuxIO Unit := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget request
   checkRef c session
   let id := session.id.render
   let _ ← execute c b #[#["set-hook", "-R", "-t", id, "--", hook.token]] true (some id)

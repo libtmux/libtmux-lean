@@ -33,7 +33,8 @@ private def attached (c : Connection) (session : SessionRef) (opts : Control.Opt
 private def untilEvent (client : Control) (accept : Control.Event → Bool) : TmuxIO Unit := do
   let deadline := (← IO.monoMsNow) + 4000
   repeat
-    let event ← client.nextEvent { timeoutMs := deadline - (← IO.monoMsNow) }
+    let left := Std.Time.Millisecond.Offset.ofNat (deadline - (← IO.monoMsNow))
+    let event ← client.nextEvent { timeout := left }
     if accept event then return
 
 /-- Covers the no-attachment floor, foreign handles, explicit reconnection and escaped clients. -/
@@ -131,7 +132,8 @@ private def echoed (client : Control) (id : PaneId) (line : String) : Scenario U
   let mut actual := ByteArray.empty
   let deadline := (← IO.monoMsNow) + 4000
   while actual.size < expected.size do
-    let item ← client.nextEvent { timeoutMs := deadline - (← IO.monoMsNow) }
+    let left := Std.Time.Millisecond.Offset.ofNat (deadline - (← IO.monoMsNow))
+    let item ← client.nextEvent { timeout := left }
     if let .output data := item then
       verify (data.pane == id) "wrong pane for echoed bytes"
       actual := actual ++ data.bytes

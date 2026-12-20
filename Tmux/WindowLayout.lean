@@ -27,9 +27,9 @@ private def readLayout (c : Connection) (w : WindowRef) (b : Budget) : TmuxIO La
   return layout
 
 /-- Read one window's unzoomed layout on the subprocess transport. -/
-def windowLayout (c : Connection) (window : WindowRef) (options : RequestOptions := {}) :
+def windowLayout (c : Connection) (window : WindowRef) (request : RequestOptions := {}) :
     TmuxIO Layout := do
-  readLayout c window (← budget options)
+  readLayout c window (← budget request)
 
 end Tmux.Connection
 
@@ -71,8 +71,8 @@ open Internal
 position or index and can ignore the embedded ID. Require a fresh match first. Legacy
 floating layouts cannot be restored reliably and are observation-only. -/
 def applyLayout (c : Connection) (window : WindowRef) (desired : Layout)
-    (options : RequestOptions := {}) : TmuxIO Unit := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget request
   checkRef c window
   let version := c.daemon.version
   TmuxIO.ofExcept (validateApplyDesired version desired)
@@ -83,22 +83,22 @@ def applyLayout (c : Connection) (window : WindowRef) (desired : Layout)
 
 /-- Parse layout text and apply it via {name}`Connection.applyLayout`. -/
 def applyLayoutSource (c : Connection) (window : WindowRef) (source : String)
-    (options : RequestOptions := {}) : TmuxIO Unit := do
+    (request : RequestOptions := {}) : TmuxIO Unit := do
   let desired ← TmuxIO.ofExcept (Native.layoutSource c.daemon.version source)
-  c.applyLayout window desired options
+  c.applyLayout window desired request
 
 /-- Create a floating pane from 3.7. Requesting modal focus requires 3.8. -/
 def newFloatingPane (c : Connection) (target : PaneRef) (program := Program.default)
-    (modal := false) (options : RequestOptions := {}) : TmuxIO PaneRef := do
-  let b ← budget options
+    (modal := false) (request : RequestOptions := {}) : TmuxIO PaneRef := do
+  let b ← budget request
   checkRef c target
   let cmd ← TmuxIO.ofExcept (Command.floating target.id modal program)
   submitRef c b cmd (some target.id.render)
 
 /-- Read modal status on 3.8 or later, independent of focus and copy mode. -/
-def isModal (c : Connection) (target : PaneRef) (options : RequestOptions := {}) :
+def isModal (c : Connection) (target : PaneRef) (request : RequestOptions := {}) :
     TmuxIO Bool := do
-  let b ← budget options
+  let b ← budget request
   checkRef c target
   let schema := Format.paneModal
   TmuxIO.ofExcept (schema.validate c.daemon.version)

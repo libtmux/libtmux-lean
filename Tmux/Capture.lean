@@ -135,21 +135,21 @@ client's stream makes the output ambiguous. Use {name}`Connection.raw` only if t
 can distinguish the owner's messages from the pane contents.
 -/
 def captureBytes (c : Connection) (pane : PaneRef) (opts : CaptureOptions := {})
-    (options : RequestOptions := {}) : TmuxIO ByteArray := do
-  capture c (← budget options) pane opts
+    (request : RequestOptions := {}) : TmuxIO ByteArray := do
+  capture c (← budget request) pane opts
 
 /-- Decode {name}`Connection.captureBytes` as UTF-8. Invalid text raises {name}`Error.decode`. -/
 def captureText (c : Connection) (pane : PaneRef) (opts : CaptureOptions := {})
-    (options : RequestOptions := {}) : TmuxIO String := do
-  TmuxIO.ofExcept (text "capture-pane" (← c.captureBytes pane opts options))
+    (request : RequestOptions := {}) : TmuxIO String := do
+  TmuxIO.ofExcept (text "capture-pane" (← c.captureBytes pane opts request))
 
 /-- Poll joined screen text with a single monotonic deadline. This never attaches a
 client. A retained dead pane cannot satisfy the condition from its old screen.
 A match establishes only what {name}`Connection.captureText` could read from the screen.
 It does not establish completion of the foreground process. -/
 def waitForText (c : Connection) (pane : PaneRef) (needle : String)
-    (options : RequestOptions := {}) : TmuxIO String := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO String := do
+  let b ← budget request
   if needle.isEmpty then throw (.invalid "empty wait condition")
   repeat
     b.check "wait for text"
@@ -164,8 +164,8 @@ def waitForText (c : Connection) (pane : PaneRef) (needle : String)
 Return {name}`Option.some` with a value to stop, or {name}`Option.none` to keep polling.
 The {lit}`probe` callback manages its own per-attempt {name}`RequestOptions`. -/
 def waitFor (c : Connection) (probe : Connection → TmuxIO (Option α))
-    (options : RequestOptions := {}) : TmuxIO α := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO α := do
+  let b ← budget request
   repeat
     b.check "wait for predicate"
     if let some found ← probe c then
@@ -177,8 +177,8 @@ def waitFor (c : Connection) (probe : Connection → TmuxIO (Option α))
 /-- Read one process observation with a target witness. Refuse printers known to
 transform control bytes. The empty string remains a distinct native result. -/
 def processField (c : Connection) (pane : PaneRef) (field : ProcessField)
-    (options : RequestOptions := {}) : TmuxIO String := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO String := do
+  let b ← budget request
   checkRef c pane
   let v := c.daemon.version
   if v.atLeast (.stable 4) && !v.atLeast (.stable 6) then
@@ -194,9 +194,9 @@ def processField (c : Connection) (pane : PaneRef) (field : ProcessField)
 
 /-- Read each contextual occurrence once with tmux's argument escapes. Equal duplicates
 collapse. Conflicts or malformed rows invalidate the observation. Requires tmux 3.7. -/
-def processFields (c : Connection) (field : ProcessField) (options : RequestOptions := {}) :
+def processFields (c : Connection) (field : ProcessField) (request : RequestOptions := {}) :
     TmuxIO (Array (PaneId × String)) := do
-  let b ← budget options
+  let b ← budget request
   let v := c.daemon.version
   unless v.atLeast (.stable 7) do throw (.unsupported (.native .argumentEscapingFormat) v)
   let format := "#{pane_id}\t#{q/a:" ++ fieldName field ++ "}"

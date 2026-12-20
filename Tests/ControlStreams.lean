@@ -15,7 +15,8 @@ private def readBytes (client : Control .bytes) (pane : PaneRef) (expected : Byt
   let untilMs := (← IO.monoMsNow) + 4000
   let mut seen := ByteArray.empty
   while seen.size < expected.size do
-    let data ← client.nextOutput { timeoutMs := untilMs - (← IO.monoMsNow) }
+    let left := Std.Time.Millisecond.Offset.ofNat (untilMs - (← IO.monoMsNow))
+    let data ← client.nextOutput { timeout := left }
     unless data.pane == pane.id do throw (.invalid "byte stream changed panes")
     seen := seen ++ data.bytes
   unless seen == expected do throw (.invalid s!"changed pane bytes {repr seen.data}")
@@ -64,7 +65,7 @@ private def coalesced (c : Connection) (session : SessionRef) (p : PaneRef) : Sc
     if (← first.panes.one).title != "aaaa" then
       throw (.invalid "missing equal-length initial title")
     c.setPaneTitle p "bbbb"
-    let second ← client.nextSnapshot { timeoutMs := 3000 }
+    let second ← client.nextSnapshot { timeout := 3000 }
     return (← second.panes.one).title
   verify (eqTitle == "bbbb") "equal-length title change missed subscription"
 
@@ -75,7 +76,8 @@ private def overflow (c : Connection) (session : SessionRef) (p : PaneRef) : Sce
     let _ ← c.waitForText p "overflow"
     let untilMs := (← IO.monoMsNow) + 3000
     repeat
-      match ← (client.nextOutput { timeoutMs := untilMs - (← IO.monoMsNow) }).toBaseIO with
+      let left := Std.Time.Millisecond.Offset.ofNat (untilMs - (← IO.monoMsNow))
+      match ← (client.nextOutput { timeout := left }).toBaseIO with
       | .ok _ => continue
       | .error (.overflow _) => return ()
       | .error e => throw e

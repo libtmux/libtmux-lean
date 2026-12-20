@@ -139,10 +139,10 @@ private def labelFromQuery (c : Connection) (request : Query Pane) :
 
 /-- Runs the same saved request twice on a private server. -/
 def main : IO Unit := do
-  let wide := PanePred.natAtLeast .width 100
-  let request := Query.panes (.both (.boolIs .active true) wide)
+  let wide := PanePred.widthAtLeast 100
+  let request := Query.panes (PanePred.active.and wide)
   let saved ← IO.ofExcept request.encode
-  let query ← IO.ofExcept (Query.decode saved)
+  let query ← IO.ofExcept (Query.decodePanes saved)
   let title ← TmuxIO.run <| withPrivateServer {
     command := .program "/bin/cat" #["-u"]
   } fun c => labelFromQuery c query
@@ -189,7 +189,8 @@ def main : IO Unit := do
         let mut seen := ByteArray.empty
         while seen.size < expected.size do
           let ms := untilMs - (← IO.monoMsNow)
-          let chunk ← client.nextOutput { timeoutMs := ms }
+          let left := Std.Time.Millisecond.Offset.ofNat ms
+          let chunk ← client.nextOutput { timeout := left }
           if chunk.pane == pane.id then seen := seen ++ chunk.bytes
         unless seen == expected do throw (.protocol "unexpected echo")
     else

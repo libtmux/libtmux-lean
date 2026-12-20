@@ -25,33 +25,33 @@ private def paste (id : PaneId) (name : String) (deleteAfter : Bool) :=
 An empty string raises {name}`Error.invalid` before dispatch. On tmux 3.7 and later,
 a backslash in the name raises {name}`Error.unsupported` because tmux would store
 a different name. Use {lit}`deleteBuffer` to remove a buffer on tmux 3.4 or newer. -/
-def setBuffer (c : Connection) (name content : String) (options : RequestOptions := {}) :
+def setBuffer (c : Connection) (name content : String) (request : RequestOptions := {}) :
     TmuxIO Unit := do
-  let b ← budget options
+  let b ← budget request
   bufferName name
   let _ ← execute c b #[writeBuffer name content] true
 
 /-- Delete exactly this name. Requires 3.4 even when the buffer was previously seen. -/
-def deleteBuffer (c : Connection) (name : String) (options : RequestOptions := {}) :
+def deleteBuffer (c : Connection) (name : String) (request : RequestOptions := {}) :
     TmuxIO Unit := do
-  let b ← budget options
+  let b ← budget request
   bufferName name
   let _ ← execute c b #[#["delete-buffer", "-b", name]] true
 
 /-- Rename exactly this buffer without falling back to the top buffer. Requires 3.4.
 Use the observed source name verbatim. As with {name}`setBuffer`, tmux 3.7 and later
 cannot preserve a backslash in the destination name. -/
-def renameBuffer (c : Connection) (name newName : String) (options : RequestOptions := {}) :
+def renameBuffer (c : Connection) (name newName : String) (request : RequestOptions := {}) :
     TmuxIO Unit := do
-  let b ← budget options
+  let b ← budget request
   bufferName name
   bufferName newName
   let _ ← execute c b #[#["set-buffer", "-b", name, "-n", newName]] true
 
 /-- Paste an existing named buffer. Native paste-and-delete is available even on 3.3a. -/
 def pasteBuffer (c : Connection) (target : PaneRef) (name : String) (deleteAfter := false)
-    (options : RequestOptions := {}) : TmuxIO Unit := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget request
   checkRef c target
   bufferName name
   let _ ← execute c b #[paste target.id name deleteAfter] true (some target.id.render)
@@ -81,7 +81,7 @@ private def staged (c : Connection) (b : Budget) (target : PaneRef) (content : S
     let _ ← execute c b #[use] true (some target.id.render)
   finally
     let task ← BaseIO.asTask (do
-      let finish ← budget { timeoutMs := 1500 }
+      let finish ← budget { timeout := 1500 }
       if let .error e ← (execute c finish #[remove] true).toBaseIO then
         cleanup.modify (·.push s!"remove {name}: {e}")) .dedicated
     let _ ← IO.wait task
@@ -90,8 +90,8 @@ private def staged (c : Connection) (b : Budget) (target : PaneRef) (content : S
 cleanup failure. Empty text raises {name}`Error.invalid` before staging. The name uses
 a random suffix. Requires safe deletion on 3.4+. -/
 def pasteTextReport (c : Connection) (target : PaneRef) (content : String)
-    (options : RequestOptions := {}) : BaseIO (ScopeReport Unit) := do
-  let b ← budget options
+    (request : RequestOptions := {}) : BaseIO (ScopeReport Unit) := do
+  let b ← budget request
   let cleanup ← IO.mkRef #[]
   let body ← (serialized c b (staged c b target content cleanup)).toBaseIO
   return ⟨body, ← cleanup.get⟩
@@ -99,15 +99,15 @@ def pasteTextReport (c : Connection) (target : PaneRef) (content : String)
 /-- Paste nonempty text through a temporary named buffer, with bounded cleanup after dispatch.
 See {name}`pasteTextReport` for separate body and cleanup results. -/
 def pasteText (c : Connection) (target : PaneRef) (content : String)
-    (options : RequestOptions := {}) : TmuxIO Unit := do
-  TmuxIO.ofExcept (← c.pasteTextReport target content options).result
+    (request : RequestOptions := {}) : TmuxIO Unit := do
+  TmuxIO.ofExcept (← c.pasteTextReport target content request).result
 
 /-- Load a file into a named buffer (or the default stack if {lit}`name` is {name}`Option.none`).
 Hashes in {lit}`path` stay literal. On tmux 3.7 and later, a backslash in {lit}`name` raises
 {name}`Error.unsupported` because tmux would store an escaped buffer name. -/
 def loadBuffer (c : Connection) (path : String) (name : Option String := none)
-    (options : RequestOptions := {}) : TmuxIO Unit := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget request
   if path.isEmpty || path.contains '\x00' then throw (.invalid "invalid buffer file path")
   let mut args := #["load-buffer"]
   if let some n := name then
@@ -118,8 +118,8 @@ def loadBuffer (c : Connection) (path : String) (name : Option String := none)
 /-- Save a named buffer (or top buffer if {lit}`name` is {name}`Option.none`) to {lit}`path`.
 Hashes in {lit}`path` stay literal. -/
 def saveBuffer (c : Connection) (path : String) (name : Option String := none)
-    (append := false) (options : RequestOptions := {}) : TmuxIO Unit := do
-  let b ← budget options
+    (append := false) (request : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget request
   if path.isEmpty || path.contains '\x00' then throw (.invalid "invalid buffer file path")
   let mut args := #["save-buffer"]
   if append then args := args.push "-a"

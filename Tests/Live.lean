@@ -77,7 +77,7 @@ private def inspect (c : Connection) (expected : String) : TmuxIO (Connection ×
   cancel.cancel
   let .error (.cancelled _) ← (c.setPaneTitle target "cancel" { cancel := some cancel }).toBaseIO
     | throw (.invalid "cancelled write")
-  let .error (.deadline _) ← (c.snapshot { timeoutMs := 0 }).toBaseIO
+  let .error (.deadline _) ← (c.snapshot { timeout := 0 }).toBaseIO
     | throw (.invalid "zero deadline")
   expect ((← c.project Format.paneTitle) == #["sentinel"]) "unexpected side effect"
   let .error (.command failed) ← (c.createSession { name := "main" }).toBaseIO
@@ -102,7 +102,7 @@ private def inspect (c : Connection) (expected : String) : TmuxIO (Connection ×
       (c.rawUnchecked #["list-commands"] { cancel := some cancel }).toBaseIO
     | throw (.invalid "cancelled rawUnchecked")
   let .error (.deadline _) ←
-      (c.rawUnchecked #["list-commands"] { timeoutMs := 0 }).toBaseIO
+      (c.rawUnchecked #["list-commands"] { timeout := 0 }).toBaseIO
     | throw (.invalid "zero-deadline rawUnchecked")
   -- Exercise new W2 typed operations, open schemas, waitFor and multi-entity queries.
   expect (← c.hasSession "main") "hasSession missed main"
@@ -116,9 +116,9 @@ private def inspect (c : Connection) (expected : String) : TmuxIO (Connection ×
   let projected ← c.project tagSchema
   expect (projected.size == 1 && projected[0]?.any (fun (pid, v) => pid > 0 && v == "hello"))
     "custom Format field or panePid mismatch"
-  let sessionRows ← (Query.sessions (.nameEq "main")).fetch c
+  let sessionRows ← (Query.sessions (SessionPred.nameEq "main")).fetch c
   expect (sessionRows.size == 1) "Query.sessions mismatch"
-  let windowRows ← (Query.windows (.natAtLeast .width 10)).fetch c
+  let windowRows ← (Query.windows (WindowPred.natAtLeast .width 10)).fetch c
   expect (windowRows.size == 1) "Query.windows mismatch"
   let winRef ← c.oneWindowRef windowRows
   c.clearHistory target
@@ -143,10 +143,10 @@ private def inspect (c : Connection) (expected : String) : TmuxIO (Connection ×
   c.killPane paired
   let seen ← c.waitFor (fun conn => do
     let snaps ← conn.project Format.paneTitle
-    return if snaps.contains "sentinel" then some true else none) { timeoutMs := 2000 }
+    return if snaps.contains "sentinel" then some true else none) { timeout := 2000 }
   expect seen "waitFor returned false"
   let .error (.deadline _) ←
-      (c.waitFor (fun _ => pure (none : Option Bool)) { timeoutMs := 0 }).toBaseIO
+      (c.waitFor (fun _ => pure (none : Option Bool)) { timeout := 0 }).toBaseIO
     | throw (.invalid "waitFor missed zero deadline")
   c.setBuffer "w2save" "saved-payload"
   let tmpDir ← TmuxIO.ofIO (IO.FS.createTempDir)

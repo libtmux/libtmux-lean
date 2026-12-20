@@ -663,12 +663,14 @@ def withPrivateServer (opts : PrivateOptions) (f : Connection → TmuxIO α) : T
   TmuxIO.ofExcept (← withPrivateServerReport opts f).result
 
 /-- Parse a {lit}`TMUX` environment value ({lit}`<socket-path>,<pid>,<session>`) into an
-{name}`Endpoint`. Returns {lit}`none` for empty or relative paths. -/
+{name}`Endpoint`, peeling the trailing two comma-separated fields from the right so socket paths
+containing commas remain intact. Returns {lit}`none` for empty, malformed, or relative paths. -/
 def Endpoint.parseTmuxEnv (value : String) : Option Endpoint :=
-  match value.splitOn "," with
-  | socket :: _ =>
+  let parts := value.splitOn ","
+  if parts.length < 3 then none
+  else
+    let socket := String.intercalate "," (parts.dropLast.dropLast)
     if socket.startsWith "/" then some ⟨System.FilePath.mk socket⟩ else none
-  | [] => none
 
 /-- Read the enclosing tmux server endpoint from the {lit}`TMUX` environment variable,
 returning {lit}`none` when unset or invalid. -/

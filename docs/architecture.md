@@ -148,7 +148,7 @@ deadline. A second disagreement yields `Error.observation`. Avoid treating
 a failed read as an empty graph. A negative query could then select a
 target for the wrong reason.
 
-A [projection](projections.md) can read just one field. It returns an
+A [projection](projections.md) can read one field. It returns an
 array in native order, including repeated appearances. It carries no
 relationships or command authority. See
 [byte framing](compatibility.md#test-the-output-boundary) and

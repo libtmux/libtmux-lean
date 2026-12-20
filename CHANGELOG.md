@@ -4,11 +4,22 @@
 
 ### Fixed
 
+- Require space delimiters on `%session-changed`, `%window-renamed`,
+  `%window-pane-changed`, `%layout-change`, `%client-session-changed`, and
+  `%subscription-changed` in `Tmux/Control/Protocol.lean`.
+- Parse `Endpoint.parseTmuxEnv` from the right so Unix socket paths containing
+  commas remain intact and inputs missing `<pid>` or `<session>` return `none`.
 - Join any in-flight `stopGroup` task in `Control/Transport.lean` `shutdown`
   before `collect` reaps the control child PID. (#61)
 
 ### Changed
 
+- Fix `decodePanes` reference in `docs/queries.md` and `Version.qualify` link
+  in `docs/compatibility.md`.
+- Document `Handle.read 1`, `Std.Condvar`, `Gate` backoff, and measured
+  `scripts/Benchmark.lean` throughput in `docs/control.md`.
+- Print readable status/mode labels and honest control-mode fallback text in
+  [Examples/Workspace.lean](Examples/Workspace.lean).
 - Switch `Protocol.Cursor` and `decodeUntil` to direct `ByteArray` indexing
   without intermediate `List` allocation, replace `.toList.toArray` in `Json`
   and `Layout`, and drop trivial `.toList` calls in `Command.lean`,

@@ -208,13 +208,13 @@ ready
 snapshots without subprocesses or ordered pane bytes.
 
 See the [tmux CLI cheat sheet](docs/cheatsheet.md) for a task lookup table and
-an end-to-end workspace example.
+a runnable workspace example.
 
 ## Capabilities and design
 
 | Area | Highlight |
 | --- | --- |
-| Ergonomic refs | `onePaneRef`, `oneWindowRef`, `oneSessionRef`, `oneLinkRef`, `Selection.oneIO`, `CreatedSession`, `CreatedWindow`, `ensureSession`, `ensureWindow`, `Percent.ofNat` |
+| Refs and lifecycle | `onePaneRef`, `oneWindowRef`, `oneSessionRef`, `oneLinkRef`, `Selection.oneIO`, `CreatedSession`, `CreatedWindow`, `ensureSession`, `ensureWindow`, `Percent.ofNat` |
 | Shared transport | `TmuxClient` runs `Command` values over `Connection` (`Id`) and `Control` (`Control.Receipt`) |
 | Command coverage | Sessions, windows, panes, layouts, buffers, keys, hooks, options, env, popups (`client`, `closeExisting`), `pipe-pane`, `waitFor`, `rawGroup`, `rawUnchecked` |
 | Typed edges | `OptionKey : Type → Type`, `UnsupportedFeature` on `Error.unsupported`, `Control.Notification`, `Std.Time.Millisecond.Offset` timeouts |

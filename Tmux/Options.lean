@@ -127,9 +127,10 @@ inductive RemainOnExit where
   | on
   /-- Keep the pane open only when its command exited nonzero ({lit}`failed`). -/
   | failed
-  /-- Keep the pane open until a key is pressed ({lit}`key`). -/
+  /-- Keep the pane open until a key is pressed ({lit}`key`, tmux 3.7+). -/
   | key
-  /-- Keep the pane open after nonzero exit until a key is pressed ({lit}`failed-key`). -/
+  /-- Keep the pane open after nonzero exit until a key is pressed ({lit}`failed-key`, tmux
+  3.8+). -/
   | failedKey
 deriving DecidableEq, Repr
 

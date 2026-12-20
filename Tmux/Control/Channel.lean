@@ -82,6 +82,8 @@ structure Expected where
 structure State where
   /-- Released before reaping so an escaped client retains no process or read handles. -/
   interrupt : Option (IO Unit)
+  /-- In-flight interrupt task joined before {lit}`collect` reaps the control child PID. -/
+  stopping : Option (Task Unit) := none
   /-- Set before the writer dispatches a line. -/
   pending : Option Expected := some { fromClient := false }
   /-- Filled at most once for a pending request. A hook can never fill this slot. -/
@@ -184,17 +186,21 @@ private def route (c : Shared) (s : State) : Frame → Except Error State
   | .block block => routeBlock c s block
 
 /-- Latches the first failure and abandons a potentially blocked writer without holding the mutex
-across signal dispatch. -/
+across signal dispatch. Stores the interrupt task so {lit}`shutdown` joins it before reaping. -/
 def fail (c : Shared) (reason : Error) (interrupt := true) : BaseIO Unit := do
   let stop? ← c.state.atomically do
     let s ← get
     if s.closing || s.terminal.isSome then return none
-    let stop := if interrupt then s.interrupt else none
+    if interrupt then
+      if let some stop := s.interrupt then
+        let task ← BaseIO.asTask (discard stop.toBaseIO) .dedicated
+        set { s with terminal := some reason, interrupt := none, stopping := some task }
+        return some task
     set { s with terminal := some reason, interrupt := if interrupt then none else s.interrupt }
-    discard <| c.writeQueue.close.toBaseIO
-    return stop
+    return none
+  discard <| c.writeQueue.close.toBaseIO
   c.gate.broadcast
-  if let some stop := stop? then discard stop.toBaseIO
+  if let some task := stop? then let _ := task.get
 
 /-- Routes a frame without waiting for the application to empty its event queue. -/
 def receive (c : Shared) (frame : Frame) : BaseIO Bool := do

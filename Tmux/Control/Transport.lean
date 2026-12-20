@@ -181,14 +181,16 @@ private def collect (run : Running) (untilMs : Nat) : IO (Option UInt32) := do
 
 /-- A failed or lost reply does not prevent collection of the body, stderr and exit status. -/
 public def shutdown (run : Running) (body : Except Error α) : BaseIO (Report α) := do
-  let (failure, sawError) ← run.channel.state.atomically do
+  let (failure, sawError, stopping) ← run.channel.state.atomically do
     let s ← get
     set { s with
-      interrupt := none, closing := true
+      interrupt := none, stopping := none, closing := true
       events := ∅, count := 0, bytes := 0 }
     discard <| run.channel.writeQueue.close.toBaseIO
-    return (s.terminal, s.sawError)
+    return (s.terminal, s.sawError, s.stopping)
   run.channel.gate.broadcast
+  -- Join any in-flight stopGroup before collect can reap the child PID.
+  if let some task := stopping then let _ := task.get
   let mut issues := #[]
   let mut status := none
   match ← (collect run ((← IO.monoMsNow) + 750)).toBaseIO with

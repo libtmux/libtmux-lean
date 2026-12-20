@@ -52,7 +52,7 @@ def main : IO Unit := do
 
 ### Split a pane, send input and label panes
 
-Resolve a singleton pane directly with
+Resolve a singleton pane with
 [`Connection.onePaneRef`](Tmux/Scope.lean), pass `Percent.ofNat 40`,
 run a dependent [`Plan`](Tmux/Plan.lean), wait for output and update both
 panes with [`Connection.applyTo`](Tmux/Plan.lean):
@@ -205,20 +205,24 @@ ready
 ```
 
 [Choose a control delivery mode](docs/control.md#choose-one-reader) for events,
-0-subprocess snapshots or ordered pane bytes.
+snapshots without subprocesses or ordered pane bytes.
+
+See the [tmux CLI cheat sheet](docs/cheatsheet.md) for a task lookup table and
+an end-to-end workspace example.
 
 ## Capabilities and design
 
 | Area | Highlight |
 | --- | --- |
-| Ergonomic refs | `onePaneRef`, `oneWindowRef`, `oneSessionRef`, `oneLinkRef`, `Selection.oneIO`, auto-proof `Percent.ofNat` |
-| Command coverage | Sessions, windows, panes, layouts, buffers, keys, hooks, options, env, popups, `pipe-pane`, `waitFor`, `rawUnchecked` |
-| Open schemas | Typed `Format.Schema` with counted `FieldName`, plus open validated `Key`, `Hook` and `OptionKey` |
-| Typed queries | `Query` over `sessions`, `windows`, `panes` and `clients` with v1 JSON codecs and `O(1)` ID indexes |
-| Amortized cost | 1-launch compound snapshots and local pin revalidation; 0-subprocess `Control.snapshot` |
-| Control streams | Compile-time `Delivery`-indexed readers and non-polling wakeup gates across tmux 3.3a+ |
-| Unix portability | `PATH`-resolved `kill`, pure-Lean pin checks, macOS/Linux socket limits, `0700` sibling pin dirs, `PinPolicy` |
-| Formal proofs | Optional `Tmux.Proofs` (standard axioms only) covering protocol codecs, snapshots, selection and layouts |
+| Ergonomic refs | `onePaneRef`, `oneWindowRef`, `oneSessionRef`, `oneLinkRef`, `Selection.oneIO`, `CreatedSession`, `CreatedWindow`, `ensureSession`, `ensureWindow`, `Percent.ofNat` |
+| Shared transport | `TmuxClient` runs `Command` values over `Connection` (`Id`) and `Control` (`Control.Receipt`) |
+| Command coverage | Sessions, windows, panes, layouts, buffers, keys, hooks, options, env, popups (`client`, `closeExisting`), `pipe-pane`, `waitFor`, `rawGroup`, `rawUnchecked` |
+| Typed edges | `OptionKey : Type → Type`, `UnsupportedFeature` on `Error.unsupported`, `Control.Notification`, `Std.Time.Millisecond.Offset` timeouts |
+| Typed queries | Unified `Pred α` over `sessions`, `windows`, `panes` and `clients` with v1 JSON codecs, `O(1)` ID indexes and deduplicated narrow `queryRows` |
+| Amortized cost | Single-launch compound snapshots, local pin revalidation, `ByteArray` protocol decoders and in-process `Control.snapshot` |
+| Control streams | Compile-time `Delivery`-indexed readers and monotonic-epoch `Gate` (1 to 5 ms bounded sleep backoff avoiding Lean 4.37 libuv exit-139 races) across tmux 3.3a+ |
+| Unix portability | `PATH`-resolved `kill`, pure-Lean pin checks, macOS/Linux socket limits, `0700` sibling pin dirs, `PinPolicy`, opt-in `Endpoint` discovery |
+| Formal proofs | Optional `Tmux.Proofs` (standard axioms only) covering protocol codecs, snapshots, selection, query normalization and `Layout.parse` |
 
 ## Install from Git
 

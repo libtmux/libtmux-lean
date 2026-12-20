@@ -1,5 +1,5 @@
 name = "libtmux"
-version = "0.1.1"
+version = "0.1.2"
 license = "MIT"
 description = "Typed tmux automation for Lean 4"
 keywords = ["tmux", "terminal", "terminal-automation"]

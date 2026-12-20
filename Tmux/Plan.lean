@@ -119,9 +119,9 @@ private def dispatch (c : Connection) (b : Budget) (plan : Plan) : TmuxIO PlanRe
 
 /-- Execute one plan, serially with respect to other plans on this connection. A rejected
 plan has no effects. An accepted plan can return partial success and is never atomic. -/
-def Plan.run (plan : Plan) (c : Connection) (options : RequestOptions := {}) :
+def Plan.run (plan : Plan) (c : Connection) (request : RequestOptions := {}) :
     TmuxIO PlanReport := do
-  let b ← budget options
+  let b ← budget request
   Internal.validatePlan c plan
   serialized c b (dispatch c b plan)
 
@@ -133,8 +133,8 @@ even if the send fails. Repeating a split after a lost reply can create another 
 For a longer dependent sequence, use {name}`Plan.run` and inspect {name}`PlanReport.failure?`.
 -/
 def splitAndSend (c : Connection) (pane : PaneRef) (opts : SplitOptions) (value : String)
-    (options : RequestOptions := {}) : TmuxIO (PaneRef × Except Error Unit) := do
-  let report ← Plan.run ⟨pane, #[.split opts, .text value]⟩ c options
+    (request : RequestOptions := {}) : TmuxIO (PaneRef × Except Error Unit) := do
+  let report ← Plan.run ⟨pane, #[.split opts, .text value]⟩ c request
   let some first := report.results[0]? | throw (.protocol "missing split outcome")
   let next ← TmuxIO.ofExcept first.outcome
   let some second := report.results[1]? | throw (.protocol "missing send outcome")
@@ -144,9 +144,9 @@ def splitAndSend (c : Connection) (pane : PaneRef) (opts : SplitOptions) (value 
 step before acting. The stop policy returns only attempted targets. Each dependent plan
 stops at its first failure, independent of the batch policy. -/
 def applyTo (c : Connection) (rows : Selection Pane) (steps : Array PaneStep)
-    (onFailure := OnFailure.stop) (options : RequestOptions := {}) :
+    (onFailure := OnFailure.stop) (request : RequestOptions := {}) :
     TmuxIO (Array PlanReport) := do
-  let b ← budget options
+  let b ← budget request
   let mut plans := #[]
   let mut seen : Std.HashSet PaneId := {}
   for row in rows.toArray do
@@ -166,8 +166,8 @@ def applyTo (c : Connection) (rows : Selection Pane) (steps : Array PaneStep)
 /-- Preflight all native items before running any of them. Each item has an independent
 status and separate output. The stop policy returns a prefix ending at the failed item. -/
 def rawBatch (c : Connection) (items : Array (Array String)) (onFailure := OnFailure.stop)
-    (options : RequestOptions := {}) : TmuxIO (Array (Except Error NativeOutput)) := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO (Array (Except Error NativeOutput)) := do
+  let b ← budget request
   let commands ← TmuxIO.ofExcept <|
     items.mapM fun words => Native.prepare c.daemon.version words true
   serialized c b do

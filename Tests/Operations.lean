@@ -64,7 +64,7 @@ private def untargeted (c : Connection) : Scenario Unit := do
     let _ ← c.raw (#["set-hook"] ++ scope ++ #[hook, "display-message -p HOOK-ONLY"])
     let raw ← c.raw #["capturep", "-pJ", "-t", p.id.render]
     verify ((String.fromUTF8? raw.stdout).any (·.contains "HOOK-ONLY")) "hook did not fire"
-    let result ← (c.waitForText p "HOOK-ONLY" { timeoutMs := 800 }).toBaseIO
+    let result ← (c.waitForText p "HOOK-ONLY" { timeout := 800 }).toBaseIO
     verify (result matches .error (.protocol _)) "hook-only match"
     let _ ← c.raw (#["set-hook", "-u"] ++ scope ++ #[hook])
     let suffix := #["after-display-message", "display-message -p suffix"]
@@ -73,7 +73,7 @@ private def untargeted (c : Connection) : Scenario Unit := do
       .error (.protocol _) | .error (.unsupported ..)) "process path with owner suffix"
     let _ ← c.raw (#["set-hook", "-u"] ++ scope ++ #["after-display-message"])
   let _ ← c.raw #["set-hook", "-g", "client-attached", "set-option -g @attached yes"]
-  let never ← (c.waitForText p "absent" { timeoutMs := 200 }).toBaseIO
+  let never ← (c.waitForText p "absent" { timeout := 200 }).toBaseIO
   verify (never matches .error (.deadline _)) "wait deadline after sparse hook removal"
   verify (← c.raw #["show-options", "-gqv", "@attached"]).stdout.isEmpty "polling attached"
   let _ ← c.raw #["set-option", "-gw", "remain-on-exit", "on"]

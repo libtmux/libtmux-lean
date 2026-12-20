@@ -21,7 +21,8 @@ def main : IO Unit := do
         let mut seen := ByteArray.empty
         while seen.size < expected.size do
           let ms := untilMs - (← IO.monoMsNow)
-          let chunk ← client.nextOutput { timeoutMs := ms }
+          let left := Std.Time.Millisecond.Offset.ofNat ms
+          let chunk ← client.nextOutput { timeout := left }
           if chunk.pane == pane.id then seen := seen ++ chunk.bytes
         unless seen == expected do throw (.protocol "unexpected echo")
     else

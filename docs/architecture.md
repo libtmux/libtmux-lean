@@ -124,7 +124,7 @@ launch no clients. Use `toArray.map` to project ordinary Lean values.
 
 On empty input, [`Selection.any`](../Tmux/Model.lean) returns false.
 Both [`Selection.all`](../Tmux/Model.lean) and
-[`Selection.none`](../Tmux/Model.lean) return true.
+[`Selection.noneMatch`](../Tmux/Model.lean) return true.
 Use `filter` for a Lean function. Use [`matching`](queries.md) for a typed
 expression you can save. Sort the projected array if your application needs
 a different ordering.

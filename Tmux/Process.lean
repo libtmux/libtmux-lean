@@ -2,6 +2,7 @@ module
 
 public import Tmux.Error
 public import Std.Sync.CancellationToken
+public import Std.Time.Time.Unit.Millisecond
 
 /-! Cancellable client requests with concurrent binary pipe readers. -/
 
@@ -26,8 +27,8 @@ def CancelToken.isCancelled (token : CancelToken) : BaseIO Bool := token.inner.i
 
 /-- Limits for one request, including queued work, qualification, IO and retries. -/
 structure RequestOptions where
-  /-- Milliseconds until the result becomes overdue. -/
-  timeoutMs : Nat := 5000
+  /-- Duration until the result becomes overdue (clamped at zero when negative). -/
+  timeout : Std.Time.Millisecond.Offset := 5000
   /-- Optional signal shared by multiple requests. -/
   cancel : Option CancelToken := none
   /-- Maximum number of stdout bytes per subprocess. -/
@@ -104,7 +105,8 @@ structure Budget extends RequestOptions where
 
 /-- Start the clock once, before validation. -/
 def budget (opts : RequestOptions) : BaseIO Budget := do
-  return { opts with untilMs := (← IO.monoMsNow) + opts.timeoutMs }
+  let ms := if opts.timeout.val < 0 then 0 else opts.timeout.val.toNat
+  return { opts with untilMs := (← IO.monoMsNow) + ms }
 
 /-- Observe a deadline or cancellation without consuming either. -/
 def Budget.interruption (b : Budget) (f : Failure) : BaseIO (Option Error) := do

@@ -127,6 +127,10 @@ inductive RemainOnExit where
   | on
   /-- Keep the pane open only when its command exited nonzero ({lit}`failed`). -/
   | failed
+  /-- Keep the pane open until a key is pressed ({lit}`key`). -/
+  | key
+  /-- Keep the pane open after nonzero exit until a key is pressed ({lit}`failed-key`). -/
+  | failedKey
 deriving DecidableEq, Repr
 
 /-- Value for {lit}`status`. -/
@@ -232,6 +236,8 @@ def OptionKey.encode {α : Type} (key : OptionKey α) (value : α) : String :=
   | .remainOnExit, .off => "off"
   | .remainOnExit, .on => "on"
   | .remainOnExit, .failed => "failed"
+  | .remainOnExit, .key => "key"
+  | .remainOnExit, .failedKey => "failed-key"
   | .status, .off => "off"
   | .status, .on => "on"
   | .status, .two => "2"
@@ -263,7 +269,9 @@ def OptionKey.decode {α : Type} (key : OptionKey α) (raw : String) : Except Er
     | "off" => .ok .off
     | "on" => .ok .on
     | "failed" => .ok .failed
-    | _ => .error (bad "off, on or failed")
+    | "key" => .ok .key
+    | "failed-key" => .ok .failedKey
+    | _ => .error (bad "off, on, failed, key or failed-key")
   | .status =>
     match raw with
     | "off" => .ok .off

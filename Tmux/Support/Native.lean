@@ -206,8 +206,10 @@ private def requireFlags (v : Version) (verb : String) (p : Parts) (literal : Bo
   | "set-option" | "show-options" =>
     if p.has 'p' then
       let some opt := p.operands[0]? | throw (.invalid "pane option name required")
-      if ["pane-border-style", "pane-active-border-style"].any (·.startsWith opt) then
-        v.require .paneBorder
+      let isPaneBorder :=
+        (opt.startsWith "pane-border-sty" && "pane-border-style".startsWith opt) ||
+        (opt.startsWith "pane-a" && "pane-active-border-style".startsWith opt)
+      if isPaneBorder then v.require .paneBorder
   | "break-pane" => avoid v .breakName
   | "split-window" => if p.has 'p' then avoid v .splitPercent
   | "new-session" =>

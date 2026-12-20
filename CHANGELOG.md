@@ -4,6 +4,16 @@
 
 ### Changed
 
+- Make `Tmux/Support/Versions.lean` import-free and expose typed
+  `UnsupportedFeature` (`Capability`, `Defect`, `NativeFeature`) on
+  `Error.unsupported`.
+- Replace `*TypedOption` with indexed `OptionKey : Type → Type` (including all
+  five `RemainOnExit` values: `off`, `on`, `failed`, `key`, `failed-key`) and
+  unify `setOption`, `getOption`, and `unsetOption` on `Connection` and
+  `Control`.
+- Add typed `Control.Notification` parsing in `Tmux/Control/Protocol.lean`.
+- Match only unambiguous `pane-border-style` and `pane-active-border-style`
+  prefixes in `Tmux/Support/Native.lean`.
 - Seal `Tmux.Internal.*` inside `Tmux/Scope.lean` (replacing
   `Tmux/Internal/Engine.lean`) and stop re-exporting `Tmux.Internal.Channel`
   and `Tmux.Internal.Native` from `Tmux` and `Tmux.Control`. (#58)

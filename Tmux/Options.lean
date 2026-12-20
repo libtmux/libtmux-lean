@@ -119,48 +119,93 @@ def OptionName.ofString (s : String) (_valid : OptionName.valid s = true := by d
 def OptionName.checked (s : String) : Except Error OptionName :=
   if valid s then .ok ⟨s⟩ else .error (.invalid "expected one native option name")
 
-/-- Typed common tmux option keys plus validated user ({lit}`@`) and custom options. -/
-inductive OptionKey where
-  /-- Starting window index ({lit}`base-index`). -/
-  | baseIndex
-  /-- Starting pane index ({lit}`pane-base-index`). -/
-  | paneBaseIndex
-  /-- Maximum lines kept in pane history ({lit}`history-limit`). -/
-  | historyLimit
-  /-- Delay in ms after Escape ({lit}`escape-time`). -/
-  | escapeTime
-  /-- Enable mouse handling ({lit}`mouse`). -/
-  | mouse
-  /-- Pass focus events through to applications ({lit}`focus-events`). -/
-  | focusEvents
-  /-- Default {lit}`TERM` value ({lit}`default-terminal`). -/
-  | defaultTerminal
-  /-- Keep exited panes open ({lit}`remain-on-exit`). -/
-  | remainOnExit
-  /-- Allow programs to rename windows ({lit}`allow-rename`). -/
-  | allowRename
-  /-- Automatically rename windows after running command ({lit}`automatic-rename`). -/
-  | automaticRename
-  /-- Mirror input to all panes in window ({lit}`synchronize-panes`). -/
-  | synchronizePanes
-  /-- Enable status line ({lit}`status`). -/
-  | status
-  /-- Status bar position ({lit}`status-position`). -/
-  | statusPosition
-  /-- Key bindings used in copy mode ({lit}`mode-keys`). -/
-  | modeKeys
-  /-- Renumber windows on close ({lit}`renumber-windows`). -/
-  | renumberWindows
-  /-- Non-active pane border style ({lit}`pane-border-style`). -/
-  | paneBorderStyle
-  /-- Active pane border style ({lit}`pane-active-border-style`). -/
-  | paneActiveBorderStyle
-  /-- Custom validated option name, including {lit}`@user` options. -/
-  | custom (name : OptionName)
+/-- Value for {lit}`remain-on-exit`. -/
+inductive RemainOnExit where
+  /-- Close the pane when its command exits ({lit}`off`). -/
+  | off
+  /-- Keep the pane open when its command exits ({lit}`on`). -/
+  | on
+  /-- Keep the pane open only when its command exited nonzero ({lit}`failed`). -/
+  | failed
+  /-- Keep the pane open until a key is pressed ({lit}`key`). -/
+  | key
+  /-- Keep the pane open after nonzero exit until a key is pressed ({lit}`failed-key`). -/
+  | failedKey
 deriving DecidableEq, Repr
 
+/-- Value for {lit}`status`. -/
+inductive StatusMode where
+  /-- Hide the status line ({lit}`off`). -/
+  | off
+  /-- Show a single-line status bar ({lit}`on`). -/
+  | on
+  /-- Show a two-line status bar ({lit}`2`). -/
+  | two
+  /-- Show a three-line status bar ({lit}`3`). -/
+  | three
+  /-- Show a four-line status bar ({lit}`4`). -/
+  | four
+  /-- Show a five-line status bar ({lit}`5`). -/
+  | five
+deriving DecidableEq, Repr
+
+/-- Position of the status bar ({lit}`status-position`). -/
+inductive StatusPosition where
+  /-- Render the status bar at the top ({lit}`top`). -/
+  | top
+  /-- Render the status bar at the bottom ({lit}`bottom`). -/
+  | bottom
+deriving DecidableEq, Repr
+
+/-- Key binding style in copy mode ({lit}`mode-keys`). -/
+inductive ModeKeys where
+  /-- Emacs copy-mode bindings ({lit}`emacs`). -/
+  | emacs
+  /-- Vi copy-mode bindings ({lit}`vi`). -/
+  | vi
+deriving DecidableEq, Repr
+
+/-- Typed common tmux option keys indexed by their value type. -/
+inductive OptionKey : Type → Type where
+  /-- Starting window index ({lit}`base-index`). -/
+  | baseIndex : OptionKey Nat
+  /-- Starting pane index ({lit}`pane-base-index`). -/
+  | paneBaseIndex : OptionKey Nat
+  /-- Maximum lines kept in pane history ({lit}`history-limit`). -/
+  | historyLimit : OptionKey Nat
+  /-- Delay in ms after Escape ({lit}`escape-time`). -/
+  | escapeTime : OptionKey Nat
+  /-- Enable mouse handling ({lit}`mouse`). -/
+  | mouse : OptionKey Bool
+  /-- Pass focus events through to applications ({lit}`focus-events`). -/
+  | focusEvents : OptionKey Bool
+  /-- Default {lit}`TERM` value ({lit}`default-terminal`). -/
+  | defaultTerminal : OptionKey String
+  /-- Keep exited panes open ({lit}`remain-on-exit`). -/
+  | remainOnExit : OptionKey RemainOnExit
+  /-- Allow programs to rename windows ({lit}`allow-rename`). -/
+  | allowRename : OptionKey Bool
+  /-- Automatically rename windows after running command ({lit}`automatic-rename`). -/
+  | automaticRename : OptionKey Bool
+  /-- Mirror input to all panes in window ({lit}`synchronize-panes`). -/
+  | synchronizePanes : OptionKey Bool
+  /-- Enable or size the status line ({lit}`status`). -/
+  | status : OptionKey StatusMode
+  /-- Status bar position ({lit}`status-position`). -/
+  | statusPosition : OptionKey StatusPosition
+  /-- Key bindings used in copy mode ({lit}`mode-keys`). -/
+  | modeKeys : OptionKey ModeKeys
+  /-- Renumber windows on close ({lit}`renumber-windows`). -/
+  | renumberWindows : OptionKey Bool
+  /-- Non-active pane border style ({lit}`pane-border-style`). -/
+  | paneBorderStyle : OptionKey String
+  /-- Active pane border style ({lit}`pane-active-border-style`). -/
+  | paneActiveBorderStyle : OptionKey String
+  /-- Custom validated option name, including {lit}`@user` options. -/
+  | custom (name : OptionName) : OptionKey String
+
 /-- Native option token passed to {lit}`set-option` and {lit}`show-options`. -/
-def OptionKey.token : OptionKey → String
+def OptionKey.token {α : Type} : OptionKey α → String
   | .baseIndex => "base-index"
   | .paneBaseIndex => "pane-base-index"
   | .historyLimit => "history-limit"
@@ -180,17 +225,85 @@ def OptionKey.token : OptionKey → String
   | .paneActiveBorderStyle => "pane-active-border-style"
   | .custom n => n.value
 
+/-- Encode a typed option value to tmux's native string representation. -/
+def OptionKey.encode {α : Type} (key : OptionKey α) (value : α) : String :=
+  match key, value with
+  | .baseIndex, n | .paneBaseIndex, n | .historyLimit, n | .escapeTime, n => toString n
+  | .mouse, b | .focusEvents, b | .allowRename, b | .automaticRename, b
+  | .synchronizePanes, b | .renumberWindows, b => if b then "on" else "off"
+  | .defaultTerminal, s | .paneBorderStyle, s | .paneActiveBorderStyle, s
+  | .custom _, s => s
+  | .remainOnExit, .off => "off"
+  | .remainOnExit, .on => "on"
+  | .remainOnExit, .failed => "failed"
+  | .remainOnExit, .key => "key"
+  | .remainOnExit, .failedKey => "failed-key"
+  | .status, .off => "off"
+  | .status, .on => "on"
+  | .status, .two => "2"
+  | .status, .three => "3"
+  | .status, .four => "4"
+  | .status, .five => "5"
+  | .statusPosition, .top => "top"
+  | .statusPosition, .bottom => "bottom"
+  | .modeKeys, .emacs => "emacs"
+  | .modeKeys, .vi => "vi"
+
+/-- Decode a printed tmux option value according to its typed {name}`OptionKey`. -/
+def OptionKey.decode {α : Type} (key : OptionKey α) (raw : String) : Except Error α :=
+  let bad (expected : String) : Error := .decode ⟨key.token, 0, expected, 0⟩
+  match key with
+  | .baseIndex | .paneBaseIndex | .historyLimit | .escapeTime =>
+    match decimal? raw with
+    | some n => .ok n
+    | none => .error (bad "unsigned integer")
+  | .mouse | .focusEvents | .allowRename | .automaticRename
+  | .synchronizePanes | .renumberWindows =>
+    match raw with
+    | "on" => .ok true
+    | "off" => .ok false
+    | _ => .error (bad "on or off")
+  | .defaultTerminal | .paneBorderStyle | .paneActiveBorderStyle | .custom _ => .ok raw
+  | .remainOnExit =>
+    match raw with
+    | "off" => .ok .off
+    | "on" => .ok .on
+    | "failed" => .ok .failed
+    | "key" => .ok .key
+    | "failed-key" => .ok .failedKey
+    | _ => .error (bad "off, on, failed, key or failed-key")
+  | .status =>
+    match raw with
+    | "off" => .ok .off
+    | "on" => .ok .on
+    | "2" => .ok .two
+    | "3" => .ok .three
+    | "4" => .ok .four
+    | "5" => .ok .five
+    | _ => .error (bad "off, on or 2..5")
+  | .statusPosition =>
+    match raw with
+    | "top" => .ok .top
+    | "bottom" => .ok .bottom
+    | _ => .error (bad "top or bottom")
+  | .modeKeys =>
+    match raw with
+    | "emacs" => .ok .emacs
+    | "vi" => .ok .vi
+    | _ => .error (bad "emacs or vi")
+
 /-- Construct a typed {name}`OptionKey` from a static option name literal. -/
-def OptionKey.named (s : String) (_valid : OptionName.valid s = true := by decide) : OptionKey :=
+def OptionKey.named (s : String) (_valid : OptionName.valid s = true := by decide) :
+    OptionKey String :=
   .custom ⟨s⟩
 
 /-- Construct a typed user option ({lit}`@name`) after ensuring a valid non-empty suffix. -/
 def OptionKey.user (suffix : String)
-    (_valid : OptionName.validBody suffix.toList = true := by decide) : OptionKey :=
+    (_valid : OptionName.validBody suffix.toList = true := by decide) : OptionKey String :=
   .custom ⟨"@" ++ suffix⟩
 
 /-- Validate a custom or user option name at runtime. -/
-def OptionKey.checked (s : String) : Except Error OptionKey :=
+def OptionKey.checked (s : String) : Except Error (OptionKey String) :=
   OptionName.checked s |>.map .custom
 
 /-- Update mode for the hook's sparse array. -/
@@ -231,11 +344,6 @@ private def hookLocation (c : Connection) : HookScope → TmuxIO (Array String �
   | .global => pure (#["-g"], none)
   | .session r => targetScope c r #[]
 
-/-- Reject an invalid option name before constructing its command. -/
-private def validName (name : String) : TmuxIO Unit := do
-  unless OptionName.valid name do
-    throw (.invalid "expected one native option name")
-
 /-- Render a complete hook array name or one explicit sparse index. -/
 private def hookName (hook : Hook) (index : Option Nat) : String :=
   match index with
@@ -262,33 +370,31 @@ private def parseHooks (hook : Hook) (bytes : ByteArray) :
 
 namespace Connection
 
-/-- Set one option without requesting FORMAT expansion. Set {lit}`append` to use native append
-semantics, including an inherited value where tmux provides one. -/
-def setOption (c : Connection) (scope : OptionScope) (name value : String) (append := false)
-    (options : RequestOptions := {}) : TmuxIO Unit := do
+/-- Set one typed option without requesting FORMAT expansion. Set {lit}`append` to use native
+append semantics, including an inherited value where tmux provides one. -/
+def setOption {α : Type} (c : Connection) (scope : OptionScope) (key : OptionKey α) (value : α)
+    (append := false) (options : RequestOptions := {}) : TmuxIO Unit := do
   let b ← budget options
-  validName name
   let (flags, id) ← location c scope
   let mode := if append then #["-a"] else #[]
-  let _ ← execute c b #[#["set-option"] ++ flags ++ mode ++ #["--", name, value]] true id
+  let _ ← execute c b
+    #[#["set-option"] ++ flags ++ mode ++ #["--", key.token, key.encode value]] true id
 
 /-- Remove the exact local value and restore inheritance. -/
-def unsetOption (c : Connection) (scope : OptionScope) (name : String)
+def unsetOption {α : Type} (c : Connection) (scope : OptionScope) (key : OptionKey α)
     (options : RequestOptions := {}) : TmuxIO Unit := do
   let b ← budget options
-  validName name
   let (flags, id) ← location c scope
-  let _ ← execute c b #[#["set-option", "-u"] ++ flags ++ #["--", name]] true id
+  let _ ← execute c b #[#["set-option", "-u"] ++ flags ++ #["--", key.token]] true id
 
 /--
-Read a native printed option. With inheritance disabled, {name}`Option.none` means the
-scope has no local value. An empty override produces {lean}`some ""` instead.
+Read a typed option. With inheritance disabled, {name}`Option.none` means the
+scope has no local value. An empty override on a string option produces {lean}`some ""` instead.
 Use {name}`Connection.unsetOption` to restore inheritance.
 -/
-def getOption (c : Connection) (scope : OptionScope) (name : String) (inheritValue := false)
-    (options : RequestOptions := {}) : TmuxIO (Option String) := do
+def getOption {α : Type} (c : Connection) (scope : OptionScope) (key : OptionKey α)
+    (inheritValue := false) (options : RequestOptions := {}) : TmuxIO (Option α) := do
   let b ← budget options
-  validName name
   let (flags, id) ← location c scope
   let includeParent := if inheritValue then #["-A"] else #[]
   let target := (id.map (fun t => #["-t", t])).getD #[]
@@ -298,27 +404,13 @@ def getOption (c : Connection) (scope : OptionScope) (name : String) (inheritVal
     items := items.push #["show-hooks", "-g", event]
     items := items.push (#["show-hooks"] ++ target ++ #[event])
   items := items.push (#["display-message", "-p"] ++ target ++ #["option-value"])
-  items := items.push (#["show-options", "-qv"] ++ flags ++ includeParent ++ #["--", name])
+  items := items.push (#["show-options", "-qv"] ++ flags ++ includeParent ++ #["--", key.token])
   let answer ← execute c b items false id
   let isolated ← TmuxIO.ofExcept (afterHooks answer names)
   let value ← TmuxIO.ofExcept (afterHeader isolated "option-value\n")
   if value.isEmpty then return none
-  return some (← TmuxIO.ofExcept (text name (← TmuxIO.ofExcept (printed value))))
-
-/-- Set one typed {name}`OptionKey` without requesting FORMAT expansion. -/
-def setTypedOption (c : Connection) (scope : OptionScope) (key : OptionKey) (value : String)
-    (append := false) (options : RequestOptions := {}) : TmuxIO Unit :=
-  c.setOption scope key.token value append options
-
-/-- Remove a typed {name}`OptionKey` override and restore inheritance. -/
-def unsetTypedOption (c : Connection) (scope : OptionScope) (key : OptionKey)
-    (options : RequestOptions := {}) : TmuxIO Unit :=
-  c.unsetOption scope key.token options
-
-/-- Read a typed {name}`OptionKey` value via {name}`Connection.getOption`. -/
-def getTypedOption (c : Connection) (scope : OptionScope) (key : OptionKey)
-    (inheritValue := false) (options : RequestOptions := {}) : TmuxIO (Option String) :=
-  c.getOption scope key.token inheritValue options
+  let raw ← TmuxIO.ofExcept (text key.token (← TmuxIO.ofExcept (printed value)))
+  return some (← TmuxIO.ofExcept (key.decode raw))
 
 /-- Set an explicit tmux command program for an event. tmux parses the program on the server.
 Only supply trusted command text. -/

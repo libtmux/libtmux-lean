@@ -35,7 +35,7 @@ private def bufferNames (c : Connection) : Scenario Unit := do
   let dest := "work\\path"
   if c.daemon.version.atLeast (.stable 7) then
     c.setBuffer "source" "keep"
-    let feature := "literal buffer name"
+    let feature : UnsupportedFeature := .native .literalBufferName
     refused c (c.setBuffer dest "data") feature
     refused c (c.renameBuffer "source" dest) feature
     refused c (c.raw #["setb", "-ab" ++ dest, "data"]) feature
@@ -78,13 +78,13 @@ private def buffers (c : Connection) : Scenario Unit := do
     verify (failed.cleanup.isEmpty && !failed.body.isOk) "aborted paste cleanup"
     verify ((← names c) == ["sentinel"]) "temporary buffer leaked after failure"
   else
-    refused c (c.deleteBuffer "absent") "buffer-delete-named"
-    refused c (c.renameBuffer "absent" "other") "buffer-rename"
-    refused c (c.pasteText p "never") "buffer-delete-named"
-    refused c (c.raw #["deleteb", "-babsent"]) "buffer-delete-named"
-    refused c (c.raw #["setb", "-babsent", "-nother"]) "buffer-rename"
+    refused c (c.deleteBuffer "absent") (.capability .deleteNamed)
+    refused c (c.renameBuffer "absent" "other") (.capability .renameBuffer)
+    refused c (c.pasteText p "never") (.capability .deleteNamed)
+    refused c (c.raw #["deleteb", "-babsent"]) (.capability .deleteNamed)
+    refused c (c.raw #["setb", "-babsent", "-nother"]) (.capability .renameBuffer)
     refused c (c.rawBatch #[#["setb", "-b", "created", "bad"],
-      #["delete-b", "-babsent"]]) "buffer-delete-named"
+      #["delete-b", "-babsent"]]) (.capability .deleteNamed)
     verify ((← names c) == ["sentinel"]) "preflight after staging"
   c.pasteBuffer p "sentinel" true
   let _ ← c.waitForText p "keep"
@@ -96,7 +96,7 @@ private def settings (c : Connection) : Scenario Unit := do
   let session ← c.sessionRef s ⟨0⟩
   let w ← c.windowRef s ⟨0⟩
   let p ← c.paneRef s ⟨0⟩
-  let user := "@lean"
+  let user : OptionKey String := .user "lean"
   c.setOption .globalSession user "inherited"
   verify ((← c.getOption (.session session) user) == none) "absent local"
   verify ((← c.getOption (.session session) user true) == some "inherited") "inheritance"
@@ -111,8 +111,22 @@ private def settings (c : Connection) : Scenario Unit := do
   c.setOption (.window w) user "local"
   verify ((← c.getOption (.window w) user) == some "local") "local window option"
   verify ((← c.getOption .globalWindow user) == some "global") "global window option"
+  c.setOption .globalSession .mouse true
+  verify ((← c.getOption .globalSession .mouse) == some true) "typed bool option"
+  c.setOption .globalSession .mouse false
+  verify ((← c.getOption .globalSession .mouse) == some false) "typed bool option off"
+  c.setOption .globalSession .remainOnExit .failed
+  verify ((← c.getOption .globalSession .remainOnExit) == some .failed) "typed remain-on-exit"
+  c.setOption .globalSession .status .two
+  verify ((← c.getOption .globalSession .status) == some .two) "typed status mode"
+  c.setOption .globalSession .statusPosition .top
+  verify ((← c.getOption .globalSession .statusPosition) == some .top) "typed status position"
+  c.setOption .globalWindow .modeKeys .vi
+  verify ((← c.getOption .globalWindow .modeKeys) == some .vi) "typed mode-keys"
+  c.setOption .globalSession .historyLimit 4096
+  verify ((← c.getOption .globalSession .historyLimit) == some 4096) "typed nat option"
   let second ← c.splitPane p { command := cat }
-  for border in ["pane-border-style", "pane-active-border-style"] do
+  for border in [OptionKey.paneBorderStyle, OptionKey.paneActiveBorderStyle] do
     let before ← c.getOption (.window w) border true
     if c.supports .paneBorder then
       c.setOption (.pane p) border "fg=red"
@@ -120,8 +134,8 @@ private def settings (c : Connection) : Scenario Unit := do
       verify ((← c.getOption (.pane second) border true) == before) "sibling style"
       c.unsetOption (.pane p) border
     else
-      refused c (c.setOption (.pane p) border "fg=red") "pane-border-style-per-pane"
-      refused c (c.raw #["set", "-pt%0", border, "fg=red"]) "pane-border-style-per-pane"
+      refused c (c.setOption (.pane p) border "fg=red") (.capability .paneBorder)
+      refused c (c.raw #["set", "-pt%0", border.token, "fg=red"]) (.capability .paneBorder)
     verify ((← c.getOption (.window w) border true) == before) "window default changed"
 
 /-- Invoke a sparse hook and distinguish an empty local override from an absent one. -/
@@ -130,7 +144,7 @@ private def hooks (c : Connection) : Scenario Unit := do
   let session ← c.sessionRef s ⟨0⟩
   let p ← c.paneRef s ⟨0⟩
   let other ← c.splitPane p { command := cat }
-  let key := "@fired"
+  let key : OptionKey String := .user "fired"
   let event := Hook.afterSelectPane
   let scope := HookScope.session session
   c.setHook .global event "set-option -g @fired inherited" (.slot 21)

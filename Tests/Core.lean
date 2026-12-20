@@ -2,6 +2,7 @@ module
 
 public import Tests.Check
 import all Tmux.Scope
+import all Tmux.Support.Native
 
 /-! The fast suite runs without an installed tmux. -/
 
@@ -290,5 +291,19 @@ public def core : Suite Unit := do
   let maxRes ← (withConnection {
     endpoint := ⟨tooLong⟩, executable := "missing-tmux" } fun _ => pure ()).toBaseIO
   check (maxRes matches .error (.invalid _)) "socket path limit enforces platform max"
+  for mode in [RemainOnExit.off, .on, .failed, .key, .failedKey] do
+    let enc := OptionKey.remainOnExit.encode mode
+    check ((OptionKey.remainOnExit.decode enc).toOption == some mode)
+      s!"RemainOnExit round-trip {enc}"
+  check (OptionKey.remainOnExit.decode "bogus").toOption.isNone "RemainOnExit rejects bogus"
+  let v33a : Version := ⟨3, 3, .stable (some 'a')⟩
+  check (Internal.Native.prepare v33a #["set-option", "-p", "p", "on"]).isOk
+    "short option prefix not misclassified as pane-border-style"
+  check (Internal.Native.prepare v33a
+    #["set-option", "-p", "pane-border-status", "top"]).isOk
+    "pane-border-status not misclassified as pane-border-style"
+  check (!(Internal.Native.prepare v33a
+    #["set-option", "-p", "pane-border-style", "fg=red"]).isOk)
+    "pane-border-style rejected before 3.7"
 
 end Tests

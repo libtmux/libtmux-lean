@@ -8,7 +8,7 @@ a command. For the exact releases tested, see
 
 ## Check the daemon before dispatch
 
-[`withPrivateServer`](../Tmux/Internal/Engine.lean) checks the executable's
+[`withPrivateServer`](../Tmux/Scope.lean) checks the executable's
 `-V` reply before starting a foreground daemon on a private socket. The
 library verifies that the server reports the PID of that child. Plain 3.3,
 development builds and release candidates fail

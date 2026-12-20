@@ -199,7 +199,7 @@ public theorem ofListings_spec {data : Listings} {s : Snapshot}
     simpa [known, attached] using valid
 
 /-- Adding acquisition times and connection provenance leaves the stored graph unchanged. -/
-public theorem WellFormed.stamp {s : Snapshot} (h : WellFormed s) (token : IO.Ref Unit)
+theorem WellFormed.stamp {s : Snapshot} (h : WellFormed s) (token : IO.Ref Unit)
     (acquired : Acquisition) : WellFormed (Internal.stamp s token acquired) :=
   ⟨h.sessions, h.windows, h.panes, h.paneOrder, h.sessionIndexed, h.windowIndexed, h.indexed,
     h.linksBySession_spec, h.linksByWindow_spec, h.panesByWindow_spec, h.clientsBySession_spec,

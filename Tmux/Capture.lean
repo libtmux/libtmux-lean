@@ -2,6 +2,7 @@ module
 
 public import Tmux.Operations
 public import Tmux.Protocol.Argument
+import all Tmux.Scope
 
 /-! Capture the visible grid and request process details separately from stable FORMAT
 records. Unframed payloads require an observable boundary with the server's hook output. -/
@@ -76,10 +77,16 @@ def text (label : String) (bytes : ByteArray) : Except Error String := do
   let some value := String.fromUTF8? bytes | throw (.decode ⟨label, 0, "UTF-8", 0⟩)
   return value
 
+end Internal
+end Tmux
+end
+
+namespace Tmux.Internal
+
 /--
 Generate a printed capture for one explicit pane without changing the server's paste buffers.
 -/
-private def captureArgs (id : String) (opts : CaptureOptions) : Array String := Id.run do
+def captureArgs (id : String) (opts : CaptureOptions) : Array String := Id.run do
   let mut args := #["capture-pane", "-p", "-t", id]
   if opts.joinWrapped then args := args.push "-J"
   if opts.attributes then args := args.push "-e"
@@ -88,6 +95,12 @@ private def captureArgs (id : String) (opts : CaptureOptions) : Array String := 
   if opts.lineFlags then args := args.push "-F"
   if opts.history != 0 then args := args ++ #["-S", "-" ++ toString opts.history]
   return args
+
+end Tmux.Internal
+
+public section
+namespace Tmux
+namespace Internal
 
 /-- Validate identity and liveness on both sides of a capture. All items are queued
 together. No client splits or trims the pane payload into lines before validation. -/

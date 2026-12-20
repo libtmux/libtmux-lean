@@ -16,7 +16,7 @@ when choosing window dimensions. Per-pane output suppression via
 
 From a checkout with [Lean 4.37.0 and tmux](../.github/CONTRIBUTING.md#set-up-lean),
 build the optional module and run [the example](../Examples/Control.lean).
-It starts a [private server](../Tmux/Internal/Engine.lean) with `cat` in
+It starts a [private server](../Tmux/Scope.lean) with `cat` in
 its only pane. The terminal echoes `ready` as you type. Without Enter,
 `cat` itself waits for the rest of the line.
 

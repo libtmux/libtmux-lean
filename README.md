@@ -19,7 +19,7 @@ control and `Tmux.Pure` for pure models.
 
 ## Quick recipes
 
-Each recipe uses [`withPrivateServer`](Tmux/Internal/Engine.lean) to run an
+Each recipe uses [`withPrivateServer`](Tmux/Scope.lean) to run an
 isolated tmux daemon and stop it on exit, leaving existing sessions untouched.
 
 ### Count active panes in a fresh session
@@ -53,7 +53,7 @@ def main : IO Unit := do
 ### Split a pane, send input and label panes
 
 Resolve a singleton pane directly with
-[`Connection.onePaneRef`](Tmux/Internal/Engine.lean), pass `Percent.ofNat 40`,
+[`Connection.onePaneRef`](Tmux/Scope.lean), pass `Percent.ofNat 40`,
 run a dependent [`Plan`](Tmux/Plan.lean), wait for output and update both
 panes with [`Connection.applyTo`](Tmux/Plan.lean):
 
@@ -117,7 +117,7 @@ If sending fails after the split,
 ### Query panes and update a title
 
 Save a [`Query.panes`](Tmux/Query/Predicate.lean) request, resolve one
-matching pane with [`onePaneRef`](Tmux/Internal/Engine.lean), change its title
+matching pane with [`onePaneRef`](Tmux/Scope.lean), change its title
 and read the updated row back via `oneIO`:
 
 <!-- example Examples/Query.lean -->

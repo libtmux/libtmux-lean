@@ -1,7 +1,7 @@
 module
 
 public import Tmux.Control.Protocol
-public import Tmux.Internal.Engine
+public import Tmux.Scope
 public import Std.Sync.Channel
 
 /-! One reply slot belongs to the serialized writer. The reader can fill that slot

@@ -382,7 +382,7 @@ def any (s : Selection α) (p : α → Bool) := s.toArray.any p
 def all (s : Selection α) (p : α → Bool) := s.toArray.all p
 
 /-- Does no row match? True for an empty selection. -/
-def none (s : Selection α) (p : α → Bool) := !s.any p
+def noneMatch (s : Selection α) (p : α → Bool) := !s.any p
 
 /-- A fresh pure iterator over the same observation. -/
 def iter (s : Selection α) := s.toArray.iter

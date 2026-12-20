@@ -3,6 +3,7 @@ module
 public import Tmux.Query
 public import Tmux.Scope
 import all Tmux.Scope
+import all Tmux.Model
 
 /-! Explicit acquisition, target resolution and the first structural operations. -/
 
@@ -27,8 +28,8 @@ the daemon before starting a client. Composing {name}`Format.paneModal` with a
 core field still requires tmux 3.8. The result alone cannot issue commands.
 -/
 def project (c : Connection) {k : Format.Source} (schema : Format.Schema k α)
-    (options : RequestOptions := {}) : TmuxIO (Array α) := do
-  listing c (← budget options) schema
+    (request : RequestOptions := {}) : TmuxIO (Array α) := do
+  listing c (← budget request) schema
 
 /-- Check and strip a literal wire prefix without advancing past mismatches. -/
 private def stripRawPrefix (bytes prefixBytes : ByteArray) : Option ByteArray :=
@@ -119,19 +120,19 @@ A conflict can repeat that pass once within the original deadline.
 Filter {name}`Snapshot.panes` locally. Call {name}`Connection.paneRef` with this
 snapshot and a selected ID before issuing a pane command.
 -/
-def snapshot (c : Connection) (options : RequestOptions := {}) : TmuxIO Snapshot := do
-  complete c (← budget options)
+def snapshot (c : Connection) (request : RequestOptions := {}) : TmuxIO Snapshot := do
+  complete c (← budget request)
 
 /--
 Validate the request before any client launch and evaluate it against a fresh
 {name}`Connection.snapshot`. Resolve targets from the returned {name}`Selection.snapshot`.
 See {name}`Query.explain` for acquisition cost and ordering.
 -/
-def fetch (c : Connection) (request : Query α) (options : RequestOptions := {}) :
+def fetch (c : Connection) (query : Query α) (request : RequestOptions := {}) :
     TmuxIO (Selection α) := do
-  let b ← budget options
-  TmuxIO.ofExcept request.validate
-  let rows := request.evaluate (← complete c b)
+  let b ← budget request
+  TmuxIO.ofExcept query.validate
+  let rows := query.evaluate (← complete c b)
   b.check "query" .response
   return rows
 
@@ -152,9 +153,9 @@ structure Ensured (α : Type) where
 deriving Repr
 
 /-- Create a detached session and return bound session, window and pane handles. -/
-def createSession (c : Connection) (opts : SessionOptions) (options : RequestOptions := {}) :
+def createSession (c : Connection) (opts : SessionOptions) (request : RequestOptions := {}) :
     TmuxIO CreatedSession := do
-  let b ← budget options
+  let b ← budget request
   let cmd ← TmuxIO.ofExcept (Command.newSession opts)
   let ids ← submit c b cmd
   return bindSession c ids
@@ -215,14 +216,95 @@ def ensureWindow (c : Connection) (session : SessionRef) (name : String)
   | .error e => throw e
 
 /-- Execute a typed {name}`Command` directly on this connection. -/
-def run (c : Connection) {α : Type} (cmd : Command α) (options : RequestOptions := {}) :
+def run (c : Connection) {α : Type} (cmd : Command α) (request : RequestOptions := {}) :
     TmuxIO α := do
-  submit c (← budget options) cmd
+  submit c (← budget request) cmd
+
+/-- Evaluate a relation-free predicate on a single row without reading other tables. -/
+private def matchPaneLocal (pane : Pane) : PanePred → Option Bool
+  | .atom (.textEq f v) => some (f.read pane == v)
+  | .atom (.textPrefix f v) => some ((f.read pane).startsWith v)
+  | .atom (.textContains f v) => some (hasSubstring (f.read pane) v)
+  | .atom (.natAtLeast f n) => some (decide (f.read pane ≥ n))
+  | .atom (.natAtMost f n) => some (decide (f.read pane ≤ n))
+  | .atom (.boolIs f v) => some (f.read pane == v)
+  | .atom (.windowId id) => some (pane.windowId == id)
+  | .atom _ => none
+  | .both a b => return (← matchPaneLocal pane a) && (← matchPaneLocal pane b)
+  | .either a b => return (← matchPaneLocal pane a) || (← matchPaneLocal pane b)
+  | .negate a => return !(← matchPaneLocal pane a)
+
+/-- Evaluate a relation-free session predicate on one row. -/
+private def matchSessionLocal (session : Session) : SessionPred → Option Bool
+  | .atom (.nameEq v) => some (session.name == v)
+  | .atom (.namePrefix v) => some (session.name.startsWith v)
+  | .atom (.nameContains v) => some (hasSubstring session.name v)
+  | .atom _ => none
+  | .both a b => return (← matchSessionLocal session a) && (← matchSessionLocal session b)
+  | .either a b => return (← matchSessionLocal session a) || (← matchSessionLocal session b)
+  | .negate a => return !(← matchSessionLocal session a)
+
+/-- Evaluate a relation-free window predicate on one row. -/
+private def matchWindowLocal (window : Window) : WindowPred → Option Bool
+  | .atom (.textEq f v) => some (f.read window == v)
+  | .atom (.textPrefix f v) => some ((f.read window).startsWith v)
+  | .atom (.textContains f v) => some (hasSubstring (f.read window) v)
+  | .atom (.natAtLeast f n) => some (decide (f.read window ≥ n))
+  | .atom (.natAtMost f n) => some (decide (f.read window ≤ n))
+  | .atom _ => none
+  | .both a b => return (← matchWindowLocal window a) && (← matchWindowLocal window b)
+  | .either a b => return (← matchWindowLocal window a) || (← matchWindowLocal window b)
+  | .negate a => return !(← matchWindowLocal window a)
+
+/-- Evaluate a relation-free client predicate on one row. -/
+private def matchClientLocal (client : AttachedClient) : ClientPred → Option Bool
+  | .atom (.nameEq v) => some (client.name == v)
+  | .atom (.namePrefix v) => some (client.name.startsWith v)
+  | .atom (.nameContains v) => some (hasSubstring client.name v)
+  | .atom _ => none
+  | .both a b => return (← matchClientLocal client a) && (← matchClientLocal client b)
+  | .either a b => return (← matchClientLocal client a) || (← matchClientLocal client b)
+  | .negate a => return !(← matchClientLocal client a)
+
+/-- Run a single-table deduplicated listing query when no cross-entity relations are needed. -/
+private def queryNarrow (c : Connection) (b : Budget) : {α : Type} → Query α → TmuxIO (Array α)
+  | _, .panes p => do
+    let raw := (← listing c b Format.panes).map PaneOccurrence.pane
+    let table ← TmuxIO.ofExcept (Internal.Table.normalize Pane.id raw)
+    return table.rows.filter fun row => (matchPaneLocal row p).getD false
+  | _, .sessions p => do
+    let raw ← listing c b Format.sessions
+    let table ← TmuxIO.ofExcept (Internal.Table.normalize Session.id raw)
+    if table.rows.size != raw.size then throw (.observation "duplicate session")
+    return table.rows.filter fun row => (matchSessionLocal row p).getD false
+  | _, .windows p => do
+    let raw := (← listing c b Format.windows).map Prod.snd
+    let table ← TmuxIO.ofExcept (Internal.Table.normalize Window.id raw)
+    return table.rows.filter fun row => (matchWindowLocal row p).getD false
+  | _, .clients p => do
+    let rows ← listing c b Format.clients
+    return rows.filter fun row => (matchClientLocal row p).getD false
+
+/--
+Run a relation-free query using a single entity listing, deduplicating physical panes and
+windows (and rejecting conflicting duplicate rows) to match {name}`Connection.fetch` order
+and uniqueness. Falls back to {name}`Connection.fetch` when the predicate inspects
+cross-entity relations.
+-/
+def queryRows (c : Connection) {α : Type} (query : Query α) (request : RequestOptions := {}) :
+    TmuxIO (Array α) := do
+  let b ← budget request
+  TmuxIO.ofExcept query.validate
+  if query.needsRelations then
+    let rows := query.evaluate (← complete c b)
+    b.check "query" .response
+    return rows.toArray
+  queryNarrow c b query
 
 /-- Link a physical window into an unused session slot without selecting it. -/
 def linkWindow (c : Connection) (window : WindowRef) (session : SessionRef) (index : Nat)
-    (options : RequestOptions := {}) : TmuxIO Unit := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget request
   checkRef c window
   checkRef c session
   let _ ← execute c b #[#["link-window", "-d", "-s", window.id.render,
@@ -236,14 +318,14 @@ The original observation stays unchanged. Read another {name}`Connection.snapsho
 to verify the effect after a lost reply. A removed pane yields {name}`Error.stale`.
 -/
 def setPaneTitle (c : Connection) (pane : PaneRef) (title : String)
-    (options : RequestOptions := {}) : TmuxIO Unit := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget request
   checkRef c pane
   submit c b (← TmuxIO.ofExcept (Command.setPaneTitle pane.id title)) (some pane.id.render)
 
 /-- Remove a pane from its window, including every linked appearance. -/
-def killPane (c : Connection) (pane : PaneRef) (options : RequestOptions := {}) : TmuxIO Unit := do
-  let b ← budget options
+def killPane (c : Connection) (pane : PaneRef) (request : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget request
   checkRef c pane
   let _ ← execute c b #[#["kill-pane", "-t", pane.id.render]] true (some pane.id.render)
 
@@ -252,7 +334,11 @@ end Tmux.Connection
 namespace Tmux
 
 /-- Run a reusable request against a connection. Each invocation reads a new snapshot. -/
-def Query.fetch (query : Query α) (c : Connection) (options : RequestOptions := {}) :
-    TmuxIO (Selection α) := c.fetch query options
+def Query.fetch (query : Query α) (c : Connection) (request : RequestOptions := {}) :
+    TmuxIO (Selection α) := c.fetch query request
+
+/-- Run a query returning raw rows, using one deduplicated listing when no relations are needed. -/
+def Query.fetchRows (query : Query α) (c : Connection) (request : RequestOptions := {}) :
+    TmuxIO (Array α) := c.queryRows query request
 
 end Tmux

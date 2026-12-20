@@ -94,7 +94,7 @@ private def vacantSlot (c : Connection) : Scenario Unit := do
       "a stale index changed a live placement"
   let current ← slot c guest.session.id 12
   c.unlinkWindow current
-  verify ((← c.snapshot).windowsLinkedTo guest.session.id |>.none (·.id == base.id))
+  verify ((← c.snapshot).windowsLinkedTo guest.session.id |>.noneMatch (·.id == base.id))
     "the refreshed placement was not removed"
 
 /-- Move and relink physical windows without confusing a changed index with a changed identity. -/
@@ -126,7 +126,7 @@ private def topology (c : Connection) : Scenario Unit := do
   c.linkWindow extra.window main 8
   c.killWindow extra.window
   let gone ← c.snapshot
-  verify (!gone.has extra.window.id && gone.windowLinks.none (·.windowId == extra.window.id))
+  verify (!gone.has extra.window.id && gone.windowLinks.noneMatch (·.windowId == extra.window.id))
     "kill-window"
   let right ← c.splitPane first { placement := .right, command := cat }
   c.movePane right guest.pane .above

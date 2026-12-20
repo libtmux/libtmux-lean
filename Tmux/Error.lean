@@ -299,6 +299,10 @@ def TmuxIO.ofIO (action : IO α) : TmuxIO α :=
 instance : MonadLift (Except Error) TmuxIO :=
   ⟨TmuxIO.ofExcept⟩
 
+/-- Lift {name}`IO` actions directly into {name}`TmuxIO`, wrapping failures in {name}`Error.io`. -/
+instance : MonadLift IO TmuxIO :=
+  ⟨TmuxIO.ofIO⟩
+
 /-- Lift a required-singleton selection error into {name}`TmuxIO` as {name}`Error.selection`. -/
 instance : MonadLift (Except CardinalityError) TmuxIO where
   monadLift r := TmuxIO.ofExcept (r.mapError .selection)

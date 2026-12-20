@@ -113,9 +113,9 @@ private def startClient (c : Connection) (session : SessionRef) (opts : Options)
     Channel.start exe args opts session.id
 
 /-- Awaits the next queued event on the gate. Cancelling this wait leaves the client usable. -/
-private def next {mode : Delivery} (c : Control mode) (options : RequestOptions) :
+private def next {mode : Delivery} (c : Control mode) (request : RequestOptions) :
     TmuxIO Event := do
-  let b ← budget options
+  let b ← budget request
   c.validate
   let ready : BaseIO Bool := c.channel.state.atomically do
     let s ← get
@@ -127,15 +127,15 @@ private def next {mode : Delivery} (c : Control mode) (options : RequestOptions)
   throw (.protocol "event queue unavailable")
 
 /-- Reads one ordered raw notification or generated block from an events attachment. -/
-def nextEvent (c : Control .events) (options : RequestOptions := {}) : TmuxIO Event :=
-  c.next options
+def nextEvent (c : Control .events) (request : RequestOptions := {}) : TmuxIO Event :=
+  c.next request
 
 /--
 Returns a chunk of ordered process bytes for one pane on this session's bytes attachment.
 A gap or overflowing queue ends delivery. A new attachment begins a new stream.
 -/
-def nextOutput (c : Control .bytes) (options : RequestOptions := {}) : TmuxIO Output := do
-  let .output item ← c.next options | throw (.protocol "unexpected byte stream event")
+def nextOutput (c : Control .bytes) (request : RequestOptions := {}) : TmuxIO Output := do
+  let .output item ← c.next request | throw (.protocol "unexpected byte stream event")
   return item
 
 /-- Fetch one schema over the control channel and decode its guarded reply. -/
@@ -180,18 +180,18 @@ Read sessions, window links, panes and attached clients over this control client
 launching any subprocess. Validates all schemas first, requires strictly increasing guard
 numbers across the four listings and retries once within the budget on {name}`Error.observation`.
 -/
-def snapshot {mode : Delivery} (c : Control mode) (options : RequestOptions := {}) :
+def snapshot {mode : Delivery} (c : Control mode) (request : RequestOptions := {}) :
     TmuxIO Snapshot := do
-  c.snapshotWithBudget (← budget options)
+  c.snapshotWithBudget (← budget request)
 
 /--
 Acquires a fresh full snapshot over the control client initially, then after one or more
 changes observed by this session's attachment. Several notifications can trigger a single read.
 Changes outside the attached session need not trigger a read. No subprocess is launched.
 -/
-def nextSnapshot (c : Control .snapshots) (options : RequestOptions := {}) :
+def nextSnapshot (c : Control .snapshots) (request : RequestOptions := {}) :
     TmuxIO Snapshot := do
-  let b ← budget options
+  let b ← budget request
   c.validate
   let ready : BaseIO Bool := c.channel.state.atomically do
     let s ← get
@@ -215,8 +215,8 @@ def nextSnapshot (c : Control .snapshots) (options : RequestOptions := {}) :
 
 /-- Parses the complete line-safe ID grammar before associating a listing with its receipt. -/
 private def listing {mode : Delivery} (c : Control mode) (args : Array String)
-    (parse : String → Option α) (options : RequestOptions) : TmuxIO (Receipt (Array α)) := do
-  let b ← budget options
+    (parse : String → Option α) (request : RequestOptions) : TmuxIO (Receipt (Array α)) := do
+  let b ← budget request
   let block ← c.exchange b args
   let some text := String.fromUTF8? block.body | throw (.protocol "invalid listing text")
   unless text.endsWith "\n" do throw (.protocol "expected a complete control listing")
@@ -228,22 +228,22 @@ private def listing {mode : Delivery} (c : Control mode) (args : Array String)
   return ⟨block.guard, rows⟩
 
 /-- Lists session IDs in the daemon's native order. -/
-def listSessions {mode : Delivery} (c : Control mode) (options : RequestOptions := {}) :
+def listSessions {mode : Delivery} (c : Control mode) (request : RequestOptions := {}) :
     TmuxIO (Receipt (Array SessionId)) :=
-  c.listing #["list-sessions", "-F", "#{session_id}"] (Id.parse? .session) options
+  c.listing #["list-sessions", "-F", "#{session_id}"] (Id.parse? .session) request
 
 /-- Lists window IDs for all placements. Linked windows can occur more than once. -/
-def listWindows {mode : Delivery} (c : Control mode) (options : RequestOptions := {}) :
+def listWindows {mode : Delivery} (c : Control mode) (request : RequestOptions := {}) :
     TmuxIO (Receipt (Array WindowId)) :=
-  c.listing #["list-windows", "-a", "-F", "#{window_id}"] (Id.parse? .window) options
+  c.listing #["list-windows", "-a", "-F", "#{window_id}"] (Id.parse? .window) request
 
 /-- Lists contextual pane IDs and widths. For unique physical panes use {name}`Snapshot.panes`. -/
-def listPanes {mode : Delivery} (c : Control mode) (options : RequestOptions := {}) :
+def listPanes {mode : Delivery} (c : Control mode) (request : RequestOptions := {}) :
     TmuxIO (Receipt (Array (PaneId × Nat))) :=
   let decode := fun (line : String) => do
     let [id, cells] := line.splitOn ":" | none
     return (← Id.parse? .pane id, ← decimal? cells)
-  c.listing #["list-panes", "-a", "-F", "#{pane_id}:#{pane_width}"] decode options
+  c.listing #["list-panes", "-a", "-F", "#{pane_id}:#{pane_width}"] decode request
 
 /-- Reads the negotiated layout encoding for one window within the caller's budget. -/
 private def readLayout {mode : Delivery} (c : Control mode) (w : WindowRef) (b : Budget) :
@@ -263,8 +263,8 @@ private def readLayout {mode : Delivery} (c : Control mode) (w : WindowRef) (b :
 
 /-- Reads the encoding negotiated at attachment and verifies the window that supplied it. -/
 def windowLayout {mode : Delivery} (c : Control mode) (w : WindowRef)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Layout) := do
-  let (guard, layout) ← c.readLayout w (← budget options)
+    (request : RequestOptions := {}) : TmuxIO (Receipt Layout) := do
+  let (guard, layout) ← c.readLayout w (← budget request)
   return ⟨guard, layout⟩
 
 /-- Executes a {name}`Command` returning no body. Unexpected output leaves the effect uncertain. -/
@@ -288,23 +288,23 @@ private def submitRef {mode : Delivery} (c : Control mode) (b : Budget) {k : Kin
 
 /-- Checks a typed pane command's empty body and returns its control receipt. -/
 private def mutate {mode : Delivery} (c : Control mode) (target : PaneRef) (cmd : Command Unit)
-    (options : RequestOptions) : TmuxIO (Receipt Unit) := do
-  let b ← budget options
+    (request : RequestOptions) : TmuxIO (Receipt Unit) := do
+  let b ← budget request
   checkRef c.parent target
   c.emptyCommand b cmd (some target.id.render)
 
 /-- Checks a reference and executes a no-body {name}`Command` against it. -/
 private def refCommand {mode : Delivery} (c : Control mode) {k : Kind} (target : Ref k)
-    (cmd : Command Unit) (options : RequestOptions) (literal := true) :
+    (cmd : Command Unit) (request : RequestOptions) (literal := true) :
     TmuxIO (Receipt Unit) := do
-  let b ← budget options
+  let b ← budget request
   checkRef c.parent target
   c.emptyCommand b cmd (some target.id.render) literal
 
 /-- Creates a detached session and returns bound session, window and pane handles. -/
 def createSession {mode : Delivery} (c : Control mode) (opts : SessionOptions)
-    (options : RequestOptions := {}) : TmuxIO (Receipt CreatedSession) := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO (Receipt CreatedSession) := do
+  let b ← budget request
   let cmd ← TmuxIO.ofExcept (Command.newSession opts)
   let block ← c.exchange b cmd.words cmd.effect
   match cmd.decode block.body with
@@ -314,19 +314,19 @@ def createSession {mode : Delivery} (c : Control mode) (opts : SessionOptions)
 
 /-- Destroys the session and any windows with no other placements. -/
 def killSession {mode : Delivery} (c : Control mode) (s : SessionRef)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
-  c.refCommand s (Command.killSession s.id) options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
+  c.refCommand s (Command.killSession s.id) request
 
 /-- Renames the session by identity while keeping hashes literal. -/
 def renameSession {mode : Delivery} (c : Control mode) (s : SessionRef) (name : String)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
-  c.refCommand s (Command.renameSession s.id name) options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
+  c.refCommand s (Command.renameSession s.id name) request
 
 /-- Creates a new window in {lit}`session` and returns bound window and pane handles. -/
 def newWindow {mode : Delivery} (c : Control mode) (session : SessionRef)
-    (opts : WindowOptions := {}) (options : RequestOptions := {}) :
+    (opts : WindowOptions := {}) (request : RequestOptions := {}) :
     TmuxIO (Receipt CreatedWindow) := do
-  let b ← budget options
+  let b ← budget request
   checkRef c.parent session
   let cmd ← TmuxIO.ofExcept (Command.newWindow session.id opts)
   let block ← c.exchange b cmd.words cmd.effect (some session.id.render)
@@ -338,46 +338,46 @@ def newWindow {mode : Delivery} (c : Control mode) (session : SessionRef)
 
 /-- Destroys the physical window and every placement of it. -/
 def killWindow {mode : Delivery} (c : Control mode) (w : WindowRef)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
-  c.refCommand w (Command.killWindow w.id) options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
+  c.refCommand w (Command.killWindow w.id) request
 
 /-- Renames the physical window in all placements while keeping hashes literal. -/
 def renameWindow {mode : Delivery} (c : Control mode) (w : WindowRef) (name : String)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
-  c.refCommand w (Command.renameWindow w.id name) options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
+  c.refCommand w (Command.renameWindow w.id name) request
 
 /-- Selects a physical window in its active session context. -/
 def selectWindow {mode : Delivery} (c : Control mode) (w : WindowRef)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
-  c.refCommand w (Command.selectWindow w.id) options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
+  c.refCommand w (Command.selectWindow w.id) request
 
 /-- Splits a pane once and returns a bound {name}`PaneRef` receipt without a second lookup. -/
 def splitPane {mode : Delivery} (c : Control mode) (pane : PaneRef) (opts : SplitOptions := {})
-    (options : RequestOptions := {}) : TmuxIO (Receipt PaneRef) := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO (Receipt PaneRef) := do
+  let b ← budget request
   checkRef c.parent pane
   let cmd ← TmuxIO.ofExcept (Command.splitPane pane.id opts)
   c.submitRef b cmd (some pane.id.render)
 
 /-- Removes a pane from its window, including every linked appearance. -/
 def killPane {mode : Delivery} (c : Control mode) (pane : PaneRef)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
-  c.refCommand pane (Command.killPane pane.id) options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
+  c.refCommand pane (Command.killPane pane.id) request
 
 /-- Selects one pane in its window. -/
 def selectPane {mode : Delivery} (c : Control mode) (pane : PaneRef)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
-  c.refCommand pane (Command.selectPane pane.id) options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
+  c.refCommand pane (Command.selectPane pane.id) request
 
 /-- Resizes one pane along a direction by a positive cell count. -/
 def resizePane {mode : Delivery} (c : Control mode) (pane : PaneRef) (dir : ResizeDirection)
-    (amount : Cells) (options : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
-  c.mutate pane (Command.resizePane pane.id dir amount) options
+    (amount : Cells) (request : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
+  c.mutate pane (Command.resizePane pane.id dir amount) request
 
 /-- Swaps two distinct panes. Set {lit}`follow` to move focus to the swapped position. -/
 def swapPane {mode : Delivery} (c : Control mode) (source destination : PaneRef)
-    (follow := false) (options : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
-  let b ← budget options
+    (follow := false) (request : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
+  let b ← budget request
   checkRef c.parent source
   checkRef c.parent destination
   c.emptyCommand b (← TmuxIO.ofExcept (Command.swapPane source.id destination.id follow))
@@ -385,19 +385,19 @@ def swapPane {mode : Delivery} (c : Control mode) (source destination : PaneRef)
 
 /-- Clears scrollback history on one pane. -/
 def clearHistory {mode : Delivery} (c : Control mode) (pane : PaneRef)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
-  c.mutate pane (Command.clearHistory pane.id) options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
+  c.mutate pane (Command.clearHistory pane.id) request
 
 /-- Applies a named layout to a window. Mirrored layouts require 3.5. -/
 def selectLayout {mode : Delivery} (c : Control mode) (w : WindowRef) (layout : NamedLayout)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
-  c.refCommand w (Command.targeted "select-layout" w.id #[layout.token]) options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
+  c.refCommand w (Command.targeted "select-layout" w.id #[layout.token]) request
 
 /-- Applies a validated layout over the control channel after verifying pane assignments
 and matching the attachment's negotiated layout encoding. -/
 def applyLayout {mode : Delivery} (c : Control mode) (w : WindowRef) (desired : Layout)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
+  let b ← budget request
   c.validate
   checkRef c.parent w
   let version := c.parent.daemon.version
@@ -409,23 +409,23 @@ def applyLayout {mode : Delivery} (c : Control mode) (w : WindowRef) (desired : 
 
 /-- Sets one pane title with the same literal and version checks as the subprocess builder. -/
 def setPaneTitle {mode : Delivery} (c : Control mode) (target : PaneRef) (title : String)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
-  c.mutate target (← TmuxIO.ofExcept (Command.setPaneTitle target.id title)) options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
+  c.mutate target (← TmuxIO.ofExcept (Command.setPaneTitle target.id title)) request
 
 /-- Sends a single literal argument without an Enter key or implicit shell evaluation. -/
 def sendText {mode : Delivery} (c : Control mode) (target : PaneRef) (text : String)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
-  c.mutate target (Command.sendText target.id text) options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) :=
+  c.mutate target (Command.sendText target.id text) request
 
 /-- Sends explicit key tokens, including Enter only when requested. -/
 def sendKeys {mode : Delivery} (c : Control mode) (target : PaneRef) (keys : Array Key)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
-  c.mutate target (← TmuxIO.ofExcept (Command.sendKeys target.id keys)) options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
+  c.mutate target (← TmuxIO.ofExcept (Command.sendKeys target.id keys)) request
 
 /-- Executes one typed {name}`Command` directly over this control client. -/
 def run {mode : Delivery} (c : Control mode) {α : Type} (cmd : Command α)
-    (options : RequestOptions := {}) : TmuxIO (Receipt α) := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO (Receipt α) := do
+  let b ← budget request
   let block ← c.exchange b cmd.words cmd.effect
   match cmd.decode block.body with
   | .ok value => return ⟨block.guard, value⟩
@@ -435,9 +435,9 @@ def run {mode : Delivery} (c : Control mode) {α : Type} (cmd : Command α)
 
 /-- Reads a metadata projection in native listing order with zero subprocesses. -/
 def project {mode : Delivery} (c : Control mode) {k : Format.Source} {α : Type}
-    (schema : Format.Schema k α) (options : RequestOptions := {}) :
+    (schema : Format.Schema k α) (request : RequestOptions := {}) :
     TmuxIO (Receipt (Array α)) := do
-  let b ← budget options
+  let b ← budget request
   c.validate
   TmuxIO.ofExcept (schema.validate c.parent.daemon.version)
   let (guard, rows) ← c.fetchSchema b schema
@@ -447,9 +447,9 @@ def project {mode : Delivery} (c : Control mode) {k : Format.Source} {α : Type}
 /-- Captures raw grid bytes from one pane over the control channel. Control guards isolate
 hook blocks, so no hook preamble is required; a retained dead pane returns its stored grid. -/
 def captureBytes {mode : Delivery} (c : Control mode) (pane : PaneRef)
-    (opts : CaptureOptions := {}) (options : RequestOptions := {}) :
+    (opts : CaptureOptions := {}) (request : RequestOptions := {}) :
     TmuxIO (Receipt ByteArray) := do
-  let b ← budget options
+  let b ← budget request
   checkRef c.parent pane
   let args := captureArgs pane.id.render opts
   let block ← c.exchange b args false (some pane.id.render)
@@ -458,15 +458,15 @@ def captureBytes {mode : Delivery} (c : Control mode) (pane : PaneRef)
 
 /-- Captures UTF-8 screen text from one pane over the control channel. -/
 def captureText {mode : Delivery} (c : Control mode) (pane : PaneRef)
-    (opts : CaptureOptions := {}) (options : RequestOptions := {}) :
+    (opts : CaptureOptions := {}) (request : RequestOptions := {}) :
     TmuxIO (Receipt String) := do
-  let receipt ← c.captureBytes pane opts options
+  let receipt ← c.captureBytes pane opts request
   return ⟨receipt.guard, ← TmuxIO.ofExcept (text "capture-pane" receipt.value)⟩
 
 /-- Polls joined screen text over the control channel with zero subprocesses. -/
 def waitForText {mode : Delivery} (c : Control mode) (pane : PaneRef) (needle : String)
-    (options : RequestOptions := {}) : TmuxIO String := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO String := do
+  let b ← budget request
   if needle.isEmpty then throw (.invalid "empty wait condition")
   repeat
     b.check "wait for text"
@@ -481,23 +481,23 @@ def waitForText {mode : Delivery} (c : Control mode) (pane : PaneRef) (needle : 
 
 /-- Submits one reviewed native command over the control channel. -/
 def raw {mode : Delivery} (c : Control mode) (words : Array String)
-    (options : RequestOptions := {}) : TmuxIO (Receipt NativeOutput) := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO (Receipt NativeOutput) := do
+  let b ← budget request
   let block ← c.exchange b words true
   return ⟨block.guard, ⟨block.body⟩⟩
 
 /-- Submits one unreviewed native command over the control channel after basic validation. -/
 def rawUnchecked {mode : Delivery} (c : Control mode) (words : Array String)
-    (options : RequestOptions := {}) : TmuxIO (Receipt NativeOutput) := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO (Receipt NativeOutput) := do
+  let b ← budget request
   let block ← c.exchangeUnchecked b words true
   return ⟨block.guard, ⟨block.body⟩⟩
 
 /-- Sets one typed option over the control channel without subprocess launches. -/
 def setOption {mode : Delivery} {α : Type} (c : Control mode) (scope : OptionScope)
-    (key : OptionKey α) (value : α) (append := false) (options : RequestOptions := {}) :
+    (key : OptionKey α) (value : α) (append := false) (request : RequestOptions := {}) :
     TmuxIO (Receipt Unit) := do
-  let b ← budget options
+  let b ← budget request
   let (flags, id) ← location c.parent scope
   let mode := if append then #["-a"] else #[]
   let words := #["set-option"] ++ flags ++ mode ++ #["--", key.token, key.encode value]
@@ -508,8 +508,8 @@ def setOption {mode : Delivery} {α : Type} (c : Control mode) (scope : OptionSc
 
 /-- Removes a local option override over the control channel. -/
 def unsetOption {mode : Delivery} {α : Type} (c : Control mode) (scope : OptionScope)
-    (key : OptionKey α) (options : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
-  let b ← budget options
+    (key : OptionKey α) (request : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
+  let b ← budget request
   let (flags, id) ← location c.parent scope
   let block ← c.exchange b (#["set-option", "-u"] ++ flags ++ #["--", key.token]) true id
   unless block.body.isEmpty do
@@ -518,9 +518,9 @@ def unsetOption {mode : Delivery} {α : Type} (c : Control mode) (scope : Option
 
 /-- Reads one typed option over the control channel. -/
 def getOption {mode : Delivery} {α : Type} (c : Control mode) (scope : OptionScope)
-    (key : OptionKey α) (inheritValue := false) (options : RequestOptions := {}) :
+    (key : OptionKey α) (inheritValue := false) (request : RequestOptions := {}) :
     TmuxIO (Receipt (Option α)) := do
-  let b ← budget options
+  let b ← budget request
   let (flags, id) ← location c.parent scope
   let includeParent := if inheritValue then #["-A"] else #[]
   let words := #["show-options", "-qv"] ++ flags ++ includeParent ++ #["--", key.token]
@@ -532,9 +532,9 @@ def getOption {mode : Delivery} {α : Type} (c : Control mode) (scope : OptionSc
 
 /-- Installs a hook program over the control channel. -/
 def setHook {mode : Delivery} (c : Control mode) (scope : HookScope) (hook : Hook)
-    (program : String) (updateMode : HookUpdate := .replace) (options : RequestOptions := {}) :
+    (program : String) (updateMode : HookUpdate := .replace) (request : RequestOptions := {}) :
     TmuxIO (Receipt Unit) := do
-  let b ← budget options
+  let b ← budget request
   let (flags, id) ← hookLocation c.parent scope
   let args := if updateMode == .append then #["-a"] else #[]
   let suffix := match updateMode with | .slot n => some n | _ => none
@@ -546,16 +546,16 @@ def setHook {mode : Delivery} (c : Control mode) (scope : HookScope) (hook : Hoo
 
 /-- Reads a hook array over the control channel. -/
 def getHooks {mode : Delivery} (c : Control mode) (scope : HookScope) (hook : Hook)
-    (options : RequestOptions := {}) : TmuxIO (Receipt (Option (Array HookEntry))) := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO (Receipt (Option (Array HookEntry))) := do
+  let b ← budget request
   let (flags, id) ← hookLocation c.parent scope
   let block ← c.exchange b (#["show-hooks"] ++ flags ++ #["--", hook.token]) false id
   return ⟨block.guard, ← TmuxIO.ofExcept (parseHooks hook block.body)⟩
 
 /-- Removes a hook entry or complete override over the control channel. -/
 def unsetHook {mode : Delivery} (c : Control mode) (scope : HookScope) (hook : Hook)
-    (index : Option Nat := none) (options : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
-  let b ← budget options
+    (index : Option Nat := none) (request : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
+  let b ← budget request
   let (flags, id) ← hookLocation c.parent scope
   let words := #["set-hook", "-u"] ++ flags ++ #["--", hookName hook index]
   let block ← c.exchange b words true id
@@ -565,8 +565,8 @@ def unsetHook {mode : Delivery} (c : Control mode) (scope : HookScope) (hook : H
 
 /-- Stores nonempty text in a named paste buffer over the control channel. -/
 def setBuffer {mode : Delivery} (c : Control mode) (name content : String)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
+  let b ← budget request
   Connection.bufferName name
   let block ← c.exchange b (Connection.writeBuffer name content) true
   unless block.body.isEmpty do
@@ -575,8 +575,8 @@ def setBuffer {mode : Delivery} (c : Control mode) (name content : String)
 
 /-- Deletes a named paste buffer over the control channel (requires 3.4+). -/
 def deleteBuffer {mode : Delivery} (c : Control mode) (name : String)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
+  let b ← budget request
   Connection.bufferName name
   let block ← c.exchange b #["delete-buffer", "-b", name] true
   unless block.body.isEmpty do
@@ -585,8 +585,8 @@ def deleteBuffer {mode : Delivery} (c : Control mode) (name : String)
 
 /-- Renames a named paste buffer over the control channel (requires 3.4+). -/
 def renameBuffer {mode : Delivery} (c : Control mode) (name newName : String)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
+  let b ← budget request
   Connection.bufferName name
   Connection.bufferName newName
   let block ← c.exchange b #["set-buffer", "-b", name, "-n", newName] true
@@ -596,8 +596,8 @@ def renameBuffer {mode : Delivery} (c : Control mode) (name newName : String)
 
 /-- Pastes an existing named buffer into a pane over the control channel. -/
 def pasteBuffer {mode : Delivery} (c : Control mode) (target : PaneRef) (name : String)
-    (deleteAfter := false) (options : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
-  let b ← budget options
+    (deleteAfter := false) (request : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
+  let b ← budget request
   checkRef c.parent target
   Connection.bufferName name
   let block ← c.exchange b (Connection.paste target.id name deleteAfter) true
@@ -608,8 +608,8 @@ def pasteBuffer {mode : Delivery} (c : Control mode) (target : PaneRef) (name : 
 
 /-- Probe whether an exact session name exists over the control channel. -/
 def hasSession {mode : Delivery} (c : Control mode) (name : String)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Bool) := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Bool) := do
+  let b ← budget request
   if name.isEmpty || name.contains '\x00' then throw (.invalid "empty or NUL session name")
   let block ← c.exchange b #["list-sessions", "-F", "#{session_name}"] false
   let some text := String.fromUTF8? block.body | throw (.protocol "invalid UTF-8 in session list")
@@ -621,11 +621,11 @@ def hasSession {mode : Delivery} (c : Control mode) (name : String)
 {name}`PopupOptions.client` nor {name}`PopupOptions.closeExisting` because tmux ignores popups on
 control-mode clients ({lit}`CLIENT_CONTROL`). -/
 def displayPopup {mode : Delivery} (c : Control mode) (opts : PopupOptions)
-    (target : Option PaneRef := none) (options : RequestOptions := {}) :
+    (target : Option PaneRef := none) (request : RequestOptions := {}) :
     TmuxIO (Receipt Unit) := do
   if opts.client.isNone && !opts.closeExisting then
     throw (.invalid "displayPopup over control mode requires client or closeExisting")
-  let b ← budget options
+  let b ← budget request
   let id ← match target with
     | some p =>
       checkRef c.parent p
@@ -636,8 +636,8 @@ def displayPopup {mode : Delivery} (c : Control mode) (opts : PopupOptions)
 
 /-- Executes a dependent {name}`Plan` step-by-step over the control channel. -/
 def runPlan {mode : Delivery} (c : Control mode) (plan : Plan)
-    (options : RequestOptions := {}) : TmuxIO PlanReport := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO PlanReport := do
+  let b ← budget request
   Internal.validatePlan c.parent plan
   serialized c.parent b do
     let mut current := plan.start
@@ -677,8 +677,8 @@ Changes output delivery on an events attachment. A receipt confirms the refresh 
 A pane that disappears concurrently can make that command a no-op. Requires tmux 3.7 or newer.
 -/
 def setOutput (c : Control .events) (target : PaneRef) (mode : OutputMode)
-    (options : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
-  let b ← budget options
+    (request : RequestOptions := {}) : TmuxIO (Receipt Unit) := do
+  let b ← budget request
   checkRef c.parent target
   TmuxIO.ofExcept (c.parent.daemon.version.require .controlPaneOff)
   let id := target.id.render

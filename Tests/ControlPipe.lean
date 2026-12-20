@@ -25,7 +25,7 @@ private def peer (script : String) (opts : Control.Options) (work : Channel.Shar
 
 /-- Wait for a child marker and a known queue size before testing admission or cancellation. -/
 private def reached (c : Channel.Shared) (path : System.FilePath) (count : Nat) : TmuxIO Unit := do
-  let b ← budget { timeoutMs := 3000 }
+  let b ← budget { timeout := 3000 }
   repeat
     b.check "test control queue"
     if (← path.pathExists) && (← c.state.atomically do return (← get).requests) == count then
@@ -78,7 +78,7 @@ private def readiness : Suite Unit := do
       report.terminal.isSome && report.exitCode.isSome && report.cleanup.isEmpty)
       "readiness accepted an invalid stream"
   let quiet := fun (_ : Channel.Shared) => pure ()
-  let blocked ← peer "exec sleep 12" { request.timeoutMs := 120 } quiet
+  let blocked ← peer "exec sleep 12" { request.timeout := 120 } quiet
   check ((blocked.body matches .error (.deadline { uncertain := false, .. })) &&
     blocked.exitCode.isSome && blocked.cleanup.isEmpty) "readiness deadline"
   let logs ← peer "yes diagnostics >&2" { request.stderrLimit := 77 } quiet
@@ -101,7 +101,7 @@ private def dispatch : Suite Unit := do
   let f : Failure := { command := "fixture", stage := .dispatch, uncertain := true }
   let long := String.ofList (List.replicate 16000 'x')
   let stalled ← peer (hello ++ "exec sleep 12") {} fun c => do
-    Channel.exchange c (← budget { timeoutMs := 600 }) f #[long]
+    Channel.exchange c (← budget { timeout := 600 }) f #[long]
   check ((stalled.body matches .error (.deadline { uncertain := true, .. })) &&
     stalled.exitCode.isSome && stalled.cleanup.isEmpty) "blocked writer deadline"
   let cut := hello ++ "read -r line; printf '%%begin 9 2 1\\n%%end 9 3 1\\n'"

@@ -56,14 +56,14 @@ After both reads and cleanup, the program prints the new title.
 wide
 ```
 
-The first [`Query.fetch`](../Tmux/Connection.lean) resolves one pane directly
+The first [`Query.fetch`](../Tmux/Connection.lean) resolves one pane
 via [`Connection.onePaneRef`](../Tmux/Scope.lean), then changes the
 title. The second fetch reads the new value through `.oneIO`.
 
 [`Query`](../Tmux/Query/Predicate.lean) covers sessions (`Query.sessions` with
 `SessionPred`), windows (`Query.windows` with `WindowPred`), panes
 (`Query.panes` with `PanePred`) and clients (`Query.clients` with
-`ClientPred`), with matching v1 codecs (`encode`/`decode`,
+`ClientPred`), with matching v1 codecs (`encode`/`decodePanes`,
 `decodeSessions`, `decodeWindows`, `decodeClients`).
 
 A cardinality error leaves the title alone. On a stale target, read a fresh

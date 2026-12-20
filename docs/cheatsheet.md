@@ -68,7 +68,7 @@ Over [`Control`](../Tmux/Control.lean), `displayPopup` requires `client` or
 | Dependent multi-step plan | `Plan` with `plan.run c` or `client.runPlan plan` |
 | Reviewed raw commands | `c.raw #["list-sessions"]`, `c.rawGroup #[...]`, `c.rawUnchecked #[...]` |
 
-## End-to-end workspace example
+## Workspace example
 
 Run this self-contained program on tmux 3.3a or newer. It creates and reuses a
 session and window, sets typed options, runs a grouped raw command, queries by
@@ -85,13 +85,27 @@ commands and a shared client helper on a private server. -/
 
 open Tmux
 
+/-- Render an {name}`Connection.EnsureStatus` value cleanly for display. -/
+private def statusLabel : Connection.EnsureStatus → String
+  | .created => "created"
+  | .reused => "reused"
+
+/-- Render a {name}`RemainOnExit` value cleanly for display. -/
+private def remainLabel : Option RemainOnExit → String
+  | some .off => "off"
+  | some .on => "on"
+  | some .failed => "failed"
+  | some .key => "key"
+  | some .failedKey => "failed-key"
+  | none => "none"
+
 /-- Set a pane title through any {name}`TmuxClient` transport. -/
 private def labelPane {τ : Type} {out : Type → Type} [TmuxClient τ out]
     (client : τ) (pane : PaneRef) (title : String) : TmuxIO (out Unit) := do
   let cmd ← TmuxIO.ofExcept (Command.setPaneTitle pane.id title)
   TmuxClient.run client cmd
 
-/-- Exercise lifecycle, option, query and transport helpers end to end. -/
+/-- Exercise lifecycle, option, query and transport helpers on one server. -/
 def main : IO Unit := do
   TmuxIO.run <| withPrivateServer {
     directory := some "/tmp"
@@ -124,25 +138,25 @@ def main : IO Unit := do
         c.withControl s1.value.session { delivery := .events } fun ctrl => do
           let _ ← labelPane ctrl w1.value.pane "via-control"
           let snap ← ctrl.snapshot
-          pure ((snap.panes.filter (·.title == "via-control")).first?.map
-            (·.title))
+          let found := (snap.panes.filter (·.title == "via-control")).first?
+          pure ((found.map (·.title)).getD "missing")
       else
-        pure (some "via-control")
-    IO.println s!"session: {repr s1.status} -> {repr s2.status}"
-    IO.println s!"window: {repr w1.status} -> {repr w2.status}"
-    IO.println s!"mouse: {mouse}"
-    IO.println s!"remain: {repr remain}"
+        pure "unsupported (tmux < 3.3a)"
+    IO.println s!"session: {statusLabel s1.status} -> {statusLabel s2.status}"
+    IO.println s!"window: {statusLabel w1.status} -> {statusLabel w2.status}"
+    IO.println s!"mouse: {mouse.map toString |>.getD "none"}"
+    IO.println s!"remain: {remainLabel remain}"
     IO.println s!"narrow: {panes.size}"
     IO.println s!"control: {ctrlTitle}"
 ```
 <!-- example Examples/Workspace.expected -->
 ```text
-session: Tmux.Connection.EnsureStatus.created -> Tmux.Connection.EnsureStatus.reused
-window: Tmux.Connection.EnsureStatus.created -> Tmux.Connection.EnsureStatus.reused
-mouse: (some true)
-remain: some (Tmux.RemainOnExit.failed)
+session: created -> reused
+window: created -> reused
+mouse: true
+remain: failed
 narrow: 1
-control: (some via-control)
+control: via-control
 ```
 
 ## Notes

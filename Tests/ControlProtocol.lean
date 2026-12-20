@@ -88,6 +88,9 @@ private def outputBytes : Suite Unit := do
       must (notification "%layout-change @7 abcd abcd *".toUTF8)
     | throw (IO.userError "lost layout-change")
   check (lcW == ⟨7⟩ && lcL == "abcd" && lcV == "abcd" && lcF == "*") "parsed layout-change"
+  for bad in ["%session-changed $3", "%window-renamed @7",
+      "%layout-change @7 abcd", "%subscription-changed sub"] do
+    check (!(notification bad.toUTF8).isOk) s!"rejected truncated notification: {bad}"
   let .notification (.clientSessionChanged ccName ccSid ccSname) ←
       must (notification "%client-session-changed /dev/pts/1 $2 dev box".toUTF8)
     | throw (IO.userError "lost client-session-changed")

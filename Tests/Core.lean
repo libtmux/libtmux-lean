@@ -249,6 +249,9 @@ public def core : Suite Unit := do
     "empty popup client rejected"
   check ((Endpoint.parseTmuxEnv "/tmp/tmux-1000/default,123,0").map (·.path.toString) ==
     some "/tmp/tmux-1000/default") "parseTmuxEnv valid"
+  check ((Endpoint.parseTmuxEnv "/tmp/a,b/sock,123,0").map (·.path.toString) ==
+    some "/tmp/a,b/sock") "parseTmuxEnv preserves comma in path"
+  check (Endpoint.parseTmuxEnv "/tmp/onlyone,123" |>.isNone) "parseTmuxEnv missing session field"
   check (Endpoint.parseTmuxEnv "" |>.isNone) "parseTmuxEnv empty"
   check (Endpoint.parseTmuxEnv "relative/sock,1,0" |>.isNone) "parseTmuxEnv relative"
   let s ← must (Snapshot.ofListings fixture)

@@ -257,6 +257,18 @@ failure fails the run. Check the first differing row and the release
 before comparing timings. See the [control tests](../Tests/Control.lean)
 for reply order and [pipe tests](../Tests/ControlPipe.lean) for failures.
 
+## Benchmark snapshots and control streaming
+
+[Benchmark.lean](Benchmark.lean) measures a 50+ pane snapshot, narrow
+[`Connection.queryRows`](../Tmux/Connection.lean) versus full
+[`Connection.snapshot`](../Tmux/Connection.lean), per-operation title
+latency on `Connection` versus `Control`, and sustained control-mode
+`.bytes` streaming throughput on one isolated private server.
+
+```console
+$ LIBTMUX_TEST_TMUX=/usr/bin/tmux lake env lean --run scripts/Benchmark.lean
+```
+
 ## Reproduce one release job
 
 [BuildTmux.lean](BuildTmux.lean) fetches a full Git revision from the

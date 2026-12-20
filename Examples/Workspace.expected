@@ -1,0 +1,6 @@
+session: Tmux.Connection.EnsureStatus.created -> Tmux.Connection.EnsureStatus.reused
+window: Tmux.Connection.EnsureStatus.created -> Tmux.Connection.EnsureStatus.reused
+mouse: (some true)
+remain: some (Tmux.RemainOnExit.failed)
+narrow: 1
+control: (some via-control)

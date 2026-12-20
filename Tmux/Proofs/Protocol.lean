@@ -76,13 +76,18 @@ private theorem digits (limit n : Nat) (bound : n < 10 ^ 20) :
 termination_by n
 
 /-- The payload is opaque while bytes remain, even when a byte looks like syntax. -/
-private theorem payload (limit : Nat) (bytes acc : List UInt8) :
-    Cursor.feed limit (.body bytes.length acc) bytes = .body 0 (bytes.reverse ++ acc) := by
+private theorem payload (limit : Nat) (bytes : List UInt8) (acc : ByteArray) :
+    Cursor.feed limit (.body bytes.length acc) bytes = .body 0 ⟨acc.data ++ bytes.toArray⟩ := by
   induction bytes generalizing acc with
-  | nil => simp [Cursor.feed]
+  | nil =>
+    cases acc
+    simp [Cursor.feed]
   | cons b bs ih =>
-    change Cursor.feed limit (.body bs.length (b :: acc)) bs = _
-    simpa using ih (b :: acc)
+    change Cursor.feed limit (.body bs.length (acc.push b)) bs = _
+    rw [ih (acc.push b)]
+    congr 1
+    cases acc
+    simp [ByteArray.push]
 
 /-- A field before its terminating comma. -/
 private def framed (bytes : List UInt8) : List UInt8 :=
@@ -91,24 +96,28 @@ private def framed (bytes : List UInt8) : List UInt8 :=
 /-- The decimal prefix and payload leave the reader expecting exactly one comma. -/
 private theorem beforeComma {limit : Nat} (bytes : List UInt8) (fits : bytes.length ≤ limit)
     (short : bytes.length < 10 ^ 20) :
-    Cursor.feed limit (.header "") (framed bytes) = .body 0 bytes.reverse := by
+    Cursor.feed limit (.header "") (framed bytes) = .body 0 ⟨bytes.toArray⟩ := by
   have count := decimal?_toString fits short
   rw [Nat.toString_eq_repr] at count
   rw [framed, Nat.toString_eq_repr, Cursor.feed_append, Cursor.feed_append, digits limit _ short]
-  have colon : Cursor.feed limit (.header bytes.length.repr) [58] = .body bytes.length [] := by
-    simp [Cursor.feed, Cursor.step, count]
-  rw [colon, payload, List.append_nil]
+  have colon : Cursor.feed limit (.header bytes.length.repr) [58] =
+      .body bytes.length .empty := by
+    simp [Cursor.feed, Cursor.step, count, ByteArray.emptyWithCapacity]
+    rfl
+  rw [colon, payload]
+  change Cursor.body 0 ⟨#[] ++ bytes.toArray⟩ = Cursor.body 0 ⟨bytes.toArray⟩
+  simp
 
 /-- Every bounded payload with a representable length round trips, including binary data. -/
 public theorem Cursor.feed_encodeField {limit : Nat} (bytes : List UInt8)
     (fits : bytes.length ≤ limit) (short : bytes.length < 10 ^ 20) :
-    Cursor.feed limit (.header "") (encodeField bytes) = .done bytes := by
+    Cursor.feed limit (.header "") (encodeField bytes) = .done ⟨bytes.toArray⟩ := by
   change Cursor.feed limit (.header "") (framed bytes ++ [44]) = _
   rw [Cursor.feed_append, beforeComma bytes fits short]
   simp [Cursor.feed, Cursor.step]
 
 /-- A prefix followed by an unfinished body cannot already have failed or ended. -/
-private theorem stillReading {s : Cursor} {limit : Nat} {input acc : List UInt8}
+private theorem stillReading {s : Cursor} {limit : Nat} {input : List UInt8} {acc : ByteArray}
     (endState : Cursor.feed limit s input = .body 0 acc) :
     s ≠ .failed ∧ ∀ xs, s ≠ .done xs := by
   have failed (bs : List UInt8) : Cursor.feed limit .failed bs = .failed := by
@@ -146,7 +155,7 @@ private theorem advanceOpen {names : Array String} {limits : Bounds} {s : Reader
 
 /-- A field prefix accepted by the cursor has the same decoded bytes inside a larger table. -/
 private theorem prefixBody {names : Array String} {limits : Bounds} {s : Reader}
-    {input acc : List UInt8} (room : s.offset + input.length ≤ limits.bytes)
+    {input : List UInt8} {acc : ByteArray} (room : s.offset + input.length ≤ limits.bytes)
     (row : s.rows.size < limits.rows) (column : s.current.size < names.size)
     (done : Cursor.feed limits.field s.cursor input = .body 0 acc) :
     input.foldl (advance names limits) (.ok s) =
@@ -195,7 +204,7 @@ private theorem fieldStep {names : Array String} {limits : Bounds} {s : Reader}
   simp only [List.foldl_cons, List.foldl_nil, advance, bind, Except.bind]
   simp [Nat.not_le.mpr last, Nat.not_le.mpr row, Nat.ne_of_lt column, Cursor.step,
     pure, Except.pure, start]
-  simp [framed, encodeField, expectedCell, Nat.repr_eq_ofList_toDigits]
+  simp [framed, encodeField, expectedCell, Nat.repr_eq_ofList_toDigits, ByteArray.size]
   constructor
   · omega
   · congr 2
@@ -269,6 +278,30 @@ public theorem decode_encodeRow {names : Array String} {limits : Bounds}
   have h : names ≠ #[] := by intro h; simp [h] at nonempty
   simp [finish, bind, Except.bind, h, pure, Except.pure]
 
+/-- Reference list specification for {name}`stripPrefixAt`. -/
+private def stripPrefix (pre bs : List UInt8) : Option (List UInt8) :=
+  match pre, bs with
+  | [], rest => some rest
+  | p :: ps, b :: bs => if p == b then stripPrefix ps bs else none
+  | _, [] => none
+
+/-- Reference list specification for {name}`stepSectionAt`. -/
+private def stepSection (names : Array String) (limits : Bounds) (sentinel : List UInt8)
+    (state : Reader) : List UInt8 → Except DecodeError (Array (Array Cell) × List UInt8)
+  | [] =>
+    .error (problem names state "section boundary")
+  | b :: rest =>
+    if !names.isEmpty && !sentinel.isEmpty &&
+        state.current.isEmpty && state.cursor == .header "" then
+      match stripPrefix sentinel (b :: rest) with
+      | some after => .ok (state.rows, after)
+      | none => do
+        let next ← advance names limits (.ok state) b
+        stepSection names limits sentinel next rest
+    else do
+      let next ← advance names limits (.ok state) b
+      stepSection names limits sentinel next rest
+
 /-- Stripping a matching prefix followed by any suffix recovers the exact suffix. -/
 private theorem stripPrefix_append (pre rest : List UInt8) :
     stripPrefix pre (pre ++ rest) = some rest := by
@@ -330,7 +363,7 @@ private theorem Cursor.step_ne_empty_header (limit : Nat) (c : Cursor) (b : UInt
 
 /-- Advancing {name}`stepSection` across a cursor-body prefix without leaving a row boundary. -/
 private theorem stepSection_prefixBody {names : Array String} {limits : Bounds}
-    {sentinel : List UInt8} {s : Reader} {input tail acc : List UInt8}
+    {sentinel : List UInt8} {s : Reader} {input tail : List UInt8} {acc : ByteArray}
     (away : 0 < s.current.size ∨ s.cursor ≠ .header "")
     (room : s.offset + input.length ≤ limits.bytes)
     (row : s.rows.size < limits.rows) (column : s.current.size < names.size)
@@ -387,13 +420,13 @@ private theorem stepSection_field {names : Array String} {limits : Bounds}
       String.length_toList] at room
     omega
   have adv : advance names limits (.ok { s with
-        cursor := .body 0 bytes.reverse, offset := s.offset + (framed bytes).length }) 44 =
+        cursor := .body 0 ⟨bytes.toArray⟩, offset := s.offset + (framed bytes).length }) 44 =
       .ok { s with
         offset := s.offset + (encodeField bytes).length
         current := s.current.push (expectedCell s.offset bytes) } := by
     simp [advance, bind, Except.bind, hlast, Nat.not_le.mpr row,
       Nat.ne_of_lt col, Cursor.step, pure, Except.pure, framed, encodeField, expectedCell,
-      Nat.repr_eq_ofList_toDigits, start]
+      Nat.repr_eq_ofList_toDigits, start, ByteArray.size]
     constructor
     · omega
     · congr 2; omega
@@ -438,7 +471,7 @@ private theorem advance_within_bounds {names : Array String} {limits : Bounds}
         | .failed => .error (problem names s "canonical length, exact payload and comma")
         | .done bytes =>
           .ok { cursor := .header "", offset := s.offset + 1,
-                current := s.current.push ⟨s.offset - bytes.length, ⟨bytes.toArray⟩⟩,
+                current := s.current.push ⟨s.offset - bytes.size, bytes⟩,
                 rows := s.rows }
         | c =>
           .ok { cursor := c, offset := s.offset + 1, current := s.current, rows := s.rows } := by
@@ -515,8 +548,9 @@ private theorem stepSection_row {names : Array String} {limits : Bounds}
       rw [hstrip0]
       simp [adv0, bind, Except.bind]
     have doneTail : Cursor.feed limits.field (Cursor.step limits.field (.header "") d)
-        (ds' ++ [58] ++ v0) = .body 0 v0.reverse := by
-      change Cursor.feed limits.field (.header "") (d :: (ds' ++ [58] ++ v0)) = .body 0 v0.reverse
+        (ds' ++ [58] ++ v0) = .body 0 ⟨v0.toArray⟩ := by
+      change Cursor.feed limits.field (.header "") (d :: (ds' ++ [58] ++ v0)) =
+        .body 0 ⟨v0.toArray⟩
       rw [← framedEq]
       exact done0
     let next1 : Reader :=
@@ -545,7 +579,7 @@ private theorem stepSection_row {names : Array String} {limits : Bounds}
       simp [List.append_assoc]
     rw [grpTail, stepSection_prefixBody next1Away preRoom hrow nonempty doneTail]
     let preComma : Reader := {
-      cursor := .body 0 v0.reverse,
+      cursor := .body 0 ⟨v0.toArray⟩,
       offset := next1.offset + (ds' ++ [58] ++ v0).length,
       current := #[],
       rows
@@ -568,7 +602,7 @@ private theorem stepSection_row {names : Array String} {limits : Bounds}
         rows } := by
       have hneSz : (preComma.current.size == names.size) = false := by
         simp [preComma, Nat.ne_of_lt nonempty]
-      have hstep44 : Cursor.step limits.field preComma.cursor 44 = .done v0 := by
+      have hstep44 : Cursor.step limits.field preComma.cursor 44 = .done ⟨v0.toArray⟩ := by
         simp [preComma, Cursor.step]
       have hcell' : preComma.offset - v0.length = offset + (toString v0.length).length + 1 := by
         rw [hpreOff]
@@ -576,7 +610,7 @@ private theorem stepSection_row {names : Array String} {limits : Bounds}
         omega
       rw [advance_within_bounds hlast hrow]
       simp only [hneSz, Bool.false_eq_true, ↓reduceIte, hstep44]
-      simp only [preComma, expectedCell, hoff, hcell']
+      simp only [preComma, expectedCell, hoff, ByteArray.size, List.size_toArray, hcell']
       rfl
     rw [List.cons_append, List.nil_append,
       stepSection_not_at_start (.inr (by simp [preComma])) advComma]
@@ -651,6 +685,165 @@ private theorem stepSection_rows {names : Array String} {limits : Bounds}
     rw [ih fitsRest widthRest (by omega) (by simp; omega)]
     simp [expectedRows]
 
+/-- If {name}`stripPrefix` returns {lit}`some rest`, then {lit}`rest` drops {lit}`pre.length`. -/
+private theorem stripPrefix_eq_some_drop {pre bs rest : List UInt8}
+    (h : stripPrefix pre bs = some rest) : rest = bs.drop pre.length := by
+  induction pre generalizing bs with
+  | nil => simp [stripPrefix] at h; exact h.symm
+  | cons p ps ih =>
+    cases bs with
+    | nil => simp [stripPrefix] at h
+    | cons b bs =>
+      simp only [stripPrefix] at h
+      split at h
+      · simpa using ih h
+      · contradiction
+
+/-- The list view of a {name}`ByteArray` has the same length as {name}`ByteArray.size`. -/
+private theorem byteArray_toList_length (a : ByteArray) : a.data.toList.length = a.size := by
+  cases a; rfl
+
+/-- Direct index prefix comparison matches the list specification. -/
+private theorem stripPrefixAt_go_eq (pre input : ByteArray) (pos i : Nat)
+    (h : pos + pre.size ≤ input.size) :
+    stripPrefixAt.go pre input pos h i =
+      (stripPrefix (pre.data.toList.drop i) (input.data.toList.drop (pos + i))).isSome := by
+  by_cases hi : i < pre.size
+  · have hpi : pos + i < input.size := by omega
+    have hpre : i < pre.data.toList.length := by rw [byteArray_toList_length]; exact hi
+    have hinp : pos + i < input.data.toList.length := by rw [byteArray_toList_length]; exact hpi
+    rw [stripPrefixAt.go]
+    simp only [hi, ↓reduceDIte]
+    rw [List.drop_eq_getElem_cons hpre, List.drop_eq_getElem_cons hinp]
+    simp only [stripPrefix]
+    have hp : pre[i] = pre.data.toList[i] := rfl
+    have hq : input[pos + i] = input.data.toList[pos + i] := rfl
+    rw [hp, hq]
+    split
+    · rw [stripPrefixAt_go_eq pre input pos (i + 1) h]
+      have : pos + (i + 1) = pos + i + 1 := by omega
+      rw [this]
+    · rfl
+  · have hpre : pre.data.toList.drop i = [] := by
+      rw [List.drop_eq_nil_iff]
+      rw [byteArray_toList_length]
+      omega
+    rw [stripPrefixAt.go]
+    simp only [hi, ↓reduceDIte, hpre, stripPrefix, Option.isSome_some]
+termination_by pre.size - i
+
+/-- {name}`stripPrefixAt` agrees with {name}`stripPrefix` at every offset within bounds. -/
+private theorem stripPrefixAt_eq (pre input : ByteArray) (pos : Nat) (hpos : pos ≤ input.size) :
+    stripPrefixAt pre input pos =
+      (stripPrefix pre.data.toList (input.data.toList.drop pos)).isSome := by
+  unfold stripPrefixAt
+  by_cases h : pos + pre.size ≤ input.size
+  · simp only [h, ↓reduceDIte]
+    simpa using stripPrefixAt_go_eq pre input pos 0 h
+  · simp only [h, ↓reduceDIte]
+    symm
+    have : ∀ (xs ys : List UInt8), ys.length < xs.length → (stripPrefix xs ys).isSome = false := by
+      intro xs
+      induction xs with
+      | nil => intro ys hy; simp at hy
+      | cons x xs ih =>
+        intro ys hy
+        cases ys with
+        | nil => rfl
+        | cons y ys =>
+          simp only [List.length_cons] at hy
+          simp only [stripPrefix]
+          split
+          · exact ih ys (by omega)
+          · rfl
+    apply this
+    rw [List.length_drop, byteArray_toList_length, byteArray_toList_length]
+    omega
+
+/-- Slice extraction matches dropping the prefix in list form. -/
+private theorem extract_eq_drop_toArray (input : ByteArray) (start : Nat) :
+    input.extract start input.size = ⟨(input.data.toList.drop start).toArray⟩ := by
+  apply ByteArray.ext
+  apply Array.ext
+  · change (input.extract start input.size).size = (input.data.toList.drop start).length
+    rw [ByteArray.size_extract, List.length_drop, byteArray_toList_length]
+    omega
+  · intro i hi1 hi2
+    have hget := ByteArray.getElem_extract (b := input) (start := start) (stop := input.size)
+      (i := i) hi1
+    change (input.extract start input.size)[i] = (input.data.toList.drop start)[i]
+    rw [hget]
+    simp; rfl
+
+/-- Direct index section scanning matches the list specification byte-for-byte. -/
+private theorem stepSectionAt_eq_stepSection (names : Array String) (limits : Bounds)
+    (sentinel input : ByteArray) (pos : Nat) (state : Reader) :
+    stepSectionAt names limits sentinel input pos state =
+      (stepSection names limits sentinel.data.toList state (input.data.toList.drop pos)).map
+        fun (rows, rest) => (rows, ⟨rest.toArray⟩) := by
+  by_cases h : pos < input.size
+  · have hinp : pos < input.data.toList.length := by rw [byteArray_toList_length]; exact h
+    rw [stepSectionAt]
+    simp only [h, ↓reduceDIte]
+    rw [List.drop_eq_getElem_cons hinp]
+    rw [stepSection]
+    have hsent : sentinel.isEmpty = sentinel.data.toList.isEmpty := by
+      cases sentinel with | mk data =>
+      cases data with | mk xs =>
+      cases xs <;> rfl
+    cases hc : (!names.isEmpty && !sentinel.isEmpty && state.current.isEmpty &&
+        state.cursor == .header "") with
+    | true =>
+      simp only [Bool.true_and]
+      have hc' : (!names.isEmpty && !sentinel.data.toList.isEmpty && state.current.isEmpty &&
+          state.cursor == .header "") = true := by rwa [← hsent]
+      simp only [hc', ↓reduceIte]
+      have hsp := stripPrefixAt_eq sentinel input pos (Nat.le_of_lt h)
+      rw [List.drop_eq_getElem_cons hinp] at hsp
+      cases hst : stripPrefix sentinel.data.toList (input.data.toList[pos] ::
+          input.data.toList.drop (pos + 1)) with
+      | some after =>
+        rw [hst] at hsp
+        simp only [Option.isSome_some] at hsp
+        simp only [hsp, ↓reduceIte]
+        have hdrop : after = input.data.toList.drop (pos + sentinel.size) := by
+          have := stripPrefix_eq_some_drop hst
+          rw [← List.drop_eq_getElem_cons hinp, List.drop_drop, byteArray_toList_length] at this
+          exact this
+        subst hdrop
+        rw [extract_eq_drop_toArray]
+        rfl
+      | none =>
+        rw [hst] at hsp
+        simp only [Option.isSome_none] at hsp
+        simp only [hsp, Bool.false_eq_true, ↓reduceIte]
+        have hb : input[pos] = input.data.toList[pos] := rfl
+        rw [hb]
+        cases ha : advance names limits (.ok state) input.data.toList[pos] with
+        | error e => simp [bind, Except.bind]; rfl
+        | ok next =>
+          simp only [bind, Except.bind]
+          exact stepSectionAt_eq_stepSection names limits sentinel input (pos + 1) next
+    | false =>
+      simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+      have hc' : (!names.isEmpty && !sentinel.data.toList.isEmpty && state.current.isEmpty &&
+          state.cursor == .header "") = false := by rwa [← hsent]
+      simp only [hc', Bool.false_eq_true, ↓reduceIte]
+      have hb : input[pos] = input.data.toList[pos] := rfl
+      rw [hb]
+      cases ha : advance names limits (.ok state) input.data.toList[pos] with
+      | error e => simp [bind, Except.bind]; rfl
+      | ok next =>
+        simp only [bind, Except.bind]
+        exact stepSectionAt_eq_stepSection names limits sentinel input (pos + 1) next
+  · have hnil : input.data.toList.drop pos = [] := by
+      rw [List.drop_eq_nil_iff, byteArray_toList_length]
+      omega
+    rw [stepSectionAt]
+    simp only [h, ↓reduceDIte, hnil, stepSection]
+    rfl
+termination_by input.size - pos
+
 /--
 Decoding a nonce-terminated section of bounded {name}`encodeRow` records recovers the exact cells
 and trailing suffix after the sentinel, for any non-digit-prefixed sentinel even when payloads
@@ -678,6 +871,14 @@ public theorem decodeUntil_encodeRows {columns : Array String} {limits : Bounds}
         (table.flatMap encodeRow ++ sh :: (st ++ suffix)) =
         .ok ((expectedRows 0 table).toArray, suffix) := by
       simpa [List.cons_append, List.append_assoc] using hstep
-    simp [decodeUntil, bind, Except.bind, pure, Except.pure, hstep']
+    unfold decodeUntil
+    rw [stepSectionAt_eq_stepSection]
+    have hinput :
+        (⟨((table.flatMap encodeRow) ++ (sh :: st) ++ suffix).toArray⟩ : ByteArray).data.toList.drop
+          0 = table.flatMap encodeRow ++ sh :: (st ++ suffix) := by
+      simp [List.cons_append, List.append_assoc]
+    have hsent : (⟨((sh :: st).toArray)⟩ : ByteArray).data.toList = sh :: st := by simp
+    rw [hinput, hsent, hstep']
+    rfl
 
 end Tmux.Protocol

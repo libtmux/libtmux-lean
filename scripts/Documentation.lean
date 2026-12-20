@@ -142,6 +142,18 @@ private def checkToolchainRefs (pinned : String) (md : String) : Except String U
         unless digits.isEmpty || ok do
           throw s!"stale Lean toolchain reference '{found}' (expected {pinned})"
 
+/-- Reject shell lifecycle prerequisites inside user-facing {lit}`console` blocks. -/
+private def checkConsolePrereqs (md : String) : Except String Unit := do
+  let banned := ["mktemp", "trap ", "unset TMUX", "tmux new-session", "tmux kill-server"]
+  let mut inConsole := false
+  for line in md.splitOn "\n" do
+    if line == "```console" then inConsole := true
+    else if line == "```" then inConsole := false
+    else if inConsole then
+      for pat in banned do
+        if line.contains pat then
+          throw s!"shell lifecycle prerequisite '{pat}' inside console block: {line}"
+
 /-- Exercise stale source, missing examples, broken links and incomplete inventories offline. -/
 private def selfTest : IO Unit := do
   let stale := "<!-- example Case -->\n```lean\nold\n```\n"
@@ -154,7 +166,9 @@ private def selfTest : IO Unit := do
       !(inventory #["Hidden.lean"] #[]).isOk &&
       !(links "[bad][missing]").isOk && !(links "[bad](file").isOk &&
       (checkToolchainRefs "4.37.0" "Use Lean 4.37.0 and Lake 4.37.").isOk &&
-      !(checkToolchainRefs "4.37.0" "Use Lean 4.36.0.").isOk do
+      !(checkToolchainRefs "4.37.0" "Use Lean 4.36.0.").isOk &&
+      (checkConsolePrereqs "```console\n$ lake build\n```\n").isOk &&
+      !(checkConsolePrereqs "```console\n$ tmux new-session -d\n```\n").isOk do
     throw (IO.userError "stale documentation escaped validation")
   let pair := ["First.lean", "First.expected"]
   unless (checkPairs (pair ++ ["Next.lean", "Next.expected"])).isOk &&
@@ -191,6 +205,8 @@ def main (args : List String) : IO Unit := do
     let urls ← checked file (links fixed)
     if file.toString != "CHANGELOG.md" then
       checked file (checkToolchainRefs pinned fixed)
+    if file.toString == "README.md" || file.toString.startsWith "docs/" then
+      checked file (checkConsolePrereqs fixed)
     total := total + urls.size
     for url in urls do
       unless ← follow file url do throw (IO.userError s!"{file}: unresolved link {url}")

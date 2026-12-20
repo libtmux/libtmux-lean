@@ -1,3 +1,5 @@
+module
+
 import Tmux.Pure
 import Tmux
 import Tmux.Control
@@ -59,6 +61,14 @@ example (c : Connection) (id : PaneId) : PaneRef := Tmux.Internal.issued c id
 /-- error: Unknown identifier `Tmux.Internal.bindRef` -/
 #guard_msgs in
 example (c : Connection) (id : PaneId) : PaneRef := Tmux.Internal.bindRef c id
+
+/-- error: Unknown identifier `Tmux.Internal.Channel.exchange` -/
+#guard_msgs in
+example := @Tmux.Internal.Channel.exchange
+
+/-- error: Unknown identifier `Tmux.Internal.Native.prepare` -/
+#guard_msgs in
+example := @Tmux.Internal.Native.prepare
 
 /-- Generic helper exercising {name}`TmuxClient` over both transports. -/
 private def labelGeneric {τ : Type} {out : Type → Type} [TmuxClient τ out]

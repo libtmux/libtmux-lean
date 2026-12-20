@@ -135,6 +135,22 @@ def fetch (c : Connection) (request : Query α) (options : RequestOptions := {})
   b.check "query" .response
   return rows
 
+/-- Outcome of an idempotent ensure operation (such as creating or reusing a session or window). -/
+inductive EnsureStatus where
+  /-- A new object was created because no exact match existed. -/
+  | created
+  /-- An existing object matched exactly and was reused. -/
+  | reused
+deriving Repr, DecidableEq, BEq
+
+/-- Result of an idempotent lifecycle call, pairing handles with whether creation ran. -/
+structure Ensured (α : Type) where
+  /-- Bound handles for the created or reused object. -/
+  value : α
+  /-- Whether the object was newly created or already present. -/
+  status : EnsureStatus
+deriving Repr
+
 /-- Create a detached session and return bound session, window and pane handles. -/
 def createSession (c : Connection) (opts : SessionOptions) (options : RequestOptions := {}) :
     TmuxIO CreatedSession := do
@@ -142,6 +158,61 @@ def createSession (c : Connection) (opts : SessionOptions) (options : RequestOpt
   let cmd ← TmuxIO.ofExcept (Command.newSession opts)
   let ids ← submit c b cmd
   return bindSession c ids
+
+/-- Ensure a session with {name}`SessionOptions.name` exists, returning bound session, window and
+pane handles with whether it was created or reused. Prefers the active pane of the reused window
+(falling back to its first pane). Fails with {name}`Error.selection` if multiple sessions share the
+name or the matching session has no windows or panes. -/
+def ensureSession (c : Connection) (opts : SessionOptions) (options : RequestOptions := {}) :
+    TmuxIO (Ensured CreatedSession) := do
+  let b ← budget options
+  let snap ← complete c b
+  let found := snap.sessions.filter (·.name == opts.name)
+  match ← found.oneIO?.toBaseIO with
+  | .ok (some s) =>
+    let sRef ← c.sessionRef snap s.id
+    let links := snap.windowLinksIn s.id
+    let firstLink ← match (links.filter (·.active)).first? <|> links.first? with
+      | some l => pure l
+      | none => throw (.selection .empty)
+    let wRef ← c.windowRef snap firstLink.windowId
+    let panes := snap.panesIn firstLink.windowId
+    let pane ← match (panes.filter (·.active)).first? <|> panes.first? with
+      | some p => pure p
+      | none => throw (.selection .empty)
+    let pRef ← c.paneRef snap pane.id
+    return ⟨⟨sRef, wRef, pRef⟩, .reused⟩
+  | .ok none =>
+    let cmd ← TmuxIO.ofExcept (Command.newSession opts)
+    let ids ← submit c b cmd
+    return ⟨bindSession c ids, .created⟩
+  | .error e => throw e
+
+/-- Ensure a window named {name}`name` exists inside {name}`session`, returning bound window and
+initial or active pane handles with whether it was created or reused. -/
+def ensureWindow (c : Connection) (session : SessionRef) (name : String)
+    (opts : WindowOptions := {}) (options : RequestOptions := {}) :
+    TmuxIO (Ensured CreatedWindow) := do
+  let b ← budget options
+  checkRef c session
+  let snap ← complete c b
+  let links := snap.windowLinksIn session.id
+  let matchingWindows := snap.windows.filter fun w =>
+    w.name == name && links.any (·.windowId == w.id)
+  match ← matchingWindows.oneIO?.toBaseIO with
+  | .ok (some w) =>
+    let wRef ← c.windowRef snap w.id
+    let panes := snap.panesIn w.id
+    let p ← match (panes.filter (·.active)).first? <|> panes.first? with
+      | some p => pure p
+      | none => throw (.selection .empty)
+    let pRef ← c.paneRef snap p.id
+    return ⟨⟨wRef, pRef⟩, .reused⟩
+  | .ok none =>
+    let cmd ← TmuxIO.ofExcept (Command.newWindow session.id { opts with name := some name })
+    let ids ← submit c b cmd (some session.id.render)
+    return ⟨bindWindow c ids, .created⟩
+  | .error e => throw e
 
 /-- Execute a typed {name}`Command` directly on this connection. -/
 def run (c : Connection) {α : Type} (cmd : Command α) (options : RequestOptions := {}) :

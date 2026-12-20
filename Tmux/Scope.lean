@@ -2,7 +2,7 @@ module
 
 public import Tmux.Command
 public import Tmux.Process
-public import Tmux.Support.Native
+import all Tmux.Support.Native
 import all Tmux.Model
 
 /-! A scoped Unix connection. Every client uses a Unix socket and {lit}`-N`, pinning the socket

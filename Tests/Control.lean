@@ -197,6 +197,12 @@ private def parityAndSnapshot (c : Connection) : Scenario Unit := do
       snap.attachedClients.size == 1) "unexpected control snapshot counts"
     let s2 ← client.createSession { name := "ctrl-s2", command := cat }
     verify s2.guard.fromClient "createSession guard"
+    verify (← client.hasSession "ctrl-s2").value "control hasSession exact"
+    verify (!(← client.hasSession "ctrl-s").value) "control hasSession prefix rejected"
+    verify (!(← client.hasSession s2.value.session.id.render).value)
+      "control hasSession session ID rejected"
+    let .error (.invalid _) ← (client.displayPopup { title := some "pop" }).toBaseIO
+      | throw (.invalid "Control.displayPopup bypassed CLIENT_CONTROL refusal")
     let rRenS ← client.renameSession s2.value.session "ctrl-s2-ren"
     verify (rRenS.guard.number > s2.guard.number) "renameSession guard order"
     let w2 ← client.newWindow s2.value.session { name := "ctrl-w2", command := cat }

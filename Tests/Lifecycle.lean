@@ -209,6 +209,21 @@ private def plans (c : Connection) : Scenario Unit := do
   verify (raw.size == 2 && raw.all (·.isOk)) "native batch status"
   verify ((← c.getOption .globalSession "@run") == some "xx") "intentional repeated commands"
 
+/-- Verify idempotent {name}`Connection.ensureSession` and {name}`Connection.ensureWindow`. -/
+private def ensureLifecycle (c : Connection) : Scenario Unit := do
+  let s1 ← c.ensureSession { name := "ensured", command := cat }
+  verify (s1.status == .created) "first ensureSession should create"
+  let s2 ← c.ensureSession { name := "ensured", command := cat }
+  verify (s2.status == .reused && s2.value.session.id == s1.value.session.id)
+    "second ensureSession should reuse"
+  let w1 ← c.ensureWindow s1.value.session "build" { command := cat }
+  verify (w1.status == .created) "first ensureWindow should create"
+  let _ ← c.splitPane w1.value.pane { command := cat }
+  let w2 ← c.ensureWindow s1.value.session "build" { command := cat }
+  verify (w2.status == .reused && w2.value.window.id == w1.value.window.id)
+    "second ensureWindow should reuse even after split"
+  c.killSession s1.value.session
+
 /-- Exercise movement, deletion boundaries, plan receipts and exact version workarounds. -/
 public def lifecycle : Suite Unit := do
   scenario topology
@@ -217,5 +232,6 @@ public def lifecycle : Suite Unit := do
   scenario destinations
   scenario breakAndName
   scenario plans
+  scenario ensureLifecycle
 
 end Tests

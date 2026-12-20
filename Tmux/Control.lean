@@ -1,6 +1,8 @@
 module
 
-public import Tmux.Control.Transport
+public import Tmux.Control.Channel
+import all Tmux.Control.Transport
+import all Tmux.Support.Native
 public import Tmux.Client
 import all Tmux.Scope
 import all Tmux.Options
@@ -604,10 +606,25 @@ def pasteBuffer {mode : Delivery} (c : Control mode) (target : PaneRef) (name : 
     throw (.uncertain (c.failure "paste-buffer" true (some target.id.render)) "unexpected output")
   return ⟨block.guard, ()⟩
 
-/-- Displays a popup window over the control channel. -/
+/-- Probe whether an exact session name exists over the control channel. -/
+def hasSession {mode : Delivery} (c : Control mode) (name : String)
+    (options : RequestOptions := {}) : TmuxIO (Receipt Bool) := do
+  let b ← budget options
+  if name.isEmpty || name.contains '\x00' then throw (.invalid "empty or NUL session name")
+  let block ← c.exchange b #["list-sessions", "-F", "#{session_name}"] false
+  let some text := String.fromUTF8? block.body | throw (.protocol "invalid UTF-8 in session list")
+  if text.isEmpty then return ⟨block.guard, false⟩
+  let trimmed := if text.endsWith "\n" then (text.dropEnd 1).toString else text
+  return ⟨block.guard, (trimmed.splitOn "\n").contains name⟩
+
+/-- Displays a popup window over the control channel. Refuses calls with neither
+{name}`PopupOptions.client` nor {name}`PopupOptions.closeExisting` because tmux ignores popups on
+control-mode clients ({lit}`CLIENT_CONTROL`). -/
 def displayPopup {mode : Delivery} (c : Control mode) (opts : PopupOptions)
     (target : Option PaneRef := none) (options : RequestOptions := {}) :
     TmuxIO (Receipt Unit) := do
+  if opts.client.isNone && !opts.closeExisting then
+    throw (.invalid "displayPopup over control mode requires client or closeExisting")
   let b ← budget options
   let id ← match target with
     | some p =>

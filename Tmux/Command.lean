@@ -276,6 +276,11 @@ deriving Repr
 
 /-- Settings for displaying a popup window via {lit}`display-popup`. -/
 structure PopupOptions where
+  /-- Target tty client name ({lit}`-c`). Required over control mode unless closing an existing
+  popup ({lit}`-C`). -/
+  client : Option String := none
+  /-- Close an existing popup on the target client instead of opening one ({lit}`-C`). -/
+  closeExisting : Bool := false
   /-- Optional popup title ({lit}`-T`). -/
   title : Option String := none
   /-- Optional starting working directory ({lit}`-d`). -/
@@ -578,16 +583,24 @@ def pipePane (pane : PaneId) (shellCommand : Option String) (onlyIfClosed := fal
     args := args ++ #["--", cmd]
   return ⟨args, true, fun _ => .ok ()⟩
 
+/-- Reject empty values and ASCII control characters in popup labels or client names. -/
+private def hasCtrlChar (s : String) : Bool :=
+  s.toUTF8.data.any fun b => b.toNat < 32 || b.toNat == 127
+
 /-- Build a {lit}`display-popup` command with optional client/pane target and geometry. -/
 def displayPopup (target : Option PaneId) (opts : PopupOptions) :
     Except Error (Command Unit) := do
   let mut args := #["display-popup"]
   if let some id := target then args := args ++ #["-t", id.render]
+  if let some client := opts.client then
+    if client.isEmpty || hasCtrlChar client then throw (.invalid "invalid popup client")
+    args := args ++ #["-c", client]
+  if opts.closeExisting then
+    return ⟨args.push "-C", true, fun _ => .ok ()⟩
   if opts.closeOnExit then args := args.push "-E"
   if opts.borderless then args := args.push "-B"
   if let some t := opts.title then
-    if t.contains '\x00' || t.toList.any (fun c => c.toNat < 32 || c.toNat == 127) then
-      throw (.invalid "invalid popup title")
+    if hasCtrlChar t then throw (.invalid "invalid popup title")
     args := args ++ #["-T", Internal.literalFormat t]
   if let some dir := opts.directory then
     let s := dir.toString

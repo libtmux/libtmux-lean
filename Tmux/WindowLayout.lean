@@ -1,6 +1,7 @@
 module
 
 public import Tmux.Operations
+import all Tmux.Scope
 
 /-! Read the native layout and restore it only after reconciling pane identities.
 A live check cannot exclude a later change made by another tmux client. -/

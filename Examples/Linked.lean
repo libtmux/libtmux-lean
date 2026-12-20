@@ -16,7 +16,7 @@ private def labelPane (c : Connection) : TmuxIO Unit := do
     name := "guest", width := 80
     command := .program "/bin/cat" #["-u"]
   }
-  c.linkWindow original guest 7
+  c.linkWindow original guest.session 7
 
   let before ← c.snapshot
   let launches ← c.clientCount

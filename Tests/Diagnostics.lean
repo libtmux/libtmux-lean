@@ -1,5 +1,6 @@
 import Tmux.Pure
 import Tmux
+import Tmux.Control
 
 /-! Keep common caller mistakes in the same compilation as the offline suite.
 The diagnostic points at the offending value even when both IDs contain a natural number. -/
@@ -54,6 +55,46 @@ example : Program := .program "/bin/cat" #[]
 /-- error: Unknown identifier `Tmux.Internal.issued` -/
 #guard_msgs in
 example (c : Connection) (id : PaneId) : PaneRef := Tmux.Internal.issued c id
+
+/-- error: Unknown identifier `Tmux.Internal.bindRef` -/
+#guard_msgs in
+example (c : Connection) (id : PaneId) : PaneRef := Tmux.Internal.bindRef c id
+
+/-- Generic helper exercising {name}`TmuxClient` over both transports. -/
+private def labelGeneric {τ : Type} {out : Type → Type} [TmuxClient τ out]
+    (c : τ) (p : PaneRef) : TmuxIO (out Unit) := do
+  let cmd ← TmuxIO.ofExcept (Command.setPaneTitle p.id "labeled")
+  TmuxClient.run c cmd
+
+example (c : Connection) (p : PaneRef) : TmuxIO Unit := labelGeneric c p
+example (c : Control .events) (p : PaneRef) : TmuxIO (Control.Receipt Unit) := labelGeneric c p
+
+/--
+error: Application type mismatch: The argument
+  c
+has type
+  Control Control.Delivery.snapshots
+but is expected to have type
+  Control Control.Delivery.bytes
+in the application
+  @Control.nextOutput c
+-/
+#guard_msgs in
+example (c : Control .snapshots) : TmuxIO Control.Output := c.nextOutput
+
+/--
+error: Application type mismatch: The argument
+  "not-a-command"
+has type
+  String
+but is expected to have type
+  Command Unit
+in the application
+  @TmuxClient.run τ out inst✝ c Unit "not-a-command"
+-/
+#guard_msgs in
+example {τ : Type} {out : Type → Type} [TmuxClient τ out] (c : τ) : TmuxIO (out Unit) :=
+  TmuxClient.run c "not-a-command"
 
 /--
 error: Type mismatch

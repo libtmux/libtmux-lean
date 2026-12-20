@@ -87,12 +87,22 @@ private def untargeted (c : Connection) : Scenario Unit := do
 
 /-- Verify {name}`Connection.hasSession` requires an exact session name match. -/
 private def exactSession (c : Connection) : Scenario Unit := do
-  let created ← c.createSession { name := "workbench", command := cat }
+  let created ← c.createSession { name := "workbench", directory := some "/tmp", command := cat }
   verify (← c.hasSession "workbench") "existing exact session"
   verify (!(← c.hasSession "work")) "prefix matched a longer session name"
-  verify (!(← c.hasSession created.id.render)) "session ID matched as a session name"
+  verify (!(← c.hasSession created.session.id.render)) "session ID matched as a session name"
   verify (!(← c.hasSession "workbench:0")) "colon target suffix matched session"
   verify (!(← c.hasSession "workbench.0")) "dot target suffix matched session"
+  -- Verify -c directory and immediate pane handle usability without an extra snapshot.
+  c.sendText created.pane "ok"
+  discard <| c.waitForText created.pane "ok"
+  let pwdPane ← c.splitPane created.pane {
+    directory := some "/tmp", command := .shell "pwd; sleep 5" }
+  discard <| c.waitForText pwdPane "/tmp"
+  c.killPane pwdPane
+  let popRes ← (c.displayPopup { title := some "test", command := .shell "true" }).toBaseIO
+  verify (popRes matches .error (.command _)) "displayPopup without client should fail cleanly"
+  c.killSession created.session
 
 /-- Live command tests including visible text and excluded output. -/
 public def operations : Suite Unit := do

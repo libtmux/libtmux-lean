@@ -308,15 +308,24 @@ def findWindow? (s : Snapshot) (id : WindowId) : Option Window := s.windowTable.
 def findPane? (s : Snapshot) (id : PaneId) : Option Pane := s.paneTable.index[id]?
 
 end Snapshot
+end Tmux
+end
+
+namespace Tmux.Internal
 
 /-- Associate a validated graph with a fresh connection identity. -/
-def Internal.stamp (s : Snapshot) (token : IO.Ref Unit) (times : Acquisition) : Snapshot :=
+def stamp (s : Snapshot) (token : IO.Ref Unit) (times : Acquisition) : Snapshot :=
   { s with origin := some token, acquisition := some times }
 
 /-- Compare tokens by reference identity, never by display names. -/
-def Internal.belongs (s : Snapshot) (token : IO.Ref Unit) : BaseIO Bool := do
+def belongs (s : Snapshot) (token : IO.Ref Unit) : BaseIO Bool := do
   let some owner := s.origin | return false
   owner.ptrEq token
+
+end Tmux.Internal
+
+public section
+namespace Tmux
 
 /--
 An ordered result over an immutable {name}`Snapshot`. Reading, projecting and counting

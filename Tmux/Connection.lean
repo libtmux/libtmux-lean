@@ -1,7 +1,8 @@
 module
 
 public import Tmux.Query
-public import Tmux.Internal.Engine
+public import Tmux.Scope
+import all Tmux.Scope
 
 /-! Explicit acquisition, target resolution and the first structural operations. -/
 
@@ -134,12 +135,18 @@ def fetch (c : Connection) (request : Query α) (options : RequestOptions := {})
   b.check "query" .response
   return rows
 
-/-- Create a detached session and retain its returned identity. -/
+/-- Create a detached session and return bound session, window and pane handles. -/
 def createSession (c : Connection) (opts : SessionOptions) (options : RequestOptions := {}) :
-    TmuxIO SessionRef := do
+    TmuxIO CreatedSession := do
   let b ← budget options
   let cmd ← TmuxIO.ofExcept (Command.newSession opts)
-  submitRef c b cmd
+  let ids ← submit c b cmd
+  return bindSession c ids
+
+/-- Execute a typed {name}`Command` directly on this connection. -/
+def run (c : Connection) {α : Type} (cmd : Command α) (options : RequestOptions := {}) :
+    TmuxIO α := do
+  submit c (← budget options) cmd
 
 /-- Link a physical window into an unused session slot without selecting it. -/
 def linkWindow (c : Connection) (window : WindowRef) (session : SessionRef) (index : Nat)

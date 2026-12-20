@@ -25,18 +25,17 @@ private def destinations (c : Connection) : Scenario Unit := do
   let p ← c.paneRef old ⟨0⟩
   let a ← slot c owner.id 0
   let peer ← c.createSession { name := "peer", command := cat }
-  let both ← c.snapshot
-  let target ← c.windowRef both ⟨1⟩
-  let q ← c.paneRef both ⟨1⟩
-  let b ← slot c peer.id 0
-  c.killSession peer
+  let target := peer.window
+  let q := peer.pane
+  let b ← slot c peer.session.id 0
+  c.killSession peer.session
   let before ← c.clientCount
   stale "move-pane destination" q.id.render (c.movePane p q .right)
   stale "move-pane source" q.id.render (c.movePane q p .left)
-  stale "link-window destination" peer.id.render (c.linkWindow w peer 11)
+  stale "link-window destination" peer.session.id.render (c.linkWindow w peer.session 11)
   stale "link-window source" target.id.render (c.linkWindow target owner 12)
-  stale "move-window destination" peer.id.render (c.moveWindow a peer 13)
-  stale "move-window source" s!"{peer.id}:0" (c.moveWindow b owner 14)
+  stale "move-window destination" peer.session.id.render (c.moveWindow a peer.session 13)
+  stale "move-window source" s!"{peer.session.id}:0" (c.moveWindow b owner 14)
   verify ((← c.clientCount) == before + 6) "a failed lookup launched another command"
   let after ← c.snapshot
   verify (after.panes.toArray == old.panes.toArray &&
@@ -53,14 +52,14 @@ private def literalNames (c : Connection) : Scenario Unit := do
   let guest ← c.createSession { name := first, command := cat }
   let created ← c.newWindow main { name := some first, command := cat }
   let before ← c.snapshot
-  verify (before.sessions.any fun s => s.id == guest.id && s.name == first)
+  verify (before.sessions.any fun s => s.id == guest.session.id && s.name == first)
     "session creation expanded a name"
-  verify (before.windows.any fun win => win.id == created.id && win.name == first)
+  verify (before.windows.any fun win => win.id == created.window.id && win.name == first)
     "window creation expanded a name"
-  c.renameSession guest other
+  c.renameSession guest.session other
   c.renameWindow w other
   let after ← c.snapshot
-  verify (after.sessions.any fun s => s.id == guest.id && s.name == other)
+  verify (after.sessions.any fun s => s.id == guest.session.id && s.name == other)
     "session rename expanded a name"
   verify (after.windows.any fun win => win.id == w.id && win.name == other)
     "window rename expanded a name"
@@ -81,21 +80,21 @@ private def vacantSlot (c : Connection) : Scenario Unit := do
   let s ← c.snapshot
   let base ← c.windowRef s ⟨0⟩
   let guest ← c.createSession { name := "guest", command := cat }
-  c.linkWindow base guest 7
-  let original ← slot c guest.id 7
-  c.moveWindow original guest 12
-  let expected := s!"{guest.id}:7"
+  c.linkWindow base guest.session 7
+  let original ← slot c guest.session.id 7
+  c.moveWindow original guest.session 12
+  let expected := s!"{guest.session.id}:7"
   for name in ["7", "7-edit"] do
     c.renameWindow base name
     let before ← c.snapshot
     stale "unlink by numeric name" expected (c.unlinkWindow original)
-    stale "move by numeric name" expected (c.moveWindow original guest 20)
+    stale "move by numeric name" expected (c.moveWindow original guest.session 20)
     let after ← c.snapshot
     verify (after.windowLinks.toArray == before.windowLinks.toArray)
       "a stale index changed a live placement"
-  let current ← slot c guest.id 12
+  let current ← slot c guest.session.id 12
   c.unlinkWindow current
-  verify ((← c.snapshot).windowsLinkedTo guest.id |>.none (·.id == base.id))
+  verify ((← c.snapshot).windowsLinkedTo guest.session.id |>.none (·.id == base.id))
     "the refreshed placement was not removed"
 
 /-- Move and relink physical windows without confusing a changed index with a changed identity. -/
@@ -105,39 +104,39 @@ private def topology (c : Connection) : Scenario Unit := do
   let base ← c.windowRef s ⟨0⟩
   let first ← c.paneRef s ⟨0⟩
   let guest ← c.createSession { name := "guest", command := cat }
-  c.renameSession guest "observer"
+  c.renameSession guest.session "observer"
   let extra ← c.newWindow main { name := some "scratch", index := some 8, command := cat }
-  c.renameWindow extra "aux"
+  c.renameWindow extra.window "aux"
   let named ← c.snapshot
-  verify (named.sessions.any (fun row => row.id == guest.id && row.name == "observer"))
+  verify (named.sessions.any (fun row => row.id == guest.session.id && row.name == "observer"))
     "session rename"
-  verify (named.windows.any (fun row => row.id == extra.id && row.name == "aux"))
+  verify (named.windows.any (fun row => row.id == extra.window.id && row.name == "aux"))
     "window rename"
-  c.linkWindow base guest 7
-  let original ← slot c guest.id 7
+  c.linkWindow base guest.session 7
+  let original ← slot c guest.session.id 7
   c.unlinkWindow original
   let once ← c.snapshot
   verify ((once.sessionsContaining first.id).size == 1) "unlink removed the window"
   let source ← slot c main.id 8
-  c.moveWindow source guest 7
-  verify ((← slot c guest.id 7).window.id == extra.id) "move-window target"
+  c.moveWindow source guest.session 7
+  verify ((← slot c guest.session.id 7).window.id == extra.window.id) "move-window target"
   let changed ← (c.unlinkWindow original).toBaseIO
   verify (changed matches .error (.stale _)) "removed a reused slot"
-  verify ((← slot c guest.id 7).window.id == extra.id) "replacement disappeared"
-  c.linkWindow extra main 8
-  c.killWindow extra
+  verify ((← slot c guest.session.id 7).window.id == extra.window.id) "replacement disappeared"
+  c.linkWindow extra.window main 8
+  c.killWindow extra.window
   let gone ← c.snapshot
-  verify (!gone.has extra.id && gone.windowLinks.none (·.windowId == extra.id)) "kill-window"
+  verify (!gone.has extra.window.id && gone.windowLinks.none (·.windowId == extra.window.id))
+    "kill-window"
   let right ← c.splitPane first { placement := .right, command := cat }
-  let current ← c.snapshot
-  let into ← c.onePaneRef (current.panes.filter (·.windowId != base.id))
-  c.movePane right into .above
+  c.movePane right guest.pane .above
   let moved ← c.snapshot
-  verify ((moved.sessionsContaining right.id).first?.map (·.id) == some guest.id)
+  verify ((moved.sessionsContaining right.id).first?.map (·.id) == some guest.session.id)
     "move-pane changed identity"
-  c.killSession guest
+  c.killSession guest.session
   let survived ← c.snapshot
-  verify (survived.has first.id && !survived.has right.id && !survived.has guest.id) "kill-session"
+  verify (survived.has first.id && !survived.has right.id && !survived.has guest.session.id)
+    "kill-session"
 
 /--
 Exercise the exact break and name defects on 3.7 and verify behavior on neighboring releases.

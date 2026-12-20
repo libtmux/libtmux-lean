@@ -1,6 +1,7 @@
 module
 
 public import Tmux.Connection
+import all Tmux.Scope
 
 /-! One-shot, targeted tmux operations. A slot is useful only with a window identity witness. -/
 
@@ -65,6 +66,14 @@ def raw (c : Connection) (words : Array String) (options : RequestOptions := {})
   let b ← budget options
   let item ← TmuxIO.ofExcept (Native.prepare c.daemon.version words true)
   return ⟨← execute c b #[item] true⟩
+
+/-- Submit multiple reviewed native argv items in one {lit}`;`-separated client launch.
+All items share one exit status and combined stdout. -/
+def rawGroup (c : Connection) (items : Array (Array String)) (options : RequestOptions := {}) :
+    TmuxIO NativeOutput := do
+  let b ← budget options
+  let checked ← TmuxIO.ofExcept (items.mapM fun words => Native.prepare c.daemon.version words true)
+  return ⟨← execute c b checked true⟩
 
 /--
 Submit one unreviewed native argv item without consulting the command allowlist or release
@@ -131,13 +140,14 @@ def moveWindow (c : Connection) (link : LinkRef) (session : SessionRef) (index :
     (options : RequestOptions := {}) : TmuxIO Unit := do
   changeLink c (← budget options) link (some (session, index))
 
-/-- Create a new window and use the ID returned by the daemon. -/
+/-- Create a new window and return bound window and pane handles in one round-trip. -/
 def newWindow (c : Connection) (session : SessionRef) (opts : WindowOptions := {})
-    (options : RequestOptions := {}) : TmuxIO WindowRef := do
+    (options : RequestOptions := {}) : TmuxIO CreatedWindow := do
   let b ← budget options
   checkRef c session
   let cmd ← TmuxIO.ofExcept (Command.newWindow session.id opts)
-  submitRef c b cmd (some session.id.render)
+  let ids ← submit c b cmd (some session.id.render)
+  return bindWindow c ids
 
 /--
 Check the reference and pass its exact target to a command whose successful result carries no data.
@@ -477,6 +487,17 @@ def detachClient (c : Connection) (client : Option String := none)
     checkToken "client name" cl
     args := args ++ #["-t", cl]
   let _ ← execute c b #[args] true targetId
+
+/-- Display a popup window, optionally targeting a specific pane's client. -/
+def displayPopup (c : Connection) (opts : PopupOptions) (target : Option PaneRef := none)
+    (options : RequestOptions := {}) : TmuxIO Unit := do
+  let b ← budget options
+  let id ← match target with
+    | some p =>
+      checkRef c p
+      pure (some p.id)
+    | none => pure none
+  submit c b (← TmuxIO.ofExcept (Command.displayPopup id opts)) (id.map Id.render)
 
 end Connection
 end Tmux

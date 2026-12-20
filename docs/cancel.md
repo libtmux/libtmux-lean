@@ -78,15 +78,15 @@ its command.
 
 ## Account for cleanup
 
-[`withPrivateServerReport`](../Tmux/Internal/Engine.lean) waits for
+[`withPrivateServerReport`](../Tmux/Scope.lean) waits for
 teardown after the callback. The returned
-[`ScopeReport`](../Tmux/Internal/Engine.lean) separates the two outcomes.
+[`ScopeReport`](../Tmux/Scope.lean) separates the two outcomes.
 
-- [`ScopeReport.body`](../Tmux/Internal/Engine.lean) keeps the result of
+- [`ScopeReport.body`](../Tmux/Scope.lean) keeps the result of
   setup and the callback, even when cleanup fails.
-- [`ScopeReport.cleanup`](../Tmux/Internal/Engine.lean) lists the cleanup
+- [`ScopeReport.cleanup`](../Tmux/Scope.lean) lists the cleanup
   failures. Inspect these diagnostics locally before sharing them.
-- [`ScopeReport.result`](../Tmux/Internal/Engine.lean) returns the body
+- [`ScopeReport.result`](../Tmux/Scope.lean) returns the body
   result on a clean exit. Otherwise it reports the cleanup error and
   preserves any earlier failure.
 

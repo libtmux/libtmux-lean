@@ -5,20 +5,20 @@
 ### Fixed
 
 - Join any in-flight `stopGroup` task in `Control/Transport.lean` `shutdown`
-  before `collect` reaps the control child PID.
+  before `collect` reaps the control child PID. (#61)
 
 ### Changed
 
 - Switch `Protocol.Cursor` and `decodeUntil` to direct `ByteArray` indexing
   without intermediate `List` allocation, replace `.toList.toArray` in `Json`
   and `Layout`, and drop trivial `.toList` calls in `Command.lean`,
-  `Operations.lean`, and `Support/Native.lean`.
+  `Operations.lean`, and `Support/Native.lean`. (#61)
 - Prove `Layout.WellFormed` and `Tile.Valid` directly from `Layout.parse` and
-  remove the redundant runtime check.
+  remove the redundant runtime check. (#61)
 - Add `scripts/Benchmark.lean`, [docs/cheatsheet.md](docs/cheatsheet.md), and
-  runnable [Examples/Workspace.lean](Examples/Workspace.lean).
+  runnable [Examples/Workspace.lean](Examples/Workspace.lean). (#61)
 - Refresh `README.md` for `v0.2.0` APIs and document the 1 to 5 ms bounded
-  sleep backoff on `Gate`.
+  sleep backoff on `Gate`. (#61)
 - Collapse the four duplicated query predicate languages and proofs into
   generic `Pred α` with `Matches`, preserving v1 JSON wire tokens and adding
   symmetric `decodePanes`, `decodeSessions`, `decodeWindows`, and

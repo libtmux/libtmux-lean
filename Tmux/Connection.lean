@@ -4,6 +4,7 @@ public import Tmux.Query
 public import Tmux.Scope
 import all Tmux.Scope
 import all Tmux.Model
+import all Tmux.Model
 
 /-! Explicit acquisition, target resolution and the first structural operations. -/
 
@@ -164,9 +165,9 @@ def createSession (c : Connection) (opts : SessionOptions) (request : RequestOpt
 pane handles with whether it was created or reused. Prefers the active pane of the reused window
 (falling back to its first pane). Fails with {name}`Error.selection` if multiple sessions share the
 name or the matching session has no windows or panes. -/
-def ensureSession (c : Connection) (opts : SessionOptions) (options : RequestOptions := {}) :
+def ensureSession (c : Connection) (opts : SessionOptions) (request : RequestOptions := {}) :
     TmuxIO (Ensured CreatedSession) := do
-  let b ← budget options
+  let b ← budget request
   let snap ← complete c b
   let found := snap.sessions.filter (·.name == opts.name)
   match ← found.oneIO?.toBaseIO with
@@ -192,9 +193,9 @@ def ensureSession (c : Connection) (opts : SessionOptions) (options : RequestOpt
 /-- Ensure a window named {name}`name` exists inside {name}`session`, returning bound window and
 initial or active pane handles with whether it was created or reused. -/
 def ensureWindow (c : Connection) (session : SessionRef) (name : String)
-    (opts : WindowOptions := {}) (options : RequestOptions := {}) :
+    (opts : WindowOptions := {}) (request : RequestOptions := {}) :
     TmuxIO (Ensured CreatedWindow) := do
-  let b ← budget options
+  let b ← budget request
   checkRef c session
   let snap ← complete c b
   let links := snap.windowLinksIn session.id
@@ -220,70 +221,33 @@ def run (c : Connection) {α : Type} (cmd : Command α) (request : RequestOption
     TmuxIO α := do
   submit c (← budget request) cmd
 
-/-- Evaluate a relation-free predicate on a single row without reading other tables. -/
-private def matchPaneLocal (pane : Pane) : PanePred → Option Bool
-  | .atom (.textEq f v) => some (f.read pane == v)
-  | .atom (.textPrefix f v) => some ((f.read pane).startsWith v)
-  | .atom (.textContains f v) => some (hasSubstring (f.read pane) v)
-  | .atom (.natAtLeast f n) => some (decide (f.read pane ≥ n))
-  | .atom (.natAtMost f n) => some (decide (f.read pane ≤ n))
-  | .atom (.boolIs f v) => some (f.read pane == v)
-  | .atom (.windowId id) => some (pane.windowId == id)
-  | .atom _ => none
-  | .both a b => return (← matchPaneLocal pane a) && (← matchPaneLocal pane b)
-  | .either a b => return (← matchPaneLocal pane a) || (← matchPaneLocal pane b)
-  | .negate a => return !(← matchPaneLocal pane a)
-
-/-- Evaluate a relation-free session predicate on one row. -/
-private def matchSessionLocal (session : Session) : SessionPred → Option Bool
-  | .atom (.nameEq v) => some (session.name == v)
-  | .atom (.namePrefix v) => some (session.name.startsWith v)
-  | .atom (.nameContains v) => some (hasSubstring session.name v)
-  | .atom _ => none
-  | .both a b => return (← matchSessionLocal session a) && (← matchSessionLocal session b)
-  | .either a b => return (← matchSessionLocal session a) || (← matchSessionLocal session b)
-  | .negate a => return !(← matchSessionLocal session a)
-
-/-- Evaluate a relation-free window predicate on one row. -/
-private def matchWindowLocal (window : Window) : WindowPred → Option Bool
-  | .atom (.textEq f v) => some (f.read window == v)
-  | .atom (.textPrefix f v) => some ((f.read window).startsWith v)
-  | .atom (.textContains f v) => some (hasSubstring (f.read window) v)
-  | .atom (.natAtLeast f n) => some (decide (f.read window ≥ n))
-  | .atom (.natAtMost f n) => some (decide (f.read window ≤ n))
-  | .atom _ => none
-  | .both a b => return (← matchWindowLocal window a) && (← matchWindowLocal window b)
-  | .either a b => return (← matchWindowLocal window a) || (← matchWindowLocal window b)
-  | .negate a => return !(← matchWindowLocal window a)
-
-/-- Evaluate a relation-free client predicate on one row. -/
-private def matchClientLocal (client : AttachedClient) : ClientPred → Option Bool
-  | .atom (.nameEq v) => some (client.name == v)
-  | .atom (.namePrefix v) => some (client.name.startsWith v)
-  | .atom (.nameContains v) => some (hasSubstring client.name v)
-  | .atom _ => none
-  | .both a b => return (← matchClientLocal client a) && (← matchClientLocal client b)
-  | .either a b => return (← matchClientLocal client a) || (← matchClientLocal client b)
-  | .negate a => return !(← matchClientLocal client a)
+/-- Empty snapshot used to evaluate relation-free predicates via the unified {name}`Pred.eval`
+evaluator without duplicating predicate logic. -/
+private def emptyGraph : Snapshot :=
+  ⟨none, none, ⟨#[], ∅⟩, ⟨#[], ∅⟩, ⟨#[], ∅⟩, #[], #[], #[], ∅, ∅, ∅, ∅⟩
 
 /-- Run a single-table deduplicated listing query when no cross-entity relations are needed. -/
 private def queryNarrow (c : Connection) (b : Budget) : {α : Type} → Query α → TmuxIO (Array α)
   | _, .panes p => do
     let raw := (← listing c b Format.panes).map PaneOccurrence.pane
     let table ← TmuxIO.ofExcept (Internal.Table.normalize Pane.id raw)
-    return table.rows.filter fun row => (matchPaneLocal row p).getD false
+    b.check "query" .response
+    return table.rows.filter fun row => p.eval emptyGraph row
   | _, .sessions p => do
     let raw ← listing c b Format.sessions
     let table ← TmuxIO.ofExcept (Internal.Table.normalize Session.id raw)
     if table.rows.size != raw.size then throw (.observation "duplicate session")
-    return table.rows.filter fun row => (matchSessionLocal row p).getD false
+    b.check "query" .response
+    return table.rows.filter fun row => p.eval emptyGraph row
   | _, .windows p => do
     let raw := (← listing c b Format.windows).map Prod.snd
     let table ← TmuxIO.ofExcept (Internal.Table.normalize Window.id raw)
-    return table.rows.filter fun row => (matchWindowLocal row p).getD false
+    b.check "query" .response
+    return table.rows.filter fun row => p.eval emptyGraph row
   | _, .clients p => do
     let rows ← listing c b Format.clients
-    return rows.filter fun row => (matchClientLocal row p).getD false
+    b.check "query" .response
+    return rows.filter fun row => p.eval emptyGraph row
 
 /--
 Run a relation-free query using a single entity listing, deduplicating physical panes and

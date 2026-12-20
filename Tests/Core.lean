@@ -232,14 +232,20 @@ public def core : Suite Unit := do
   let dirSplit ← must (Command.splitPane ⟨0⟩ { directory := some "/tmp" })
   check (dirSplit.words.contains "-c" && dirSplit.words.contains "/tmp") "split -c directory"
   let popup ← must (Command.displayPopup (some ⟨0⟩) {
-    title := some "pop", directory := some "/tmp",
+    client := some "/dev/pts/1", title := some "pop", directory := some "/tmp",
     width := some (.ofNat 40), height := some (.ofNat 10),
     borderless := true, command := .shell "true" })
-  check (popup.words[0]? == some "display-popup" && popup.words.contains "-T" &&
+  check (popup.words[0]? == some "display-popup" && popup.words.contains "-c" &&
+    popup.words.contains "/dev/pts/1" && popup.words.contains "-T" &&
     popup.words.contains "-d" && popup.words.contains "-B" && popup.words.contains "-w" &&
     popup.words.contains "-h") "displayPopup encoding"
+  let closePop ← must (Command.displayPopup (some ⟨0⟩) {
+    client := some "/dev/pts/1", closeExisting := true })
+  check (closePop.words.contains "-C" && closePop.words.contains "-c") "displayPopup -C"
   check (Command.displayPopup none { title := some "bad\ntitle" }).toOption.isNone
     "invalid popup title rejected"
+  check (Command.displayPopup none { client := some "" }).toOption.isNone
+    "empty popup client rejected"
   let s ← must (Snapshot.ofListings fixture)
   let zero := s.panes.filter (fun _ => false)
   let singleton := s.panes.filter (fun p => p.active && decide (p.width ≥ 100))

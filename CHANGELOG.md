@@ -7,18 +7,18 @@
 - Collapse the four duplicated query predicate languages and proofs into
   generic `Pred α` with `Matches`, preserving v1 JSON wire tokens and adding
   symmetric `decodePanes`, `decodeSessions`, `decodeWindows`, and
-  `decodeClients`.
+  `decodeClients`. (#60)
 - Add deduplicated narrow `Connection.queryRows`, `Query.fetchRows`, and
   `Query.explainRows` reusing the unified `Pred.eval` evaluator with deadline
-  checking.
+  checking. (#60)
 - Add `MonadLift IO TmuxIO`, rename shadowing variants (`Selection.noneMatch`,
   `Quantifier.any`, `Quantifier.all`, `Quantifier.noneMatch`), and standardize
-  trailing `request : RequestOptions`.
-- Switch `RequestOptions.timeout` to `Std.Time.Millisecond.Offset`.
+  trailing `request : RequestOptions`. (#60)
+- Switch `RequestOptions.timeout` to `Std.Time.Millisecond.Offset`. (#60)
 - Add opt-in ambient discovery helpers (`Endpoint.parseTmuxEnv`, `fromEnv?`,
-  `default?`, `withCurrentServer`, `withDefaultServer`).
+  `default?`, `withCurrentServer`, `withDefaultServer`). (#60)
 - Update `docs/architecture.md` and `docs/queries.md` for renamed query and
-  selection declarations.
+  selection declarations. (#60)
 - Make `Tmux/Support/Versions.lean` import-free and expose typed
   `UnsupportedFeature` (`Capability`, `Defect`, `NativeFeature`) on
   `Error.unsupported`. (#59)

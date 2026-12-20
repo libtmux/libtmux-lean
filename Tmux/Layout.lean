@@ -219,16 +219,16 @@ private def parseLegacy (s : String) : Except Error (Cell × Array LayoutPane) :
   let header := (s.take 4).toString
   unless header.length == 4 && (s.drop 4).startsWith "," do
     throw (invalid "missing checksum")
-  let mut expected := 0
-  for c in header.toList do
+  let expected ← header.toUTF8.data.foldlM (fun acc byte => do
+    let c := Char.ofNat byte.toNat
     let value := if c.isDigit then c.toNat - '0'.toNat
       else if 'a' ≤ c.toLower && c.toLower ≤ 'f' then c.toLower.toNat - 'a'.toNat + 10
       else 16
     if value > 15 then throw (invalid "expected a hexadecimal checksum")
-    expected := 16 * expected + value
+    return 16 * acc + value) 0
   let payload := (s.drop 5).toString
   unless (checksum payload).toNat == expected do throw (invalid "checksum mismatch")
-  return (← legacy.run { data := payload.toList.toArray }).1
+  return (← legacy.run { data := payload.foldl (·.push ·) #[] }).1
 
 open Internal.Json
 /-- Retain the JSON members after the shared reader has rejected duplicate keys. -/
@@ -332,62 +332,99 @@ private structure Seen where
 /-- Accumulate global layout invariants while traversing native cells. -/
 private abbrev Check := StateT Seen (Except Error)
 
+/-- Validate and record pane focus/index metadata without altering {name}`Seen.panes`. -/
+private def recordMeta (state : Seen) (p : LayoutPane) : Except Error Seen :=
+  let next0 := { state with panes := state.panes.push p }
+  match p.metadata with
+  | .legacy => .ok next0
+  | .json index active last =>
+    if active && state.active then .error (invalid "multiple active panes")
+    else if state.indexes.contains index then .error (invalid "duplicate pane index")
+    else
+      let next1 := { next0 with
+        indexes := next0.indexes.push index, active := next0.active || active }
+      match last with
+      | none => .ok next1
+      | some n =>
+        if state.recent.contains n then .error (invalid "duplicate recent index")
+        else .ok { next1 with recent := next1.recent.push n }
+
 /-- Record one identity and return a tile only for a nonfloating leaf. -/
-private def visit (p : LayoutPane) (z : Option Nat) : Check (Option Tile) := do
-  let state ← get
-  if state.panes.size ≥ 256 then throw (invalid "pane limit")
-  unless p.geometry.valid do throw (invalid "out of range leaf")
-  if state.panes.any (·.id == p.id) then throw (invalid s!"duplicate {p.id}")
-  modify fun s => { s with panes := s.panes.push p }
-  if let .json index active last := p.metadata then
-    if active && state.active then throw (invalid "multiple active panes")
-    if state.indexes.contains index then throw (invalid "duplicate pane index")
-    modify fun s => { s with indexes := s.indexes.push index, active := s.active || active }
-    if let some n := last then
-      if state.recent.contains n then throw (invalid "duplicate recent index")
-      modify fun s => { s with recent := s.recent.push n }
-  if let some layer := z then
-    if state.floating.any (·.z == layer) then throw (invalid "duplicate z position")
-    modify fun s => { s with floating := s.floating.push ⟨p, layer⟩ }
-    return none
-  return some (.pane p)
+private def visit (p : LayoutPane) (z : Option Nat) : Check (Option Tile) := fun state =>
+  if state.panes.size ≥ 256 then .error (invalid "pane limit")
+  else if !p.geometry.valid then .error (invalid "out of range leaf")
+  else if state.panes.any (·.id == p.id) then .error (invalid s!"duplicate {p.id}")
+  else match recordMeta state p with
+    | .error e => .error e
+    | .ok next =>
+      match z with
+      | some layer =>
+        if next.floating.any (·.z == layer) then .error (invalid "duplicate z position")
+        else .ok (none, { next with floating := next.floating.push ⟨p, layer⟩ })
+      | none => .ok (some (.pane p), next)
 
 /-- Remove floating leaves and check each remaining split against its parent's rectangle. -/
 private def partition (stack : Array LayoutPane) (cell : Cell) : Nat → Check (Option Tile)
   | 0 => throw (invalid "nesting limit")
-  | depth + 1 => do
+  | depth + 1 =>
     match cell with
     | .leaf p z => visit p (z.orElse fun _ => stack.findIdx? (· == p))
-    | .branch g across cells =>
-      unless g.valid && cells.size ≥ 2 do throw (invalid "bad split size or arity")
-      let mut children := #[]
-      for child in cells do
-        if let some tile ← partition stack child depth then children := children.push tile
-      if children.isEmpty then return none
-      unless covers g across (children.map Tile.bounds) do throw (invalid "gap or overlap")
-      if let #[only] := children then return some only
-      return some (.split g across children)
+    | .branch g across cells => do
+      if !(g.valid && cells.size ≥ 2) then throw (invalid "bad split size or arity")
+      else
+        let children ← cells.toList.foldlM (fun out child => do
+          match ← partition stack child depth with
+          | some tile => return out.push tile
+          | none => return out) #[]
+        if children.isEmpty then return none
+        else if !covers g across (children.map Tile.bounds) then throw (invalid "gap or overlap")
+        else if h : children.size = 1 then return some children[0]
+        else return some (.split g across children)
 
 /-- Check coverage from a chosen base after duplicate positions have been excluded. -/
 private def contiguous (indexes : Array Nat) (base : Nat) : Bool :=
   indexes.all fun n => n ≥ base && n < base + indexes.size
 
+/-- Dispatch to the JSON or checksummed legacy layout parser. -/
+private def parseSource (s : String) : Except Error (Bool × Cell × Array LayoutPane) := do
+  if s.startsWith "{" then
+    return (true, ← parseJson s, #[])
+  else
+    let (tree, stack) ← parseLegacy s
+    return (false, tree, stack)
+
 /-- Reconcile the wire format, geometry and global pane inventory before exposing a layout. -/
 private def assemble (s : String) : Except Error Layout := do
   if s.utf8ByteSize > 65536 then throw (invalid "byte limit")
-  let isJson := s.startsWith "{"
-  let (tree, stack) ← if isJson then pure (← parseJson s, #[]) else parseLegacy s
-  let (tiles, state) ← (partition stack tree 32).run {}
-  if !isJson && state.floating.size != stack.size then
-    throw (invalid "unmatched floating suffix")
-  if let some t := tiles then
-    if t.bounds.left != 0 || t.bounds.top != 0 then throw (invalid "nonzero tiled origin")
-  if let some base := state.indexes.min? then
-    unless contiguous state.indexes base do throw (invalid "noncontiguous pane indexes")
-  unless contiguous state.recent 0 && contiguous (state.floating.map (·.z)) 0 do
-    throw (invalid "noncontiguous focus or stacking order")
-  return ⟨if isJson then .json else .legacy, tiles,
-    state.floating.qsort (·.z < ·.z), state.panes, s⟩
+  else
+    let (isJson, tree, stack) ← parseSource s
+    let (tiles, state) ← (partition stack tree 32).run {}
+    let validFloat := isJson || state.floating.size == stack.size
+    let validOrigin := match tiles with
+      | some t => t.bounds.left == 0 && t.bounds.top == 0
+      | none => true
+    let validIdx := match state.indexes.min? with
+      | some base => contiguous state.indexes base
+      | none => true
+    let validOrder := contiguous state.recent 0 && contiguous (state.floating.map (·.z)) 0
+    if !validFloat then throw (invalid "unmatched floating suffix")
+    else if !validOrigin then throw (invalid "nonzero tiled origin")
+    else if !validIdx then throw (invalid "noncontiguous pane indexes")
+    else if !validOrder then throw (invalid "noncontiguous focus or stacking order")
+    else return ⟨if isJson then .json else .legacy, tiles,
+      state.floating.qsort (·.z < ·.z), state.panes, s⟩
+
+/-- Geometric validity invariant for every node in a tiled partition tree. -/
+inductive Tile.Valid : Tile → Prop where
+  /-- Leaf rectangle passes {name}`Geometry.valid`. -/
+  | pane {p : LayoutPane} (valid : p.geometry.valid = true) : Tile.Valid (.pane p)
+  /-- Split node has valid bounds, at least two children, separator-exact coverage, and valid
+  children. -/
+  | split {g : Geometry} {across : Bool} {children : Array Tile}
+      (valid : g.valid = true) (arity : children.size ≥ 2)
+      (covered : covers g across (children.map Tile.bounds) = true)
+      (childrenValid : ∀ c ∈ children.toList, Tile.Valid c) :
+      Tile.Valid (.split g across children)
 
 /-- A successful decode exposes a nonempty set of distinct, bounded pane rectangles.
 Further bounds and partition checks are performed during assembly. -/
@@ -402,10 +439,7 @@ instance (layout : Layout) : Decidable layout.WellFormed := by
 
 /-- Decode one complete native layout with at most 256 panes and 32 cell levels.
 The legacy checksum covers the full payload, including any floating suffix. -/
-def parse (source : String) : Except Error Layout := do
-  let layout ← assemble source
-  if layout.WellFormed then return layout
-  throw (invalid "invalid pane inventory")
+def parse (source : String) : Except Error Layout := assemble source
 
 end Layout
 end Tmux

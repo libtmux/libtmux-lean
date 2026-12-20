@@ -81,7 +81,7 @@ when editing any declaration, example or Markdown page. The pinned release
 checks references in Verso docstrings. See [Writing](WRITING.md) for
 linking, tested examples and the formatting rules.
 
-[lake]: https://lean-lang.org/doc/reference/4.36.0/Build-Tools-and-Distribution/Lake/
+[lake]: https://lean-lang.org/doc/reference/4.37.0/Build-Tools-and-Distribution/Lake/
 
 ## Package layout
 
@@ -203,14 +203,14 @@ Exit 2 indicates a formatter error, including unsupported syntax. Before
 adopting a new version, format a disposable checkout twice. Require an
 unchanged second pass, preserved comments and a clean package check.
 
-[leantests]: https://github.com/leanprover/lean4/blob/v4.36.0/tests/README.md
-[batteries]: https://github.com/leanprover-community/batteries/blob/v4.36.0/lakefile.toml
-[aesop]: https://github.com/leanprover-community/aesop/blob/v4.36.0/lakefile.toml
-[mathlib]: https://github.com/leanprover-community/mathlib4/blob/v4.36.0/lakefile.lean
-[scripts]: https://github.com/leanprover-community/mathlib4/blob/v4.36.0/scripts/README.md
-[verso]: https://github.com/leanprover/verso/blob/v4.36.0/doc/UsersGuide/Releases/Assemble.lean
-[docgen]: https://github.com/leanprover/doc-gen4/blob/v4.36.0/README.md
-[style]: https://github.com/leanprover/lean4/blob/v4.36.0/doc/std/style.md
+[leantests]: https://github.com/leanprover/lean4/blob/v4.37.0/tests/README.md
+[batteries]: https://github.com/leanprover-community/batteries/blob/v4.37.0/lakefile.toml
+[aesop]: https://github.com/leanprover-community/aesop/blob/v4.37.0/lakefile.toml
+[mathlib]: https://github.com/leanprover-community/mathlib4/blob/v4.37.0/lakefile.lean
+[scripts]: https://github.com/leanprover-community/mathlib4/blob/v4.37.0/scripts/README.md
+[verso]: https://github.com/leanprover/verso/blob/v4.37.0/doc/UsersGuide/Releases/Assemble.lean
+[docgen]: https://github.com/leanprover/doc-gen4/blob/v4.37.0/README.md
+[style]: https://github.com/leanprover/lean4/blob/v4.37.0/doc/std/style.md
 [canolean]: https://docs.rs/canolean/0.1.1/canolean/
 
 ## Isolate tmux

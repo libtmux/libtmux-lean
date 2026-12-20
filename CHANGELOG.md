@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Fixed
+
+- Replace libuv timer and `Selectable.one` wakeup gates in
+  `Tmux/Process.lean` with a monotonic-epoch `Gate` and bounded `IO.sleep`,
+  eliminating the intermittent exit-139 SIGSEGV race on Lean 4.37.0. (#53)
+- Make `Connection.hasSession` exact by reading `list-sessions` instead of
+  `has-session -t`, preventing prefix, `$` session ID, client name/TTY, and
+  target-delimiter false positives. (#53)
+- Report `10` in `Query.explain.maximumLaunches` to match fallback and retry
+  execution. (#53)
+- Unwrap `mise` shims in `scripts/Supervisor.lean` when `LIBTMUX_TEST_TMUX` is
+  unset. (#53)
+
+### Changed
+
+- Sync documentation, comments, and scripts to Lean `4.37.0` and add a
+  toolchain-version drift check in `scripts/Documentation.lean`. (#53)
+- Add `--readme --rev` to `scripts/Consumer.lean` for PR CI and add a
+  `macos-latest` live job to [CI](.github/workflows/ci.yml). (#53)
+
 ## 0.1.1 - 2026-12-16
 
 ### What's changed

@@ -222,5 +222,5 @@ entry point. Keep helper programs out of the library's import graph.
 [org]: https://github.com/libtmux/.github/blob/main/WRITING.md
 [commits]: https://github.com/libtmux/.github/blob/main/WRITING.md#commits-and-pull-requests
 [policy]: https://github.com/libtmux/.github/blob/main/AI_POLICY.md
-[style]: https://github.com/leanprover/lean4/blob/v4.36.0/doc/std/style.md
-[docstrings]: https://github.com/leanprover/lean4/blob/v4.36.0/src/Lean/DocString/Syntax.lean
+[style]: https://github.com/leanprover/lean4/blob/v4.37.0/doc/std/style.md
+[docstrings]: https://github.com/leanprover/lean4/blob/v4.37.0/src/Lean/DocString/Syntax.lean

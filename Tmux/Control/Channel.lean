@@ -121,21 +121,29 @@ structure Shared where
   /-- Unbounded FIFO feeding the single persistent stdin writer task; closed on teardown. -/
   writeQueue : Std.CloseableChannel (ByteArray × IO.Promise (Except IO.Error Unit))
 
+/-- Byte cost of a typed notification payload for queue accounting. -/
+private def notificationCost : Notification → Nat
+  | .sessionChanged _ name | .sessionRenamed name | .windowRenamed _ name => name.utf8ByteSize
+  | .layoutChange _ layout visible flags =>
+    layout.utf8ByteSize + visible.utf8ByteSize + flags.utf8ByteSize
+  | .clientSessionChanged client _ name => client.utf8ByteSize + name.utf8ByteSize
+  | .subscriptionChanged name value => name.utf8ByteSize + value.size
+  | .unknown raw => raw.size
+  | .sessionsChanged | .windowAdd _ | .windowClose _
+  | .unlinkedWindowAdd _ | .unlinkedWindowClose _ | .windowPaneChanged .. => 0
+
 /-- Includes the content of unknown notifications and server-generated command replies. -/
 private def cost : Event → Nat
-  | .notification data | .exit data => data.size
+  | .notification n => notificationCost n
+  | .exit data => data.size
   | .output data => data.bytes.size
   | .generated b => b.body.size
   | .paused _ | .continued _ => 0
 
 /-- Rejects a silent change in output coverage after the attached session disappears. -/
 private def verifySession (session : SessionId) (event : Event) : Except Error Unit := do
-  let .notification raw := event | return
-  let marker := "%session-changed ".toUTF8
-  if raw.extract 0 marker.size == marker then
-    let id := raw.extract marker.size raw.size
-    let token := id.extract 0 (id.data.idxOf 32)
-    unless token == session.render.toUTF8 do throw (.stale session.render)
+  let .notification (.sessionChanged changed _) := event | return
+  unless changed == session do throw (.stale session.render)
 
 /-- Applies exactly one delivery contract. Queue overflow is terminal and visible. -/
 private def deliver (c : Shared) (s : State) (event : Event) : Except Error State := do

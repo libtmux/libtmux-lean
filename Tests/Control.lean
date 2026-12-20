@@ -41,11 +41,12 @@ private def boundaries (c : Connection) : Scenario Unit := do
   let session ← firstSession c
   if !c.supports .control then
     for mode in [Control.Delivery.events, .snapshots, .bytes] do
-      refused c (c.withControl session { delivery := mode } fun _ => pure ()) "control-mode"
+      refused c (c.withControl session { delivery := mode } fun _ => pure ()) (.capability .control)
     noClients c
     return
   if !c.supports .jsonLayout then
-    refused c (c.withControl session { newLayouts := true } fun _ => pure ()) "layout-json"
+    refused c (c.withControl session { newLayouts := true } fun _ => pure ())
+      (.capability .jsonLayout)
   let invalid ← c.withControlReport session { maxEvents := 0 } fun _ => pure ()
   verify ((invalid.body matches .error (.invalid _)) && invalid.exitCode.isNone)
     "invalid queue limit reached attach"
@@ -226,10 +227,15 @@ private def parityAndSnapshot (c : Connection) : Scenario Unit := do
     verify (titles.value.size ≥ 2) "control project parity"
     let titleCmd ← TmuxIO.ofExcept (Command.setPaneTitle p3.value.id "ctrl-cmd")
     let _ ← client.run titleCmd
-    let _ ← client.setOption (.pane p3.value) "@ctrl_opt" "ok"
-    verify ((← client.getOption (.pane p3.value) "@ctrl_opt").value == some "ok")
+    let ctrlOpt : OptionKey String := .user "ctrl_opt"
+    let _ ← client.setOption (.pane p3.value) ctrlOpt "ok"
+    verify ((← client.getOption (.pane p3.value) ctrlOpt).value == some "ok")
       "control getOption parity"
-    let _ ← client.unsetOption (.pane p3.value) "@ctrl_opt"
+    let _ ← client.unsetOption (.pane p3.value) ctrlOpt
+    let _ ← client.setOption (.pane p3.value) .mouse true
+    verify ((← client.getOption (.pane p3.value) .mouse).value == some true)
+      "control typed bool option parity"
+    let _ ← client.unsetOption (.pane p3.value) .mouse
     let _ ← client.setBuffer "ctrlbuf" "hello"
     let _ ← client.pasteBuffer p3.value "ctrlbuf"
     let _ ← client.waitForText p3.value "hello"
@@ -267,7 +273,7 @@ public def control : Suite Unit := scenario fun c => do
     else
       let p ← initialPane c
       attached c (← firstSession c) {} fun client => do
-        refused c (client.setOutput p .off) "control-pane-off"
+        refused c (client.setOutput p .off) (.capability .controlPaneOff)
     negotiated c
     parityAndSnapshot c
     controlStreams c (← firstSession c)

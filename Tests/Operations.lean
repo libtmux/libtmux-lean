@@ -34,7 +34,7 @@ private def input (c : Connection) : Scenario Unit := do
     let trimmed ← c.captureBytes p { keepSpaces := true, trimUnused := true }
     verify (trimmed.size < padded.size) s!"trimmed grid {trimmed.size}/{padded.size}"
   else
-    refused c (c.captureBytes right { trimUnused := true }) "capture-trim-blank-cells"
+    refused c (c.captureBytes right { trimUnused := true }) (.capability .trimCapture)
   if c.supports .lineFlags then
     let flags ← c.captureText right { lineFlags := true }
     verify (flags.startsWith "- -status;") s!"missing row flags {repr (flags.take 18).toString}"
@@ -43,18 +43,18 @@ private def input (c : Connection) : Scenario Unit := do
     let paths ← c.processFields .path
     verify (paths.size == 2 && paths.all (fun (_, v) => v.startsWith "/")) "q/a process paths"
   else
-    refused c (c.captureText right { lineFlags := true }) "capture-line-flags"
-    refused c (c.listKeys "prefix") "list-keys-format"
-    refused c (c.processFields .command) "q/a"
+    refused c (c.captureText right { lineFlags := true }) (.capability .lineFlags)
+    refused c (c.listKeys "prefix") (.capability .keyFormat)
+    refused c (c.processFields .command) (.native .argumentEscapingFormat)
   let v := c.daemon.version
   if v.atLeast (.stable 4) && !v.atLeast (.stable 6) then
-    refused c (c.processField right .path) "byte-preserving process field"
+    refused c (c.processField right .path) (.native .bytePreservingProcessField)
   else
     verify ((← c.processField right .path).startsWith "/") "process path witness"
   if v.atLeast (.stable 5) then
     verify ((← c.runJob "printf 'hi'") == "hi\n".toUTF8) "job output"
   else
-    refused c (c.runJob "printf 'hi'") "run-shell-output-in-copy-mode"
+    refused c (c.runJob "printf 'hi'") (.defect .jobOutput)
 
 /-- Make hooks print the only match and require polling to reject untrustworthy observations. -/
 private def untargeted (c : Connection) : Scenario Unit := do

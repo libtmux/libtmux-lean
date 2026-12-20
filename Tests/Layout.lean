@@ -53,8 +53,8 @@ private def restore (c : Connection) : Scenario Unit := do
   let json := c.supports .jsonLayout
   verify ((first.encoding == .json) == json && first.panes.size == 1) "layout version"
   if !json then
-    refused c (c.applyLayoutSource w single) "layout-json"
-    refused c (c.raw #["selectl", "-t@0", single]) "layout-json"
+    refused c (c.applyLayoutSource w single) (.capability .jsonLayout)
+    refused c (c.raw #["selectl", "-t@0", single]) (.capability .jsonLayout)
   if c.supports .rejectMissingChecksum then
     let before ← c.clientCount
     verify ((← (c.applyLayoutSource w "80x24,0,0,0").toBaseIO) matches .error (.invalid _))
@@ -62,8 +62,8 @@ private def restore (c : Connection) : Scenario Unit := do
     verify ((← c.clientCount) == before) "sent malformed legacy layout"
   else
     for text in ["80x24,0,0,0", "80x8,0,0,0", "missing-checksum"] do
-      refused c (c.applyLayoutSource w text) "layout-without-checksum"
-    refused c (c.raw #["selectl", "-t@0", "80x24,0,0,0"]) "layout-without-checksum"
+      refused c (c.applyLayoutSource w text) (.capability .rejectMissingChecksum)
+    refused c (c.raw #["selectl", "-t@0", "80x24,0,0,0"]) (.capability .rejectMissingChecksum)
   let launches ← c.clientCount
   verify ((← (c.applyLayoutSource w "b25d,80x25,0,0,0").toBaseIO) matches .error (.invalid _))
     "bad checksum accepted"
@@ -95,13 +95,13 @@ private def floating (c : Connection) : Scenario Unit := do
   let p ← c.paneRef s ⟨0⟩
   let modalWidth := Prod.mk <$> Format.paneWidth <*> Format.paneModal
   if !c.daemon.version.atLeast (.stable 8) then
-    refused c (c.project Format.paneModal) "modal panes"
-    refused c (c.project modalWidth) "modal panes"
-    refused c (c.project (Prod.snd <$> Format.paneModal)) "modal panes"
+    refused c (c.project Format.paneModal) (.native .modalPanes)
+    refused c (c.project modalWidth) (.native .modalPanes)
+    refused c (c.project (Prod.snd <$> Format.paneModal)) (.native .modalPanes)
   if !c.daemon.version.atLeast (.stable 7) then
-    refused c (c.newFloatingPane p cat) "floating panes"
-    refused c (c.raw #["newp", "-dt%0"]) "floating panes"
-    refused c (c.isModal p) "modal panes"
+    refused c (c.newFloatingPane p cat) (.native .floatingPanes)
+    refused c (c.raw #["newp", "-dt%0"]) (.native .floatingPanes)
+    refused c (c.isModal p) (.native .modalPanes)
     return
   let f ← c.newFloatingPane p cat
   let layout ← c.windowLayout w
@@ -127,10 +127,10 @@ private def floating (c : Connection) : Scenario Unit := do
       "composed modal field"
     verify (observed.any (fun (_, id, enabled) => id == f.id && !enabled)) "non-modal field"
   else
-    refused c (c.newFloatingPane p cat true) "modal panes"
-    refused c (c.isModal f) "modal panes"
-    refused c (c.raw #["newp", "-Ot%0"]) "modal panes"
-    refused c (c.applyLayout w layout) "restore legacy floating layout"
+    refused c (c.newFloatingPane p cat true) (.native .modalPanes)
+    refused c (c.isModal f) (.native .modalPanes)
+    refused c (c.raw #["newp", "-Ot%0"]) (.native .modalPanes)
+    refused c (c.applyLayout w layout) (.native .restoreLegacyFloatingLayout)
 
 /-- Restore checked layouts and observe independent floating and modal state. -/
 public def layouts : Suite Unit := do

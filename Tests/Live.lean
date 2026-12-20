@@ -111,7 +111,7 @@ private def inspect (c : Connection) (expected : String) : TmuxIO (Connection ×
   let envs ← c.showEnvironment
   expect (envs.contains ("W2_ENV", some "val=1")) "showEnvironment missing W2_ENV"
   c.unsetEnvironment "W2_ENV"
-  c.setTypedOption (.session (← c.oneSessionRef s.sessions)) (.user "w2tag") "hello"
+  c.setOption (.session (← c.oneSessionRef s.sessions)) (.user "w2tag") "hello"
   let tagSchema := Prod.mk <$> Format.panePid <*> Format.stringField (.ofString "@w2tag")
   let projected ← c.project tagSchema
   expect (projected.size == 1 && projected[0]?.any (fun (pid, v) => pid > 0 && v == "hello"))

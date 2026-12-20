@@ -1,9 +1,153 @@
 module
 
+public import Tmux.Support.Versions
+
 /-! Error values shared by offline decoders and live operations. -/
 
 public section
 namespace Tmux
+
+/-- Optional features with a tested stable release boundary. -/
+inductive Capability where
+  /-- A persistent session attachment with guarded replies. -/
+  | control
+  /-- Stop and restart the delivery of pane output to this client. -/
+  | controlPaneOff
+  /-- Exact named buffer deletion. -/
+  | deleteNamed
+  /-- Exact named buffer rename. -/
+  | renameBuffer
+  /-- Safe native rejection of a layout without a checksum. -/
+  | rejectMissingChecksum
+  /-- Apply a version 2 JSON layout. -/
+  | jsonLayout
+  /-- Mirrored main layouts. -/
+  | mirroredLayout
+  /-- Omit unused cells in a capture. -/
+  | trimCapture
+  /-- Include line flags in a capture. -/
+  | lineFlags
+  /-- Format rows of key bindings. -/
+  | keyFormat
+  /-- Set a border style on a single pane. -/
+  | paneBorder
+deriving Repr, DecidableEq
+
+/-- Exact release exceptions for native command behavior. -/
+inductive Defect where
+  /-- Job output goes to a pane. -/
+  | jobOutput
+  /-- Break loses the requested name or fails. -/
+  | breakName
+  /-- The old percent flag reads a different argument. -/
+  | splitPercent
+  /-- Names with separators are rejected. -/
+  | separators
+deriving Repr, DecidableEq
+
+/-- Native command flags or encodings guarded outside the compatibility matrix list. -/
+inductive NativeFeature where
+  /-- Modal panes and their FORMAT flag (3.8+). -/
+  | modalPanes
+  /-- Literal pane titles without backslash escaping or empty-title bug. -/
+  | literalTitle
+  /-- Literal buffer names without backslash escaping on 3.7+. -/
+  | literalBufferName
+  /-- Floating panes ({lit}`new-pane`, 3.7+). -/
+  | floatingPanes
+  /-- {lit}`new-window -E` (3.8+). -/
+  | newWindowEmpty
+  /-- {lit}`clear-history -H` (3.4+). -/
+  | clearHistoryHyperlink
+  /-- {lit}`copy-mode -d` (3.5+). -/
+  | copyModeDiscard
+  /-- {lit}`copy-mode -S` (3.6+). -/
+  | copyModeScroll
+  /-- {lit}`copy-mode -k` (3.8+). -/
+  | copyModeKey
+  /-- {lit}`respawn-pane -E` (3.8+). -/
+  | respawnPaneEmpty
+  /-- {lit}`respawn-window -E` (3.8+). -/
+  | respawnWindowEmpty
+  /-- {lit}`display-popup -k, -N` (3.6+). -/
+  | displayPopupFlags
+  /-- {lit}`wait-for` options {lit}`-E, -F, -l, -v, -w` (3.8+). -/
+  | waitForOptions
+  /-- {lit}`switch-client -O` (3.7+). -/
+  | switchClientOverlay
+  /-- {lit}`send-keys -c, -K` (3.4+). -/
+  | sendKeysFlags
+  /-- Byte-preserving process field printer (refused on 3.4-3.5). -/
+  | bytePreservingProcessField
+  /-- {lit}`q/a:` argument escaping format modifier (3.7+). -/
+  | argumentEscapingFormat
+  /-- Restoring a legacy floating layout. -/
+  | restoreLegacyFloatingLayout
+  /-- Restoring a layout over legacy floating panes. -/
+  | restoreOverLegacyFloatingPanes
+deriving Repr, DecidableEq
+
+/-- Structured identifier for an unsupported capability, avoided defect or native flag. -/
+inductive UnsupportedFeature where
+  /-- Versioned capability from the compatibility matrix. -/
+  | capability (cap : Capability)
+  /-- Known tmux defect avoided on exact releases. -/
+  | defect (defect : Defect)
+  /-- Native flag or feature guard. -/
+  | native (feature : NativeFeature)
+deriving Repr, DecidableEq
+
+/-- Shared capability identifier matching {lit}`capabilities.json`. -/
+def Capability.id : Capability → String
+  | .control => "control-mode"
+  | .controlPaneOff => "control-pane-off"
+  | .deleteNamed => "buffer-delete-named"
+  | .renameBuffer => "buffer-rename"
+  | .rejectMissingChecksum => "layout-without-checksum"
+  | .jsonLayout => "layout-json"
+  | .mirroredLayout => "layout-mirrored-main"
+  | .trimCapture => "capture-trim-blank-cells"
+  | .lineFlags => "capture-line-flags"
+  | .keyFormat => "list-keys-format"
+  | .paneBorder => "pane-border-style-per-pane"
+
+/-- Shared workaround identifier matching {lit}`capabilities.json`. -/
+def Defect.id : Defect → String
+  | .jobOutput => "run-shell-output-in-copy-mode"
+  | .breakName => "break-pane-misnames-windows"
+  | .splitPercent => "split-window-percent-size"
+  | .separators => "name-separators-rejected"
+
+/-- Human-readable label for a guarded native flag or encoding. -/
+def NativeFeature.id : NativeFeature → String
+  | .modalPanes => "modal panes"
+  | .literalTitle => "literal title"
+  | .literalBufferName => "literal buffer name"
+  | .floatingPanes => "floating panes"
+  | .newWindowEmpty => "new-window -E"
+  | .clearHistoryHyperlink => "clear-history -H"
+  | .copyModeDiscard => "copy-mode -d"
+  | .copyModeScroll => "copy-mode -S"
+  | .copyModeKey => "copy-mode -k"
+  | .respawnPaneEmpty => "respawn-pane -E"
+  | .respawnWindowEmpty => "respawn-window -E"
+  | .displayPopupFlags => "display-popup -k/-N"
+  | .waitForOptions => "wait-for options"
+  | .switchClientOverlay => "switch-client -O"
+  | .sendKeysFlags => "send-keys -c/-K"
+  | .bytePreservingProcessField => "byte-preserving process field"
+  | .argumentEscapingFormat => "q/a"
+  | .restoreLegacyFloatingLayout => "restore legacy floating layout"
+  | .restoreOverLegacyFloatingPanes => "restore over legacy floating panes"
+
+/-- Stable identifier matching {lit}`capabilities.json` or the native feature label. -/
+def UnsupportedFeature.id : UnsupportedFeature → String
+  | .capability c => c.id
+  | .defect d => d.id
+  | .native n => n.id
+
+/-- Format an unsupported feature using its stable identifier. -/
+instance : ToString UnsupportedFeature := ⟨UnsupportedFeature.id⟩
 
 /-- A selection that cannot supply exactly one row. -/
 inductive CardinalityError where
@@ -73,7 +217,7 @@ inductive Error where
   /-- The observed daemon or proposed starter is too old or a prerelease. -/
   | unsupportedVersion (version : String)
   /-- This operation is unavailable on the qualified daemon. -/
-  | unsupported (feature version : String)
+  | unsupported (feature : UnsupportedFeature) (version : Version)
   /-- A schema or protocol constraint failed. -/
   | decode (cause : DecodeError)
   /-- No server socket was present at the requested path. -/

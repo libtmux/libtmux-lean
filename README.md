@@ -236,7 +236,7 @@ compile against this revision:
 [[require]]
 name = "libtmux"
 git = "https://github.com/libtmux/libtmux-lean.git"
-rev = "661af52f6c462f5981d16f123f6f24250f86f608"
+rev = "45ecd3e4158ad1b85f1ddbb9e79e27fdf4f4b03f"
 ```
 
 ### Run an example

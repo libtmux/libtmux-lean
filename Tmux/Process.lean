@@ -2,7 +2,6 @@ module
 
 public import Tmux.Error
 public import Std.Sync.CancellationToken
-import Std.Async.Timer
 
 /-! Cancellable client requests with concurrent binary pipe readers. -/
 
@@ -38,94 +37,60 @@ structure RequestOptions where
 
 namespace Internal
 
-/-- Expose the underlying selector so internal waits wake immediately on cancellation. -/
-def CancelToken.selector (token : CancelToken) : Std.Async.Selector Unit :=
-  token.inner.selector
-
-/-- Level-triggered broadcast gate waking async waiters without polling. -/
+/-- Lightweight monotonic-epoch wakeup gate without libuv timers or {lit}`Selectable.one`. -/
 structure Gate where
-  /-- Pending selector waiters notified on broadcast. -/
-  private waiters : Std.Mutex (Std.Queue (Std.Async.Waiter Unit))
+  /-- Incremented on each broadcast so waiters detect state changes without losing signals. -/
+  private epoch : IO.Ref Nat
 
 /-- Allocate an empty {name}`Gate`. -/
 def Gate.new : BaseIO Gate := do
-  return ⟨← Std.Mutex.new ∅⟩
+  return ⟨← IO.mkRef 0⟩
 
-/-- Wake every waiter currently registered on this gate. -/
-def Gate.broadcast (g : Gate) : BaseIO Unit := do
-  let queue ← g.waiters.atomically do
-    let q ← get
-    set (∅ : Std.Queue (Std.Async.Waiter Unit))
-    return q
-  for w in queue.toArray do
-    discard <| w.race (return ()) (fun promise => promise.resolve (.ok ()))
+/-- Advance the gate epoch so active waiters observe the wakeup on their next check. -/
+def Gate.broadcast (g : Gate) : BaseIO Unit :=
+  g.epoch.modify (· + 1)
 
-/-- Selector that wakes when {lit}`ready` holds or {name}`Gate.broadcast` fires. -/
-def Gate.selector (g : Gate) (ready : BaseIO Bool) : Std.Async.Selector Unit where
-  tryFn := do
-    if ← ready then return some () else return none
-  registerFn waiter := do
-    let enqueued ← g.waiters.atomically do
-      if ← waiter.checkFinished then return false
-      modify (·.enqueue waiter)
-      return true
-    if enqueued then
-      if ← ready then
-        discard <| waiter.race (return ()) (fun promise => promise.resolve (.ok ()))
-  unregisterFn := do
-    g.waiters.atomically do
-      let q ← get
-      set (← q.filterM fun w => return !(← w.checkFinished))
+/-- Sleep up to {lit}`ms` milliseconds (clamped to {lit}`untilMs`) without invoking libuv timers,
+waking promptly on {name}`CancelToken` or {name}`IO.checkCanceled`. -/
+def pause (untilMs ms : Nat) (cancel : Option CancelToken := none) : BaseIO Unit := do
+  let mut remaining := min ms (untilMs - (← IO.monoMsNow))
+  while remaining > 0 do
+    if ← IO.checkCanceled then return
+    if let some tok := cancel then
+      if ← tok.isCancelled then return
+    let step := if cancel.isSome then min remaining 2 else min remaining 10
+    IO.sleep step.toUInt32
+    let now ← IO.monoMsNow
+    if now ≥ untilMs then return
+    remaining := min (untilMs - now) (remaining - min remaining step)
 
-/-- Wait until {lit}`ready` holds, {name}`Gate.broadcast` fires, {lit}`cancel` triggers, or
-a bounded slice before {lit}`untilMs` elapses so {name}`IO.checkCanceled` is observed promptly. -/
+/-- Wait until {lit}`ready` holds, {name}`Gate.broadcast` fires, {lit}`cancel` triggers,
+{name}`IO.checkCanceled` becomes true, or {lit}`untilMs` elapses. Avoids libuv timer
+teardown races during process exit. -/
 def awaitGate (g : Gate) (ready : BaseIO Bool) (untilMs : Nat)
     (cancel : Option CancelToken := none) : BaseIO Unit := do
+  let startEpoch ← g.epoch.get
   if ← ready then return
-  let now ← IO.monoMsNow
-  if now ≥ untilMs then return
-  let sliceMs := min (untilMs - now) 50
-  let action : Std.Async.Async Unit := do
-    let timer ← Std.Async.Selector.sleep (Std.Time.Millisecond.Offset.ofNat sliceMs)
-    let mut cases : Array (Std.Async.Selectable Unit) := #[
-      .case (g.selector ready) (fun () => pure ()),
-      .case timer (fun () => pure ())
-    ]
+  let mut step : Nat := 1
+  repeat
+    if (← g.epoch.get) != startEpoch then return
+    if ← ready then return
+    if ← IO.checkCanceled then return
     if let some tok := cancel then
-      cases := cases.push (.case (CancelToken.selector tok) (fun () => pure ()))
-    Std.Async.Selectable.one cases
-  match ← action.toIO.toBaseIO with
-  | .ok task => let _ := task.get
-  | .error _ => pure ()
+      if ← tok.isCancelled then return
+    let now ← IO.monoMsNow
+    if now ≥ untilMs then return
+    let slice := min step (untilMs - now)
+    IO.sleep slice.toUInt32
+    step := min (step * 2) 5
 
-/-- Wait up to {lit}`ms` milliseconds (clamped to {lit}`untilMs`) via an async timer, waking
-immediately on {name}`CancelToken` cancellation. -/
-def pause (untilMs ms : Nat) (cancel : Option CancelToken := none) : BaseIO Unit := do
-  let now ← IO.monoMsNow
-  if now ≥ untilMs then return
-  let waitMs := min ms (untilMs - now)
-  if waitMs == 0 then return
-  let action : Std.Async.Async Unit := do
-    let timer ← Std.Async.Selector.sleep (Std.Time.Millisecond.Offset.ofNat waitMs)
-    match cancel with
-    | some tok =>
-      Std.Async.Selectable.one #[
-        .case (CancelToken.selector tok) (fun () => pure ()),
-        .case timer (fun () => pure ())
-      ]
-    | none =>
-      Std.Async.Selectable.one #[.case timer (fun () => pure ())]
-  match ← action.toIO.toBaseIO with
-  | .ok task => let _ := task.get
-  | .error _ => pure ()
-
-/-- Non-polling mutual exclusion combining {name}`Std.BaseMutex` with {name}`Gate`. -/
+/-- Mutual exclusion combining {name}`Std.BaseMutex` with {name}`Gate`. -/
 structure AsyncLock where
   /-- Underlying non-blocking mutex acquired via {name}`Std.BaseMutex.tryLock`. -/
   private mutex : Std.BaseMutex
-  /-- Advisory held flag checked by {name}`Gate.selector` before sleeping. -/
+  /-- Advisory held flag checked before sleeping. -/
   private held : IO.Ref Bool
-  /-- Broadcast on unlock so waiting operations wake immediately. -/
+  /-- Broadcast on unlock so waiting operations observe release promptly. -/
   private gate : Gate
 
 /-- Allocate an unlocked {name}`AsyncLock`. -/

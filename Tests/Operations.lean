@@ -85,9 +85,18 @@ private def untargeted (c : Connection) : Scenario Unit := do
   let dead ← (c.waitForText second "DEAD").toBaseIO
   verify (dead matches .error (.stale _)) "retained dead pane satisfied wait"
 
+/-- Verify {name}`Connection.hasSession` requires an exact session name match. -/
+private def exactSession (c : Connection) : Scenario Unit := do
+  let _ ← c.createSession { name := "workbench", command := cat }
+  verify (← c.hasSession "workbench") "existing exact session"
+  verify (!(← c.hasSession "work")) "prefix matched a longer session name"
+  verify (!(← c.hasSession "workbench:0")) "colon target suffix matched session"
+  verify (!(← c.hasSession "workbench.0")) "dot target suffix matched session"
+
 /-- Live command tests including visible text and excluded output. -/
 public def operations : Suite Unit := do
   scenario input
   scenario untargeted
+  scenario exactSession
 
 end Tests

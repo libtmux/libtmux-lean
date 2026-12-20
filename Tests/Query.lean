@@ -93,7 +93,7 @@ private def roundTrips (s : Snapshot) : Suite Unit := do
   check ((q.evaluate s).one matches .ok { title := "dev", .. }) "independent fixture"
   let unicode ← must (Query.decode (document "[\"textEq\",\"title\",\"\\ud83d\\ude42\"]"))
   check ((← must unicode.encode).contains "🙂") "surrogate pair"
-  check (q.explain.launches == 1 && q.explain.maximumLaunches == 2 &&
+  check (q.explain.launches == 1 && q.explain.maximumLaunches == 10 &&
     q.explain.remoteSteps.isEmpty && q.explain.fields.contains "pane_title") "acquisition cost"
 
 /-- Check relation semantics, bounds, wire decoding and local interpretation. -/
@@ -170,6 +170,13 @@ private def fresh (c : Connection) : TmuxIO Nat := do
   unless after.first?.map (·.title) == some "from-query" &&
       rows.first?.map (·.title) == some row.title && row.title != "from-query" do
     throw (.invalid "fetch reused or changed a snapshot")
+  let _ ← c.raw #["set-hook", "-g", "after-display-message", "display-message -p hook-noise"]
+  let hookedStart ← c.clientCount
+  let _ ← request.fetch c
+  let hookedLaunches := (← c.clientCount) - hookedStart
+  let _ ← c.raw #["set-hook", "-u", "-g", "after-display-message"]
+  unless hookedLaunches == 5 && hookedLaunches ≤ request.explain.maximumLaunches do
+    throw (.invalid s!"hooked fetch used {hookedLaunches}, max {request.explain.maximumLaunches}")
   return after.size
 
 /-- Run one request twice around a mutation made through its first result. -/

@@ -100,7 +100,7 @@ def map (f : α → β) (cmd : Command α) : Command β :=
 
 /-- Require printable text in title context. Escape the separate FORMAT expansion. -/
 def title (s : String) : Except Error String :=
-  if s.toList.any (fun c => c.toNat < 32 || c.toNat == 127) then
+  if s.any (fun c => c.toNat < 32 || c.toNat == 127) then
     .error (.invalid "control character in a pane title")
   else .ok (Internal.literalFormat s)
 

@@ -52,7 +52,7 @@ def Gate.broadcast (g : Gate) : BaseIO Unit :=
   g.epoch.modify (· + 1)
 
 /-- Sleep up to {lit}`ms` milliseconds (clamped to {lit}`untilMs`) without invoking libuv timers,
-waking promptly on {name}`CancelToken` or {name}`IO.checkCanceled`. -/
+waking on {name}`CancelToken` or {name}`IO.checkCanceled` within the sleep slice. -/
 def pause (untilMs ms : Nat) (cancel : Option CancelToken := none) : BaseIO Unit := do
   let mut remaining := min ms (untilMs - (← IO.monoMsNow))
   while remaining > 0 do
@@ -91,7 +91,7 @@ structure AsyncLock where
   private mutex : Std.BaseMutex
   /-- Advisory held flag checked before sleeping. -/
   private held : IO.Ref Bool
-  /-- Broadcast on unlock so waiting operations observe release promptly. -/
+  /-- Broadcast on unlock so waiting operations observe release on their next check. -/
   private gate : Gate
 
 /-- Allocate an unlocked {name}`AsyncLock`. -/

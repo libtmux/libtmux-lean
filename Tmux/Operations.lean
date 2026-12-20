@@ -258,7 +258,7 @@ private def sizeFlags (width height : Option Cells) : TmuxIO (Array String) := d
 /-- Validate non-empty identifier free of NUL and control characters. -/
 private def checkToken (label value : String) : TmuxIO Unit := do
   if value.isEmpty || value.contains '\x00' ||
-      value.toList.any (fun ch => ch.isWhitespace || ch.toNat < 32 || ch.toNat == 127) then
+      value.any (fun ch => ch.isWhitespace || ch.toNat < 32 || ch.toNat == 127) then
     throw (.invalid s!"invalid {label}")
 
 /-- Resize one pane along a direction by a positive cell count. -/

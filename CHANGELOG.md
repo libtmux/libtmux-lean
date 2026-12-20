@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Fixed
+
+- Join any in-flight `stopGroup` task in `Control/Transport.lean` `shutdown`
+  before `collect` reaps the control child PID.
+
+### Changed
+
+- Switch `Protocol.Cursor` and `decodeUntil` to direct `ByteArray` indexing
+  without intermediate `List` allocation, replace `.toList.toArray` in `Json`
+  and `Layout`, and drop trivial `.toList` calls in `Command.lean`,
+  `Operations.lean`, and `Support/Native.lean`.
+- Prove `Layout.WellFormed` and `Tile.Valid` directly from `Layout.parse` and
+  remove the redundant runtime check.
+- Add `scripts/Benchmark.lean`, [docs/cheatsheet.md](docs/cheatsheet.md), and
+  runnable [Examples/Workspace.lean](Examples/Workspace.lean).
+- Refresh `README.md` for `v0.2.0` APIs and document the 1 to 5 ms bounded
+  sleep backoff on `Gate`.
+
 ### Changed
 
 - Collapse the four duplicated query predicate languages and proofs into

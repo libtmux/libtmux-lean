@@ -156,7 +156,7 @@ public def layoutSource (v : Version) (arg : String) : Except Error Layout := do
   v.qualify
   if arg.startsWith "{" then v.require .jsonLayout
   else
-    let hex := (arg.take 4).toString.toList.all fun c =>
+    let hex := (arg.take 4).toString.all fun c =>
       c.isDigit || ('a' ≤ c.toLower && c.toLower ≤ 'f')
     unless hex && (arg.drop 4).startsWith "," do v.require .rejectMissingChecksum
   Layout.parse arg
@@ -259,7 +259,7 @@ private def checkBasic (words : Array String) : Except Error String := do
   let some verb := words[0]? | throw (.invalid "empty command")
   if verb.isEmpty then throw (.invalid "empty command verb")
   if verb.startsWith "-" then throw (.invalid "command verb cannot start with '-'")
-  if verb.toList.any (fun c => c.toNat < 32 || c.toNat == 127) then
+  if verb.any (fun c => c.toNat < 32 || c.toNat == 127) then
     throw (.invalid "control character in command verb")
   if words.any (·.contains '\x00') then throw (.invalid "NUL in command argument")
   return verb

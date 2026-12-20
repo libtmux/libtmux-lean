@@ -47,7 +47,7 @@ def main : IO Unit := do
         "Tmux/Support.lean", "Tmux/Support/Native.lean", "Tmux/Support/Versions.lean",
         "scripts/Guards.lean"] do
       IO.FS.writeBinFile (root / file) (← IO.FS.readBinFile file)
-    disable (root / "Tmux/Support/Versions.lean") "def qualify " "end Version" "v"
+    disable (root / "Tmux/Support.lean") "def qualify " "end Version" "v"
     disable (root / "Tmux/Support.lean") "def avoid " "end Internal" "(v, defect)"
     disable (root / "Tmux/Support.lean") "def Version.require " "end Tmux" "(v, cap)"
     let _ ← runLake root #["--wfail", "build", "+Tmux.Support.Native"]

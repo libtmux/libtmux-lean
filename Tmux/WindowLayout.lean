@@ -50,7 +50,7 @@ def validateApplyDesired (version : Version) (desired : Layout) : Except Error U
   version.qualify
   if desired.encoding == .json then version.require .jsonLayout
   if desired.encoding == .legacy && !desired.floating.isEmpty then
-    throw (.unsupported "restore legacy floating layout" (toString version))
+    throw (.unsupported (.native .restoreLegacyFloatingLayout) version)
 
 /-- Verify the live window population and encoding match the desired layout before restoring. -/
 def validateApplyCurrent (version : Version) (window : WindowId)
@@ -58,7 +58,7 @@ def validateApplyCurrent (version : Version) (window : WindowId)
   if current.encoding != desired.encoding then
     throw (.invalid "expected the daemon's native layout encoding")
   if current.encoding == .legacy && !current.floating.isEmpty then
-    throw (.unsupported "restore over legacy floating panes" (toString version))
+    throw (.unsupported (.native .restoreOverLegacyFloatingPanes) version)
   unless identityOrder current == identityOrder desired do
     throw (.stale s!"pane assignment for {window}")
 

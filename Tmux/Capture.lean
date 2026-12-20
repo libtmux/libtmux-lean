@@ -182,7 +182,7 @@ def processField (c : Connection) (pane : PaneRef) (field : ProcessField)
   checkRef c pane
   let v := c.daemon.version
   if v.atLeast (.stable 4) && !v.atLeast (.stable 6) then
-    throw (.unsupported "byte-preserving process field" (toString v))
+    throw (.unsupported (.native .bytePreservingProcessField) v)
   let id := pane.id.render
   let format := "#{pane_id}\n#{" ++ fieldName field ++ "}"
   let items := hookChecks #["after-display-message"] id ++
@@ -198,7 +198,7 @@ def processFields (c : Connection) (field : ProcessField) (options : RequestOpti
     TmuxIO (Array (PaneId × String)) := do
   let b ← budget options
   let v := c.daemon.version
-  unless v.atLeast (.stable 7) do throw (.unsupported "q/a" (toString v))
+  unless v.atLeast (.stable 7) do throw (.unsupported (.native .argumentEscapingFormat) v)
   let format := "#{pane_id}\t#{q/a:" ++ fieldName field ++ "}"
   let bytes ← execute c b #[#["list-panes", "-a", "-F", format]] false
   let payload ← TmuxIO.ofExcept (printed bytes)

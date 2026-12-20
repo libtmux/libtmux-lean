@@ -178,7 +178,7 @@ private def requireFlags (v : Version) (verb : String) (p : Parts) (literal : Bo
     for (flag, value) in p.values do
       if flag == 'T' && ((v == .stable 7 && value.isEmpty) ||
           (v.atLeast (.stable 7) && value.contains '\\')) then
-        throw (.unsupported "literal title" (toString v))
+        throw (.unsupported (.native .literalTitle) v)
   | "delete-buffer" => if p.has 'b' then v.require .deleteNamed
   | "set-buffer" =>
     if p.has 'n' then v.require .renameBuffer
@@ -186,18 +186,18 @@ private def requireFlags (v : Version) (verb : String) (p : Parts) (literal : Bo
     let dest := if p.has 'n' then 'n' else 'b'
     if v.atLeast (.stable 7) &&
         p.values.any (fun (flag, value) => flag == dest && value.contains '\\') then
-      throw (.unsupported "literal buffer name" (toString v))
+      throw (.unsupported (.native .literalBufferName) v)
     -- tmux accepts zero bytes without creating a buffer or replacing the old contents.
     if p.operands == #[""] then throw (.invalid "empty buffer content")
   | "load-buffer" =>
     if v.atLeast (.stable 7) &&
         p.values.any (fun (flag, value) => flag == 'b' && value.contains '\\') then
-      throw (.unsupported "literal buffer name" (toString v))
+      throw (.unsupported (.native .literalBufferName) v)
   | "select-layout" =>
     let #[arg] := p.operands | throw (.invalid "one explicit layout required")
     layout v arg literal
   | "new-pane" =>
-    if !v.atLeast (.stable 7) then throw (.unsupported "floating panes" (toString v))
+    if !v.atLeast (.stable 7) then throw (.unsupported (.native .floatingPanes) v)
     if p.has 'O' then requireModal v
   | "capture-pane" =>
     if p.has 'T' then v.require .trimCapture
@@ -206,8 +206,10 @@ private def requireFlags (v : Version) (verb : String) (p : Parts) (literal : Bo
   | "set-option" | "show-options" =>
     if p.has 'p' then
       let some opt := p.operands[0]? | throw (.invalid "pane option name required")
-      if ["pane-border-style", "pane-active-border-style"].any (·.startsWith opt) then
-        v.require .paneBorder
+      let isPaneBorder :=
+        (opt.startsWith "pane-border-sty" && "pane-border-style".startsWith opt) ||
+        (opt.startsWith "pane-a" && "pane-active-border-style".startsWith opt)
+      if isPaneBorder then v.require .paneBorder
   | "break-pane" => avoid v .breakName
   | "split-window" => if p.has 'p' then avoid v .splitPercent
   | "new-session" =>
@@ -215,32 +217,40 @@ private def requireFlags (v : Version) (verb : String) (p : Parts) (literal : Bo
       if flag == 'n' || flag == 's' then name v arg
   | "new-window" =>
     if p.has 'E' && !v.atLeast (.stable 8) then
-      throw (.unsupported "new-window -E" (toString v))
+      throw (.unsupported (.native .newWindowEmpty) v)
     for (flag, arg) in p.values do
       if flag == 'n' || flag == 's' then name v arg
   | "rename-session" | "rename-window" =>
     for arg in p.operands do name v arg
   | "clear-history" =>
     if p.has 'H' && !v.atLeast (.stable 4) then
-      throw (.unsupported "clear-history -H" (toString v))
+      throw (.unsupported (.native .clearHistoryHyperlink) v)
   | "copy-mode" =>
-    if p.has 'd' && !v.atLeast (.stable 5) then throw (.unsupported "copy-mode -d" (toString v))
-    if p.has 'S' && !v.atLeast (.stable 6) then throw (.unsupported "copy-mode -S" (toString v))
-    if p.has 'k' && !v.atLeast (.stable 8) then throw (.unsupported "copy-mode -k" (toString v))
-  | "respawn-pane" | "respawn-window" =>
-    if p.has 'E' && !v.atLeast (.stable 8) then throw (.unsupported s!"{verb} -E" (toString v))
+    if p.has 'd' && !v.atLeast (.stable 5) then
+      throw (.unsupported (.native .copyModeDiscard) v)
+    if p.has 'S' && !v.atLeast (.stable 6) then
+      throw (.unsupported (.native .copyModeScroll) v)
+    if p.has 'k' && !v.atLeast (.stable 8) then
+      throw (.unsupported (.native .copyModeKey) v)
+  | "respawn-pane" =>
+    if p.has 'E' && !v.atLeast (.stable 8) then
+      throw (.unsupported (.native .respawnPaneEmpty) v)
+  | "respawn-window" =>
+    if p.has 'E' && !v.atLeast (.stable 8) then
+      throw (.unsupported (.native .respawnWindowEmpty) v)
   | "display-popup" =>
     if (p.has 'k' || p.has 'N') && !v.atLeast (.stable 6) then
-      throw (.unsupported "display-popup -k/-N" (toString v))
+      throw (.unsupported (.native .displayPopupFlags) v)
   | "wait-for" =>
     if (p.has 'E' || p.has 'F' || p.has 'l' || p.has 'v' || p.has 'w') &&
         !v.atLeast (.stable 8) then
-      throw (.unsupported "wait-for options" (toString v))
+      throw (.unsupported (.native .waitForOptions) v)
   | "switch-client" =>
-    if p.has 'O' && !v.atLeast (.stable 7) then throw (.unsupported "switch-client -O" (toString v))
+    if p.has 'O' && !v.atLeast (.stable 7) then
+      throw (.unsupported (.native .switchClientOverlay) v)
   | "send-keys" =>
     if (p.has 'c' || p.has 'K') && !v.atLeast (.stable 4) then
-      throw (.unsupported "send-keys -c/-K" (toString v))
+      throw (.unsupported (.native .sendKeysFlags) v)
   | _ => pure ()
 
 /-- Validate non-empty argv, a non-empty non-option verb without control characters,

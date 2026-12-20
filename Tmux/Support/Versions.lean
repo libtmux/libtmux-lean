@@ -1,7 +1,5 @@
 module
 
-public import Tmux.Error
-
 /-! Exact tmux release tokens. A client's version can differ from its daemon's. -/
 
 public section
@@ -72,11 +70,6 @@ def minimum : Version := ⟨3, 3, .stable (some 'a')⟩
 
 /-- Compare full versions including prerelease stage and patch. -/
 def atLeast (v threshold : Version) : Bool := compare v threshold != .lt
-
-/-- Refuse development snapshots, prereleases and pre-3.3a servers. -/
-def qualify (v : Version) : Except Error Unit := do
-  unless (v.release matches .stable _) && v.atLeast minimum do
-    throw (.unsupportedVersion (toString v))
 
 end Version
 end Tmux

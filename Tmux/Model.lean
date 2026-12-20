@@ -1,6 +1,6 @@
 module
 
-public import Tmux.Support.Versions
+public import Tmux.Error
 public import Std.Data.HashMap
 import Std.Data.HashSet.Basic
 

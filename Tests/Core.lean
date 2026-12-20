@@ -90,7 +90,7 @@ private def graph : Suite Unit := do
   let zero := s.panes.filter (fun _ => false)
   check (zero.one matches .error .empty) "empty one"
   check (zero.one? matches .ok none) "empty one?"
-  check (zero.isEmpty && zero.all (·.dead) && zero.none (·.active) && !zero.any (·.active))
+  check (zero.isEmpty && zero.all (·.dead) && zero.noneMatch (·.active) && !zero.any (·.active))
     "vacuous truth"
   let one := s.panes.filter (fun p => p.active && decide (p.width ≥ 100))
   check (one.one matches .ok { title := "dev", .. }) "singleton"
@@ -247,6 +247,10 @@ public def core : Suite Unit := do
     "invalid popup title rejected"
   check (Command.displayPopup none { client := some "" }).toOption.isNone
     "empty popup client rejected"
+  check ((Endpoint.parseTmuxEnv "/tmp/tmux-1000/default,123,0").map (·.path.toString) ==
+    some "/tmp/tmux-1000/default") "parseTmuxEnv valid"
+  check (Endpoint.parseTmuxEnv "" |>.isNone) "parseTmuxEnv empty"
+  check (Endpoint.parseTmuxEnv "relative/sock,1,0" |>.isNone) "parseTmuxEnv relative"
   let s ← must (Snapshot.ofListings fixture)
   let zero := s.panes.filter (fun _ => false)
   let singleton := s.panes.filter (fun p => p.active && decide (p.width ≥ 100))

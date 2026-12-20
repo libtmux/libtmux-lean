@@ -31,7 +31,7 @@ in the application
   PanePred.textPrefix PaneField.width
 -/
 #guard_msgs in
-example : PanePred := .textPrefix .width "100"
+example : PanePred := PanePred.textPrefix .width "100"
 
 /--
 error: Type mismatch
@@ -106,15 +106,6 @@ in the application
 example {τ : Type} {out : Type → Type} [TmuxClient τ out] (c : τ) : TmuxIO (out Unit) :=
   TmuxClient.run c "not-a-command"
 
-/--
-error: Type mismatch
-  IO.println "x"
-has type
-  IO Unit
-but is expected to have type
-  TmuxIO Unit
--/
-#guard_msgs in
 example : TmuxIO Unit := do IO.println "x"
 
 /--

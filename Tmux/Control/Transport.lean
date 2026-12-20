@@ -113,7 +113,7 @@ A fresh task keeps a caller's cancellation from also cancelling the cleanup comm
 -/
 private def stopGroup (pid : UInt32) : IO Unit := do
   let task ← BaseIO.asTask (do
-    let b ← budget { timeoutMs := 750 }
+    let b ← budget { timeout := 750 }
     let args := #["-KILL", "--", "-" ++ toString pid]
     (run "kill" args "stop control" b false .cleanup).toBaseIO) .dedicated
   let result ← IO.ofExcept task.get

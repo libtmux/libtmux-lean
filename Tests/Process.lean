@@ -27,7 +27,7 @@ public def process : Suite Unit := do
   rejects (pipe "yes x" { stdoutLimit := 32 })
     (fun | .overflow f => !f.uncertain && f.exitCode.isSome | _ => false) "bounded stdout"
   let start ← IO.monoMsNow
-  rejects (pipe "sleep 12 & exit 0" { timeoutMs := 200 })
+  rejects (pipe "sleep 12 & exit 0" { timeout := 200 })
     (fun | .deadline f => f.exitCode == some 0 | _ => false) "inherited pipe"
   check ((← IO.monoMsNow) - start < 3200) "pipe holder cleanup took too long"
   let early ← CancelToken.new

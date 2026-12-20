@@ -535,7 +535,7 @@ private abbrev DaemonIO : IO.Process.StdioConfig :=
 private def stop (p : IO.Process.Child DaemonIO) : IO (Array String) := do
   if let some _ ← p.tryWait then return #[]
   -- Retain the unreaped direct child, never signal a PID learned from the socket.
-  let b ← budget { timeoutMs := 1000 }
+  let b ← budget { timeout := 1000 }
   let _ ← (run "kill" #["-TERM", toString p.pid] "terminate" b false .cleanup).toBaseIO
   let finish := (← IO.monoMsNow) + 1500
   while (← IO.monoMsNow) < finish do
@@ -661,5 +661,43 @@ matter. For a server already running, use {name}`withConnection`.
 -/
 def withPrivateServer (opts : PrivateOptions) (f : Connection → TmuxIO α) : TmuxIO α := do
   TmuxIO.ofExcept (← withPrivateServerReport opts f).result
+
+/-- Parse a {lit}`TMUX` environment value ({lit}`<socket-path>,<pid>,<session>`) into an
+{name}`Endpoint`. Returns {lit}`none` for empty or relative paths. -/
+def Endpoint.parseTmuxEnv (value : String) : Option Endpoint :=
+  match value.splitOn "," with
+  | socket :: _ =>
+    if socket.startsWith "/" then some ⟨System.FilePath.mk socket⟩ else none
+  | [] => none
+
+/-- Read the enclosing tmux server endpoint from the {lit}`TMUX` environment variable,
+returning {lit}`none` when unset or invalid. -/
+def Endpoint.fromEnv? : IO (Option Endpoint) := do
+  match ← IO.getEnv "TMUX" with
+  | some value => return Endpoint.parseTmuxEnv value
+  | none => return none
+
+/-- Compute tmux's default Unix socket path using {lit}`TMUX_TMPDIR` or {lit}`/tmp`. -/
+def Endpoint.default? : IO (Option Endpoint) := do
+  let out ← IO.Process.output { cmd := "id", args := #["-u"] }
+  if out.exitCode != 0 then return none
+  let uid := out.stdout.trimAscii.toString
+  if uid.isEmpty then return none
+  let tmp := (← IO.getEnv "TMUX_TMPDIR").filter (!·.isEmpty) |>.getD "/tmp"
+  return some ⟨System.FilePath.mk tmp / s!"tmux-{uid}" / "default"⟩
+
+/-- Opt-in connection to the server named by {lit}`TMUX`. Throws {name}`Error.absent` when
+{lit}`TMUX` is unset or malformed. -/
+def withCurrentServer (executable := "tmux") (request : RequestOptions := {})
+    (pinPolicy : PinPolicy := .require) (f : Connection → TmuxIO α) : TmuxIO α := do
+  let some endpoint ← TmuxIO.ofIO Endpoint.fromEnv? | throw .absent
+  withConnection { endpoint, executable, request, pinPolicy } f
+
+/-- Opt-in connection to tmux's default socket for the current user. Throws {name}`Error.absent`
+when the default socket path cannot be determined or does not exist. -/
+def withDefaultServer (executable := "tmux") (request : RequestOptions := {})
+    (pinPolicy : PinPolicy := .require) (f : Connection → TmuxIO α) : TmuxIO α := do
+  let some endpoint ← TmuxIO.ofIO Endpoint.default? | throw .absent
+  withConnection { endpoint, executable, request, pinPolicy } f
 
 end Tmux

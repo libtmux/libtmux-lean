@@ -52,11 +52,34 @@ public def explain {α : Type} (query : Query α) : Explanation :=
     maximumLaunches := 10
     minimum := Version.minimum }
 
+/-- Explain the acquisition profile of {lit}`Connection.queryRows` without running it. -/
+public def explainRows {α : Type} (query : Query α) : Explanation :=
+  if query.needsRelations then explain query
+  else
+    let (scope, fields, order, step) := match query with
+      | .panes _ => ("single pane listing", Format.panes.fields,
+          "first occurrence of each physical pane", "deduplicate and evaluate pane predicate")
+      | .sessions _ => ("single session listing", Format.sessions.fields,
+          "session listing order", "evaluate session predicate")
+      | .windows _ => ("single window listing", Format.windows.fields,
+          "first occurrence of each physical window", "deduplicate and evaluate window predicate")
+      | .clients _ => ("single client listing", Format.clients.fields,
+          "attached client listing order", "evaluate client predicate")
+    { scope
+      fields := fields.toList.eraseDups.toArray
+      relations := #[]
+      order
+      localSteps := #[step]
+      remoteSteps := #[]
+      launches := 1
+      maximumLaunches := 1
+      minimum := Version.minimum }
+
 /-- Choose the stable wire spelling of a relation quantifier. -/
 private def quantifierName : Quantifier → String
-  | .some => "some"
-  | .every => "every"
-  | .none => "none"
+  | .any => "some"
+  | .all => "every"
+  | .noneMatch => "none"
 
 /-- Limit the UTF-8 size of a literal before quoting it in the request. -/
 private def literal (path text : String) : Except Error String := do
@@ -93,104 +116,70 @@ private def emitBin (op : String) (l r : String) : String :=
 private def emitNeg (inner : String) : String :=
   "[\"negate\"," ++ inner ++ "]"
 
-/-- Emit a closed pane predicate with bounded nesting and node budget. -/
-private def emitPane (path : String) (p : PanePred) : Nat → Visit String
+/-- Emit any closed {name}`Pred` with bounded nesting and shared node budget. -/
+private def emitPred {α : Type} (emitAtom : String → α → Except Error String)
+    (path : String) (p : Pred α) : Nat → Visit String
   | 0 => throw (.invalid s!"{path}: predicate too deep")
   | depth + 1 => do
     visit path
     match p with
-    | .textEq f t => return triple "textEq" f.token (← literal path t)
-    | .textPrefix f t => return triple "textPrefix" f.token (← literal path t)
-    | .textContains f t => return triple "textContains" f.token (← literal path t)
-    | .natAtLeast f n => return triple "natAtLeast" f.token (← uint32Lit path n)
-    | .natAtMost f n => return triple "natAtMost" f.token (← uint32Lit path n)
-    | .boolIs f v => return triple "boolIs" f.token (toString v)
-    | .windowId wid => return triple "windowId" "windowId" (← uint32Lit path wid.value)
-    | .sessions q t => return triple "sessions" (quantifierName q) (← literal path t)
-    | .links q v => return triple "links" (quantifierName q) (toString v)
-    | .clients q t => return triple "clients" (quantifierName q) (← literal path t)
+    | .atom a => emitAtom path a
     | .both a b => do
-      let l ← emitPane (path ++ "[1]") a depth
-      let r ← emitPane (path ++ "[2]") b depth
+      let l ← emitPred emitAtom (path ++ "[1]") a depth
+      let r ← emitPred emitAtom (path ++ "[2]") b depth
       return emitBin "both" l r
     | .either a b => do
-      let l ← emitPane (path ++ "[1]") a depth
-      let r ← emitPane (path ++ "[2]") b depth
+      let l ← emitPred emitAtom (path ++ "[1]") a depth
+      let r ← emitPred emitAtom (path ++ "[2]") b depth
       return emitBin "either" l r
-    | .negate a => return emitNeg (← emitPane (path ++ "[1]") a depth)
+    | .negate a => return emitNeg (← emitPred emitAtom (path ++ "[1]") a depth)
 
-/-- Emit a closed session predicate with bounded nesting and node budget. -/
-private def emitSession (path : String) (p : SessionPred) : Nat → Visit String
-  | 0 => throw (.invalid s!"{path}: predicate too deep")
-  | depth + 1 => do
-    visit path
-    match p with
-    | .nameEq t => return triple "nameEq" "name" (← literal path t)
-    | .namePrefix t => return triple "namePrefix" "name" (← literal path t)
-    | .nameContains t => return triple "nameContains" "name" (← literal path t)
-    | .links q v => return triple "links" (quantifierName q) (toString v)
-    | .clients q t => return triple "clients" (quantifierName q) (← literal path t)
-    | .both a b => do
-      let l ← emitSession (path ++ "[1]") a depth
-      let r ← emitSession (path ++ "[2]") b depth
-      return emitBin "both" l r
-    | .either a b => do
-      let l ← emitSession (path ++ "[1]") a depth
-      let r ← emitSession (path ++ "[2]") b depth
-      return emitBin "either" l r
-    | .negate a => return emitNeg (← emitSession (path ++ "[1]") a depth)
+/-- Emit one atomic pane predicate. -/
+private def emitPaneAtom (path : String) : PaneAtom → Except Error String
+  | .textEq f t => return triple "textEq" f.token (← literal path t)
+  | .textPrefix f t => return triple "textPrefix" f.token (← literal path t)
+  | .textContains f t => return triple "textContains" f.token (← literal path t)
+  | .natAtLeast f n => return triple "natAtLeast" f.token (← uint32Lit path n)
+  | .natAtMost f n => return triple "natAtMost" f.token (← uint32Lit path n)
+  | .boolIs f v => return triple "boolIs" f.token (toString v)
+  | .windowId wid => return triple "windowId" "windowId" (← uint32Lit path wid.value)
+  | .sessions q t => return triple "sessions" (quantifierName q) (← literal path t)
+  | .links q v => return triple "links" (quantifierName q) (toString v)
+  | .clients q t => return triple "clients" (quantifierName q) (← literal path t)
 
-/-- Emit a closed window predicate with bounded nesting and node budget. -/
-private def emitWindow (path : String) (p : WindowPred) : Nat → Visit String
-  | 0 => throw (.invalid s!"{path}: predicate too deep")
-  | depth + 1 => do
-    visit path
-    match p with
-    | .textEq f t => return triple "textEq" f.token (← literal path t)
-    | .textPrefix f t => return triple "textPrefix" f.token (← literal path t)
-    | .textContains f t => return triple "textContains" f.token (← literal path t)
-    | .natAtLeast f n => return triple "natAtLeast" f.token (← uint32Lit path n)
-    | .natAtMost f n => return triple "natAtMost" f.token (← uint32Lit path n)
-    | .links q v => return triple "links" (quantifierName q) (toString v)
-    | .panes q v => return triple "panes" (quantifierName q) (toString v)
-    | .both a b => do
-      let l ← emitWindow (path ++ "[1]") a depth
-      let r ← emitWindow (path ++ "[2]") b depth
-      return emitBin "both" l r
-    | .either a b => do
-      let l ← emitWindow (path ++ "[1]") a depth
-      let r ← emitWindow (path ++ "[2]") b depth
-      return emitBin "either" l r
-    | .negate a => return emitNeg (← emitWindow (path ++ "[1]") a depth)
+/-- Emit one atomic session predicate. -/
+private def emitSessionAtom (path : String) : SessionAtom → Except Error String
+  | .nameEq t => return triple "nameEq" "name" (← literal path t)
+  | .namePrefix t => return triple "namePrefix" "name" (← literal path t)
+  | .nameContains t => return triple "nameContains" "name" (← literal path t)
+  | .links q v => return triple "links" (quantifierName q) (toString v)
+  | .clients q t => return triple "clients" (quantifierName q) (← literal path t)
 
-/-- Emit a closed client predicate with bounded nesting and node budget. -/
-private def emitClient (path : String) (p : ClientPred) : Nat → Visit String
-  | 0 => throw (.invalid s!"{path}: predicate too deep")
-  | depth + 1 => do
-    visit path
-    match p with
-    | .nameEq t => return triple "nameEq" "name" (← literal path t)
-    | .namePrefix t => return triple "namePrefix" "name" (← literal path t)
-    | .nameContains t => return triple "nameContains" "name" (← literal path t)
-    | .attached v => return triple "attached" "attached" (toString v)
-    | .sessionNamePrefix t => return triple "sessionNamePrefix" "session" (← literal path t)
-    | .both a b => do
-      let l ← emitClient (path ++ "[1]") a depth
-      let r ← emitClient (path ++ "[2]") b depth
-      return emitBin "both" l r
-    | .either a b => do
-      let l ← emitClient (path ++ "[1]") a depth
-      let r ← emitClient (path ++ "[2]") b depth
-      return emitBin "either" l r
-    | .negate a => return emitNeg (← emitClient (path ++ "[1]") a depth)
+/-- Emit one atomic window predicate. -/
+private def emitWindowAtom (path : String) : WindowAtom → Except Error String
+  | .textEq f t => return triple "textEq" f.token (← literal path t)
+  | .textPrefix f t => return triple "textPrefix" f.token (← literal path t)
+  | .textContains f t => return triple "textContains" f.token (← literal path t)
+  | .natAtLeast f n => return triple "natAtLeast" f.token (← uint32Lit path n)
+  | .natAtMost f n => return triple "natAtMost" f.token (← uint32Lit path n)
+  | .links q v => return triple "links" (quantifierName q) (toString v)
+  | .panes q v => return triple "panes" (quantifierName q) (toString v)
+
+/-- Emit one atomic client predicate. -/
+private def emitClientAtom (path : String) : ClientAtom → Except Error String
+  | .nameEq t => return triple "nameEq" "name" (← literal path t)
+  | .namePrefix t => return triple "namePrefix" "name" (← literal path t)
+  | .nameContains t => return triple "nameContains" "name" (← literal path t)
+  | .attached v => return triple "attached" "attached" (toString v)
+  | .sessionNamePrefix t => return triple "sessionNamePrefix" "session" (← literal path t)
 
 /-- Save a pane, session, window or client request as compact v1 JSON. Bounds are 32 levels,
 255 nodes, 4096 bytes per literal, 32-bit unsigned thresholds and 65536 total UTF-8 bytes. -/
 public def encode {α : Type} : Query α → Except Error String
-  | .panes p => finish "pane" ((emitPane "$.pred" p 32).run 0)
-  | .sessions p => finish "session" ((emitSession "$.pred" p 32).run 0)
-  | .windows p => finish "window" ((emitWindow "$.pred" p 32).run 0)
-  | .clients p => finish "client" ((emitClient "$.pred" p 32).run 0)
+  | .panes p => finish "pane" ((emitPred emitPaneAtom "$.pred" p 32).run 0)
+  | .sessions p => finish "session" ((emitPred emitSessionAtom "$.pred" p 32).run 0)
+  | .windows p => finish "window" ((emitPred emitWindowAtom "$.pred" p 32).run 0)
+  | .clients p => finish "client" ((emitPred emitClientAtom "$.pred" p 32).run 0)
 where
   finish (model : String) (encoded : Except Error (String × Nat)) : Except Error String := do
     let (body, _) ← encoded
@@ -205,9 +194,9 @@ public def validate {α : Type} (query : Query α) : Except Error Unit :=
 /-- Accept only the supported wire names for to-many predicates. -/
 private def quantifier (path name : String) : Except Error Quantifier :=
   match name with
-  | "some" => .ok .some
-  | "every" => .ok .every
-  | "none" => .ok .none
+  | "some" => .ok .any
+  | "every" => .ok .all
+  | "none" => .ok .noneMatch
   | _ => .error (.invalid s!"{path}[1]: unknown quantifier")
 
 /-- Parse the common v1 JSON query envelope and return the raw predicate AST node. -/
@@ -222,132 +211,102 @@ private def decodeEnvelope (expectedModel source : String) : Except Error Value 
   let some pred := read "pred" | throw (.invalid "$.pred: missing predicate")
   return pred
 
-/-- Build typed pane constructors from validated JSON operator and field tokens. -/
-private def decodePanePred (path : String) (value : Value) : Nat → Visit PanePred
+/-- Decode any closed {name}`Pred` with bounded nesting and shared node budget. -/
+private def decodePred {α : Type} (decodeAtom : String → List Value → Except Error α)
+    (path : String) (value : Value) : Nat → Visit (Pred α)
   | 0 => throw (.invalid s!"{path}: predicate too deep")
   | depth + 1 => do
     visit path
     let .array items := value | throw (.invalid s!"{path}: expected predicate array")
     match items.toList with
-    | [.text "textEq", .text "title", .text t] => return .textEq .title t
-    | [.text "textPrefix", .text "title", .text t] => return .textPrefix .title t
-    | [.text "textContains", .text "title", .text t] => return .textContains .title t
-    | [.text op, .text f, .number n] =>
-      let val ← uint32Num path n
-      match op, f with
-      | "natAtLeast", "width" => return .natAtLeast .width val
-      | "natAtLeast", "height" => return .natAtLeast .height val
-      | "natAtMost", "width" => return .natAtMost .width val
-      | "natAtMost", "height" => return .natAtMost .height val
-      | "windowId", "windowId" => return .windowId ⟨val⟩
-      | _, _ => throw (.invalid s!"{path}[1]: unknown numeric operator or field")
-    | [.text "boolIs", .text "active", .flag v] => return .boolIs .active v
-    | [.text "boolIs", .text "dead", .flag v] => return .boolIs .dead v
-    | [.text "sessions", .text q, .text t] => return .sessions (← quantifier path q) t
-    | [.text "links", .text q, .flag v] => return .links (← quantifier path q) v
-    | [.text "clients", .text q, .text t] => return .clients (← quantifier path q) t
     | [.text "both", a, b] =>
-      return .both (← decodePanePred (path ++ "[1]") a depth)
-        (← decodePanePred (path ++ "[2]") b depth)
+      return .both (← decodePred decodeAtom (path ++ "[1]") a depth)
+        (← decodePred decodeAtom (path ++ "[2]") b depth)
     | [.text "either", a, b] =>
-      return .either (← decodePanePred (path ++ "[1]") a depth)
-        (← decodePanePred (path ++ "[2]") b depth)
-    | [.text "negate", a] => return .negate (← decodePanePred (path ++ "[1]") a depth)
-    | _ => throw (.invalid s!"{path}: unknown operator, field, type or arity")
+      return .either (← decodePred decodeAtom (path ++ "[1]") a depth)
+        (← decodePred decodeAtom (path ++ "[2]") b depth)
+    | [.text "negate", a] =>
+      return .negate (← decodePred decodeAtom (path ++ "[1]") a depth)
+    | parts => return .atom (← decodeAtom path parts)
 
-/-- Build typed session constructors from validated JSON operator tokens. -/
-private def decodeSessionPred (path : String) (value : Value) : Nat → Visit SessionPred
-  | 0 => throw (.invalid s!"{path}: predicate too deep")
-  | depth + 1 => do
-    visit path
-    let .array items := value | throw (.invalid s!"{path}: expected predicate array")
-    match items.toList with
-    | [.text "nameEq", .text "name", .text t] => return .nameEq t
-    | [.text "namePrefix", .text "name", .text t] => return .namePrefix t
-    | [.text "nameContains", .text "name", .text t] => return .nameContains t
-    | [.text "links", .text q, .flag v] => return .links (← quantifier path q) v
-    | [.text "clients", .text q, .text t] => return .clients (← quantifier path q) t
-    | [.text "both", a, b] =>
-      return .both (← decodeSessionPred (path ++ "[1]") a depth)
-        (← decodeSessionPred (path ++ "[2]") b depth)
-    | [.text "either", a, b] =>
-      return .either (← decodeSessionPred (path ++ "[1]") a depth)
-        (← decodeSessionPred (path ++ "[2]") b depth)
-    | [.text "negate", a] => return .negate (← decodeSessionPred (path ++ "[1]") a depth)
-    | _ => throw (.invalid s!"{path}: unknown operator, field, type or arity")
+/-- Build a typed pane atom from validated JSON tokens. -/
+private def decodePaneAtom (path : String) : List Value → Except Error PaneAtom
+  | [.text "textEq", .text "title", .text t] => return .textEq .title t
+  | [.text "textPrefix", .text "title", .text t] => return .textPrefix .title t
+  | [.text "textContains", .text "title", .text t] => return .textContains .title t
+  | [.text op, .text f, .number n] => do
+    let val ← uint32Num path n
+    match op, f with
+    | "natAtLeast", "width" => return .natAtLeast .width val
+    | "natAtLeast", "height" => return .natAtLeast .height val
+    | "natAtMost", "width" => return .natAtMost .width val
+    | "natAtMost", "height" => return .natAtMost .height val
+    | "windowId", "windowId" => return .windowId ⟨val⟩
+    | _, _ => throw (.invalid s!"{path}[1]: unknown numeric operator or field")
+  | [.text "boolIs", .text "active", .flag v] => return .boolIs .active v
+  | [.text "boolIs", .text "dead", .flag v] => return .boolIs .dead v
+  | [.text "sessions", .text q, .text t] => return .sessions (← quantifier path q) t
+  | [.text "links", .text q, .flag v] => return .links (← quantifier path q) v
+  | [.text "clients", .text q, .text t] => return .clients (← quantifier path q) t
+  | _ => throw (.invalid s!"{path}: unknown operator, field, type or arity")
 
-/-- Build typed window constructors from validated JSON operator and field tokens. -/
-private def decodeWindowPred (path : String) (value : Value) : Nat → Visit WindowPred
-  | 0 => throw (.invalid s!"{path}: predicate too deep")
-  | depth + 1 => do
-    visit path
-    let .array items := value | throw (.invalid s!"{path}: expected predicate array")
-    match items.toList with
-    | [.text "textEq", .text "name", .text t] => return .textEq .name t
-    | [.text "textPrefix", .text "name", .text t] => return .textPrefix .name t
-    | [.text "textContains", .text "name", .text t] => return .textContains .name t
-    | [.text op, .text f, .number n] =>
-      let val ← uint32Num path n
-      match op, f with
-      | "natAtLeast", "width" => return .natAtLeast .width val
-      | "natAtLeast", "height" => return .natAtLeast .height val
-      | "natAtMost", "width" => return .natAtMost .width val
-      | "natAtMost", "height" => return .natAtMost .height val
-      | _, _ => throw (.invalid s!"{path}[1]: unknown numeric operator or field")
-    | [.text "links", .text q, .flag v] => return .links (← quantifier path q) v
-    | [.text "panes", .text q, .flag v] => return .panes (← quantifier path q) v
-    | [.text "both", a, b] =>
-      return .both (← decodeWindowPred (path ++ "[1]") a depth)
-        (← decodeWindowPred (path ++ "[2]") b depth)
-    | [.text "either", a, b] =>
-      return .either (← decodeWindowPred (path ++ "[1]") a depth)
-        (← decodeWindowPred (path ++ "[2]") b depth)
-    | [.text "negate", a] => return .negate (← decodeWindowPred (path ++ "[1]") a depth)
-    | _ => throw (.invalid s!"{path}: unknown operator, field, type or arity")
+/-- Build a typed session atom from validated JSON tokens. -/
+private def decodeSessionAtom (path : String) : List Value → Except Error SessionAtom
+  | [.text "nameEq", .text "name", .text t] => return .nameEq t
+  | [.text "namePrefix", .text "name", .text t] => return .namePrefix t
+  | [.text "nameContains", .text "name", .text t] => return .nameContains t
+  | [.text "links", .text q, .flag v] => return .links (← quantifier path q) v
+  | [.text "clients", .text q, .text t] => return .clients (← quantifier path q) t
+  | _ => throw (.invalid s!"{path}: unknown operator, field, type or arity")
 
-/-- Build typed client constructors from validated JSON operator tokens. -/
-private def decodeClientPred (path : String) (value : Value) : Nat → Visit ClientPred
-  | 0 => throw (.invalid s!"{path}: predicate too deep")
-  | depth + 1 => do
-    visit path
-    let .array items := value | throw (.invalid s!"{path}: expected predicate array")
-    match items.toList with
-    | [.text "nameEq", .text "name", .text t] => return .nameEq t
-    | [.text "namePrefix", .text "name", .text t] => return .namePrefix t
-    | [.text "nameContains", .text "name", .text t] => return .nameContains t
-    | [.text "attached", .text "attached", .flag v] => return .attached v
-    | [.text "sessionNamePrefix", .text "session", .text t] => return .sessionNamePrefix t
-    | [.text "both", a, b] =>
-      return .both (← decodeClientPred (path ++ "[1]") a depth)
-        (← decodeClientPred (path ++ "[2]") b depth)
-    | [.text "either", a, b] =>
-      return .either (← decodeClientPred (path ++ "[1]") a depth)
-        (← decodeClientPred (path ++ "[2]") b depth)
-    | [.text "negate", a] => return .negate (← decodeClientPred (path ++ "[1]") a depth)
-    | _ => throw (.invalid s!"{path}: unknown operator, field, type or arity")
+/-- Build a typed window atom from validated JSON tokens. -/
+private def decodeWindowAtom (path : String) : List Value → Except Error WindowAtom
+  | [.text "textEq", .text "name", .text t] => return .textEq .name t
+  | [.text "textPrefix", .text "name", .text t] => return .textPrefix .name t
+  | [.text "textContains", .text "name", .text t] => return .textContains .name t
+  | [.text op, .text f, .number n] => do
+    let val ← uint32Num path n
+    match op, f with
+    | "natAtLeast", "width" => return .natAtLeast .width val
+    | "natAtLeast", "height" => return .natAtLeast .height val
+    | "natAtMost", "width" => return .natAtMost .width val
+    | "natAtMost", "height" => return .natAtMost .height val
+    | _, _ => throw (.invalid s!"{path}[1]: unknown numeric operator or field")
+  | [.text "links", .text q, .flag v] => return .links (← quantifier path q) v
+  | [.text "panes", .text q, .flag v] => return .panes (← quantifier path q) v
+  | _ => throw (.invalid s!"{path}: unknown operator, field, type or arity")
+
+/-- Build a typed client atom from validated JSON tokens. -/
+private def decodeClientAtom (path : String) : List Value → Except Error ClientAtom
+  | [.text "nameEq", .text "name", .text t] => return .nameEq t
+  | [.text "namePrefix", .text "name", .text t] => return .namePrefix t
+  | [.text "nameContains", .text "name", .text t] => return .nameContains t
+  | [.text "attached", .text "attached", .flag v] => return .attached v
+  | [.text "sessionNamePrefix", .text "session", .text t] => return .sessionNamePrefix t
+  | _ => throw (.invalid s!"{path}: unknown operator, field, type or arity")
 
 /-- Validate one complete v1 pane request JSON document. -/
-public def decode (source : String) : Except Error (Query Pane) := do
+public def decodePanes (source : String) : Except Error (Query Pane) := do
   let pred ← decodeEnvelope "pane" source
-  let (result, _) ← (decodePanePred "$.pred" pred 32).run 0
+  let (result, _) ← (decodePred decodePaneAtom "$.pred" pred 32).run 0
   return .panes result
 
 /-- Validate one complete v1 session request JSON document. -/
 public def decodeSessions (source : String) : Except Error (Query Session) := do
   let pred ← decodeEnvelope "session" source
-  let (result, _) ← (decodeSessionPred "$.pred" pred 32).run 0
+  let (result, _) ← (decodePred decodeSessionAtom "$.pred" pred 32).run 0
   return .sessions result
 
 /-- Validate one complete v1 window request JSON document. -/
 public def decodeWindows (source : String) : Except Error (Query Window) := do
   let pred ← decodeEnvelope "window" source
-  let (result, _) ← (decodeWindowPred "$.pred" pred 32).run 0
+  let (result, _) ← (decodePred decodeWindowAtom "$.pred" pred 32).run 0
   return .windows result
 
 /-- Validate one complete v1 client request JSON document. -/
 public def decodeClients (source : String) : Except Error (Query AttachedClient) := do
   let pred ← decodeEnvelope "client" source
-  let (result, _) ← (decodeClientPred "$.pred" pred 32).run 0
+  let (result, _) ← (decodePred decodeClientAtom "$.pred" pred 32).run 0
   return .clients result
 
 end Tmux.Query

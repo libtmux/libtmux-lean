@@ -39,7 +39,7 @@ private def parallel (c a b : Connection) : TmuxIO ByteArray := do
 
 /-- A single group gets one exit status. The library preflights all three commands together. -/
 private def grouped (c : Connection) : TmuxIO ByteArray := do
-  Internal.execute c (← Internal.budget {}) #[sessions, windows, panes] false
+  return (← c.rawGroup #[sessions, windows, panes]).stdout
 
 /-- Reconstruct the same six lines from three independently guarded replies. -/
 private def warm (client : Control) : TmuxIO ByteArray := do

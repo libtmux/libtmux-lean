@@ -1,6 +1,7 @@
 module
 
 public import Tmux.Operations
+import all Tmux.Scope
 
 /-! Validate complete plans before dispatch. Results describe an attempted prefix and
 preserve every successful split even if a later action fails. -/
@@ -69,8 +70,13 @@ def PlanReport.failure? (r : PlanReport) : Option Error := do
   | .ok _ => none
   | .error e => some e
 
+end Tmux
+end
+
+namespace Tmux.Internal
+
 /-- Bind one step to the current pane while retaining any ID returned by a split. -/
-private def compileStep (p : PaneId) (step : PaneStep) :
+def compileStep (p : PaneId) (step : PaneStep) :
     Except Error (Command (Option PaneId)) := do
   match step with
   | .split opts => return (← Command.splitPane p opts).map some
@@ -84,19 +90,25 @@ private def compileStep (p : PaneId) (step : PaneStep) :
     return (← Command.pipePane p cmd onlyIfClosed).map (fun _ => none)
 
 /-- Preflight every step against the same daemon before the first operation can run. -/
-private def validate (c : Connection) (plan : Plan) : TmuxIO Unit := do
+def validatePlan (c : Connection) (plan : Plan) : TmuxIO Unit := do
   checkRef c plan.start
   if plan.steps.isEmpty then throw (.invalid "empty plan")
   for step in plan.steps do
     let cmd ← TmuxIO.ofExcept (compileStep plan.start.id step)
     let _ ← TmuxIO.ofExcept (Native.prepare c.daemon.version cmd.words)
 
+end Tmux.Internal
+
+public section
+namespace Tmux
+open Internal
+
 /-- Advance the current target only after a successful split and stop at the first failed step. -/
 private def dispatch (c : Connection) (b : Budget) (plan : Plan) : TmuxIO PlanReport := do
   let mut current := plan.start
   let mut results := #[]
   for step in plan.steps do
-    let cmd ← TmuxIO.ofExcept (compileStep current.id step)
+    let cmd ← TmuxIO.ofExcept (Internal.compileStep current.id step)
     let result ← (submitOptRef c b cmd (some current.id.render)).toBaseIO
     let outcome := result.map (·.getD current)
     results := results.push (StepResult.mk results.size current outcome)
@@ -110,7 +122,7 @@ plan has no effects. An accepted plan can return partial success and is never at
 def Plan.run (plan : Plan) (c : Connection) (options : RequestOptions := {}) :
     TmuxIO PlanReport := do
   let b ← budget options
-  validate c plan
+  Internal.validatePlan c plan
   serialized c b (dispatch c b plan)
 
 namespace Connection
@@ -141,7 +153,7 @@ def applyTo (c : Connection) (rows : Selection Pane) (steps : Array PaneStep)
     if seen.contains row.id then continue
     seen := seen.insert row.id
     let plan := Plan.mk (← c.paneRef rows.snapshot row.id) steps
-    validate c plan
+    Internal.validatePlan c plan
     plans := plans.push plan
   serialized c b do
     let mut reports := #[]

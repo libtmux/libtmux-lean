@@ -1,6 +1,7 @@
 module
 
 public import Tmux.Operations
+import all Tmux.Scope
 
 /-! Named paste buffers. Check abort cleanup before creating any intermediate state. -/
 

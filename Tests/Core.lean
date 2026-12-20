@@ -1,6 +1,7 @@
 module
 
 public import Tests.Check
+import all Tmux.Scope
 
 /-! The fast suite runs without an installed tmux. -/
 
@@ -219,6 +220,32 @@ public def core : Suite Unit := do
   let progress ← must (Command.splitPane ⟨0⟩ { size := .percent (Percent.ofNat 40) })
   check (progress.words.contains "-l" && progress.words.contains "40%" &&
     !progress.words.contains "-p") "portable split encoding"
+  let dirSession ← must (Command.newSession { name := "ws", directory := some "/tmp" })
+  check (dirSession.words.contains "-c" && dirSession.words.contains "/tmp")
+    "session -c directory"
+  check ((Command.createdSessionIds "$1:@2:%3\n".toUTF8).toOption ==
+    some ⟨⟨1⟩, ⟨2⟩, ⟨3⟩⟩) "createdSessionIds codec"
+  check ((Command.createdWindowIds "@4:%5\n".toUTF8).toOption ==
+    some ⟨⟨4⟩, ⟨5⟩⟩) "createdWindowIds codec"
+  let dirWin ← must (Command.newWindow ⟨0⟩ { directory := some "/tmp" })
+  check (dirWin.words.contains "-c" && dirWin.words.contains "/tmp") "window -c directory"
+  let dirSplit ← must (Command.splitPane ⟨0⟩ { directory := some "/tmp" })
+  check (dirSplit.words.contains "-c" && dirSplit.words.contains "/tmp") "split -c directory"
+  let popup ← must (Command.displayPopup (some ⟨0⟩) {
+    client := some "/dev/pts/1", title := some "pop", directory := some "/tmp",
+    width := some (.ofNat 40), height := some (.ofNat 10),
+    borderless := true, command := .shell "true" })
+  check (popup.words[0]? == some "display-popup" && popup.words.contains "-c" &&
+    popup.words.contains "/dev/pts/1" && popup.words.contains "-T" &&
+    popup.words.contains "-d" && popup.words.contains "-B" && popup.words.contains "-w" &&
+    popup.words.contains "-h") "displayPopup encoding"
+  let closePop ← must (Command.displayPopup (some ⟨0⟩) {
+    client := some "/dev/pts/1", closeExisting := true })
+  check (closePop.words.contains "-C" && closePop.words.contains "-c") "displayPopup -C"
+  check (Command.displayPopup none { title := some "bad\ntitle" }).toOption.isNone
+    "invalid popup title rejected"
+  check (Command.displayPopup none { client := some "" }).toOption.isNone
+    "empty popup client rejected"
   let s ← must (Snapshot.ofListings fixture)
   let zero := s.panes.filter (fun _ => false)
   let singleton := s.panes.filter (fun p => p.active && decide (p.width ≥ 100))

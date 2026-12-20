@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Changed
+
+- Seal `Tmux.Internal.*` inside `Tmux/Scope.lean` (replacing
+  `Tmux/Internal/Engine.lean`) and stop re-exporting `Tmux.Internal.Channel`
+  and `Tmux.Internal.Native` from `Tmux` and `Tmux.Control`. (#58)
+- Add `TmuxClient` unifying `Command` execution across `Connection` (`Id`) and
+  `Control` (`Control.Receipt`), split internal `Control.dispatch` from strict
+  `Control.exchange`, add `Control.hasSession`, and expose `Connection.rawGroup`. (#58)
+- Add `directory` (`-c`) to creation and split options, return
+  `CreatedSession` / `CreatedWindow` with their initial `PaneRef`, add
+  `client` (`-c`) and `closeExisting` (`-C`) to `PopupOptions`, and refuse
+  `Control.displayPopup` without `client` or `closeExisting`. (#58)
+- Add `EnsureStatus`, `Ensured`, `Connection.ensureSession`, and
+  `Connection.ensureWindow` returning whether each target was created or reused,
+  and reject shell lifecycle prerequisites inside console blocks in
+  `scripts/Documentation.lean`. (#58)
+
 ## 0.1.2 - 2026-12-20
 
 ### Fixed

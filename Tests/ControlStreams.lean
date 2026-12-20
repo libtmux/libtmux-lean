@@ -97,8 +97,9 @@ private def disconnect (c : Connection) (session : SessionRef) : Scenario Unit :
     report.cleanup.isEmpty) "disconnect lost terminal state"
   let old ← TmuxIO.ofExcept report.body
   let new ← c.createSession { name := "replacement", command := cat }
-  let listing ← c.withControl new {} fun client => client.listSessions
-  verify (listing.value == #[new.id] && new.id != session.id) "reconnected to stale session"
+  let listing ← c.withControl new.session {} fun client => client.listSessions
+  verify (listing.value == #[new.session.id] && new.session.id != session.id)
+    "reconnected to stale session"
   verify ((← old.nextOutput.toBaseIO) matches .error .closed) "old stream attached again"
 
 /-- Exercises ordered delivery, coalescing and two independent forms of loss. -/

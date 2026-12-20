@@ -197,30 +197,56 @@ private def parityAndSnapshot (c : Connection) : Scenario Unit := do
       snap.attachedClients.size == 1) "unexpected control snapshot counts"
     let s2 ← client.createSession { name := "ctrl-s2", command := cat }
     verify s2.guard.fromClient "createSession guard"
-    let rRenS ← client.renameSession s2.value "ctrl-s2-ren"
+    let rRenS ← client.renameSession s2.value.session "ctrl-s2-ren"
     verify (rRenS.guard.number > s2.guard.number) "renameSession guard order"
-    let w2 ← client.newWindow s2.value { name := "ctrl-w2", command := cat }
-    let rRenW ← client.renameWindow w2.value "ctrl-w2-ren"
-    let rSelW ← client.selectWindow w2.value
+    let w2 ← client.newWindow s2.value.session { name := "ctrl-w2", command := cat }
+    let rRenW ← client.renameWindow w2.value.window "ctrl-w2-ren"
+    let rSelW ← client.selectWindow w2.value.window
     verify (rRenW.guard.number > w2.guard.number && rSelW.guard.number > rRenW.guard.number)
       "window parity guard order"
-    let midSnap ← client.snapshot
-    let w2PaneRow ← (midSnap.panesIn w2.value.id).one
-    let p2 ← c.paneRef midSnap w2PaneRow.id
+    let p2 := w2.value.pane
     let p3 ← client.splitPane p2 { command := cat }
     let _ ← client.selectPane p3.value
     let _ ← client.resizePane p3.value .up (.ofNat 2)
     let _ ← client.swapPane p2 p3.value
     let _ ← client.clearHistory p3.value
-    let _ ← client.selectLayout w2.value .evenVertical
-    let saved ← client.windowLayout w2.value
-    let _ ← client.selectLayout w2.value .evenHorizontal
-    let _ ← client.applyLayout w2.value saved.value
-    verify ((← client.windowLayout w2.value).value.source == saved.value.source)
+    let _ ← client.selectLayout w2.value.window .evenVertical
+    let saved ← client.windowLayout w2.value.window
+    let _ ← client.selectLayout w2.value.window .evenHorizontal
+    let _ ← client.applyLayout w2.value.window saved.value
+    verify ((← client.windowLayout w2.value.window).value.source == saved.value.source)
       "control applyLayout mismatch"
+    let titles ← client.project Format.paneTitle
+    verify (titles.value.size ≥ 2) "control project parity"
+    let titleCmd ← TmuxIO.ofExcept (Command.setPaneTitle p3.value.id "ctrl-cmd")
+    let _ ← client.run titleCmd
+    let _ ← client.setOption (.pane p3.value) "@ctrl_opt" "ok"
+    verify ((← client.getOption (.pane p3.value) "@ctrl_opt").value == some "ok")
+      "control getOption parity"
+    let _ ← client.unsetOption (.pane p3.value) "@ctrl_opt"
+    let _ ← client.setBuffer "ctrlbuf" "hello"
+    let _ ← client.pasteBuffer p3.value "ctrlbuf"
+    let _ ← client.waitForText p3.value "hello"
+    verify ((← client.captureText p3.value).value.contains "hello") "control captureText parity"
+    if c.supports .deleteNamed then
+      let _ ← client.deleteBuffer "ctrlbuf"
+    let _ ← client.setHook (.session s2.value.session) .afterSelectPane ""
+    verify ((← client.getHooks (.session s2.value.session) .afterSelectPane).value.isSome)
+      "control getHooks parity"
+    let _ ← client.unsetHook (.session s2.value.session) .afterSelectPane
+    let _ ← client.raw #["list-sessions", "-F", "#{session_id}"]
+    let .error (.invalid _) ← (client.raw #["refresh-client", "-t", client.clientName]).toBaseIO
+      | throw (.invalid "Control.raw bypassed refresh-client refusal")
+    let _ ← client.rawUnchecked #["list-commands", "has-session"]
+    let plan : Plan := ⟨p3.value, #[.title "planned"]⟩
+    let report ← client.runPlan plan
+    verify report.failure?.isNone "control runPlan parity"
+    let generic : TmuxIO (Control.Receipt String) :=
+      TmuxClient.captureText client p3.value
+    verify ((← generic).value.contains "hello") "TmuxClient generic control"
     let _ ← client.killPane p3.value
-    let _ ← client.killWindow w2.value
-    let _ ← client.killSession s2.value
+    let _ ← client.killWindow w2.value.window
+    let _ ← client.killSession s2.value.session
     let afterSnap ← client.snapshot
     verify ((← c.clientCount) == before) "control parity ops launched subprocesses"
     verify (afterSnap.sessions.size == 1) "control parity teardown left extra session"

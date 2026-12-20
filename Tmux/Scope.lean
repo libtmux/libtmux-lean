@@ -3,9 +3,11 @@ module
 public import Tmux.Command
 public import Tmux.Process
 public import Tmux.Support.Native
+import all Tmux.Model
 
 /-! A scoped Unix connection. Every client uses a Unix socket and {lit}`-N`, pinning the socket
-inode locally when the filesystem permits. -/
+inode locally when the filesystem permits. Internal dispatch helpers remain non-public so
+downstream callers cannot forge {lit}`Ref` values. -/
 
 public section
 namespace Tmux
@@ -43,8 +45,10 @@ structure PrivateOptions where
   width : Nat := 180
   /-- Initial height in cells. -/
   height : Nat := 40
-  /-- Program in the first pane. -/
+  /-- Startup program in the first pane. -/
   command : Program := .default
+  /-- Optional starting working directory ({lit}`-c`). -/
+  directory : Option System.FilePath := none
   /-- tmux executable or path. -/
   executable : String := "tmux"
   /-- Budget for setup including creation of the first session. -/
@@ -110,7 +114,26 @@ abbrev WindowRef := Ref .window
 /-- Live target for a pane operation. -/
 abbrev PaneRef := Ref .pane
 
-namespace Internal
+/-- Bound handles returned when creating a session in one round-trip. -/
+structure CreatedSession where
+  /-- Newly created session handle. -/
+  session : SessionRef
+  /-- Initial window handle inside the new session. -/
+  window : WindowRef
+  /-- Initial pane handle inside the new session's window. -/
+  pane : PaneRef
+
+/-- Bound handles returned when creating a window in one round-trip. -/
+structure CreatedWindow where
+  /-- Newly created window handle. -/
+  window : WindowRef
+  /-- Initial pane handle inside the new window. -/
+  pane : PaneRef
+
+end Tmux
+end
+
+namespace Tmux.Internal
 
 /-- A non-starting byte-preserving client, including for commands that normally start a server. -/
 def baseArgs (path : System.FilePath) : Array String :=
@@ -276,6 +299,14 @@ private def issued (c : Connection) {k : Kind} (id : Id k) : Ref k := ⟨id, c.t
 /-- Bind an ID returned by a qualified control client to its parent connection. -/
 def bindRef (c : Connection) {k : Kind} (id : Id k) : Ref k := issued c id
 
+/-- Bind session, window and pane IDs returned by creation to {lit}`c`. -/
+def bindSession (c : Connection) (ids : Command.CreatedSessionIds) : CreatedSession :=
+  ⟨issued c ids.session, issued c ids.window, issued c ids.pane⟩
+
+/-- Bind window and pane IDs returned by creation to {lit}`c`. -/
+def bindWindow (c : Connection) (ids : Command.CreatedWindowIds) : CreatedWindow :=
+  ⟨issued c ids.window, issued c ids.pane⟩
+
 /-- Check that the target belongs to this connection and the scope is still open. -/
 def checkRef (c : Connection) {k : Kind} (r : Ref k) : TmuxIO Unit := do
   if ← c.closed.get then throw .closed
@@ -437,9 +468,10 @@ def submitOptRef (c : Connection) (b : Budget) {k : Kind} (cmd : Command (Option
     (id : Option String := none) : TmuxIO (Option (Ref k)) := do
   return (← submit c b cmd id).map (issued c)
 
-end Internal
+end Tmux.Internal
 
-namespace Connection
+public section
+namespace Tmux.Connection
 
 /-- Number of CLI launches requested, including qualification clients. -/
 def clientCount (c : Connection) : BaseIO Nat := c.count.get
@@ -478,9 +510,9 @@ Require one pane via {name}`Selection.one` and resolve it with {name}`Connection
 def onePaneRef (c : Connection) (rows : Selection Pane) : TmuxIO PaneRef := do
   c.paneRef rows.snapshot (← rows.one).id
 
-end Connection
+end Tmux.Connection
 
-namespace Selection
+namespace Tmux.Selection
 
 /-- Require one row inside {name}`TmuxIO`, converting failures to {name}`Error.selection`. -/
 def oneIO (rows : Selection α) : TmuxIO α :=
@@ -490,9 +522,10 @@ def oneIO (rows : Selection α) : TmuxIO α :=
 def oneIO? (rows : Selection α) : TmuxIO (Option α) :=
   rows.one?
 
-end Selection
+end Tmux.Selection
+end
 
-namespace Internal
+namespace Tmux.Internal
 
 /-- Start a foreground daemon with no inherited streams that could hold a client pipe open. -/
 private abbrev DaemonIO : IO.Process.StdioConfig :=
@@ -560,7 +593,7 @@ private def scope (privateOpts : Option PrivateOptions) (opts : ConnectOptions)
       checkPath endpoint.path
       let session ← TmuxIO.ofExcept (Command.newSession {
         name := config.initialSession, width := config.width, height := config.height,
-        command := config.command })
+        directory := config.directory, command := config.command })
       let _ ← TmuxIO.ofExcept (Native.prepare client session.words)
       b.check "start daemon"
       let child : IO.Process.Child DaemonIO ← IO.toEIO (fun e => .launch "server" e.toString)
@@ -573,7 +606,7 @@ private def scope (privateOpts : Option PrivateOptions) (opts : ConnectOptions)
     if let some config := privateOpts then
       let cmd ← TmuxIO.ofExcept (Command.newSession {
         name := config.initialSession, width := config.width, height := config.height,
-        command := config.command })
+        directory := config.directory, command := config.command })
       let _ ← submit c b cmd
     exposed.set true
     try f c finally c.closed.set true
@@ -591,7 +624,10 @@ private def scope (privateOpts : Option PrivateOptions) (opts : ConnectOptions)
     pure issues) .dedicated
   return ⟨result, teardown.get⟩
 
-end Internal
+end Tmux.Internal
+
+public section
+namespace Tmux
 
 /-- Borrow a running daemon and retain both the body result and teardown diagnostics.
 Tries a private sibling pin directory beside the endpoint before the temporary directory or

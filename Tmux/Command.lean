@@ -46,7 +46,16 @@ structure SessionOptions where
   command : Program := .default
   /-- Environment variables added to the initial session environment via {lit}`-e KEY=VALUE`. -/
   env : Array (String × String) := #[]
+  /-- Optional starting working directory ({lit}`-c`). -/
+  directory : Option System.FilePath := none
 deriving Repr
+
+/-- Encode {lit}`-c` working directory flag after validating non-empty, NUL-free path text. -/
+private def dirFlags (dir : Option System.FilePath) : Except Error (Array String) := do
+  let some path := dir | return #[]
+  let s := path.toString
+  if s.isEmpty || s.contains '\x00' then throw (.invalid "invalid working directory")
+  return #["-c", s]
 
 /-- Encode {lit}`KEY=VALUE` environment flags after validating keys and NUL boundaries. -/
 private def envFlags (vars : Array (String × String)) : Except Error (Array String) := do
@@ -95,6 +104,24 @@ def title (s : String) : Except Error String :=
     .error (.invalid "control character in a pane title")
   else .ok (Internal.literalFormat s)
 
+/-- Unbound IDs returned by {lit}`new-session -P`. -/
+structure CreatedSessionIds where
+  /-- Newly created session ID. -/
+  session : SessionId
+  /-- Initial window ID inside the new session. -/
+  window : WindowId
+  /-- Initial pane ID inside the new session's window. -/
+  pane : PaneId
+deriving Repr, DecidableEq
+
+/-- Unbound IDs returned by {lit}`new-window -P`. -/
+structure CreatedWindowIds where
+  /-- Newly created window ID. -/
+  window : WindowId
+  /-- Initial pane ID inside the new window. -/
+  pane : PaneId
+deriving Repr, DecidableEq
+
 /-- Check the exact single-line ID returned by a creation command. -/
 def created (k : Kind) (bytes : ByteArray) : Except Error (Id k) := do
   let fail := Error.decode ⟨"created ID", 0, "one target followed by LF", 0⟩
@@ -103,15 +130,37 @@ def created (k : Kind) (bytes : ByteArray) : Except Error (Id k) := do
   let some id := Id.parse? k (s.dropEnd 1).toString | throw fail
   return id
 
-/-- Build a detached session request and request its ID in the same operation. -/
-def newSession (opts : SessionOptions) : Except Error (Command SessionId) := do
+/-- Decode {lit}`$S:@W:%P` plus LF returned by {lit}`new-session -P`. -/
+def createdSessionIds (bytes : ByteArray) : Except Error CreatedSessionIds := do
+  let fail := Error.decode ⟨"created session IDs", 0, "$S:@W:%P followed by LF", 0⟩
+  let some s := String.fromUTF8? bytes | throw fail
+  unless s.endsWith "\n" do throw fail
+  let [ss, ws, ps] := (s.dropEnd 1).toString.splitOn ":" | throw fail
+  let some sid := Id.parse? .session ss | throw fail
+  let some wid := Id.parse? .window ws | throw fail
+  let some pid := Id.parse? .pane ps | throw fail
+  return ⟨sid, wid, pid⟩
+
+/-- Decode {lit}`@W:%P` plus LF returned by {lit}`new-window -P`. -/
+def createdWindowIds (bytes : ByteArray) : Except Error CreatedWindowIds := do
+  let fail := Error.decode ⟨"created window IDs", 0, "@W:%P followed by LF", 0⟩
+  let some s := String.fromUTF8? bytes | throw fail
+  unless s.endsWith "\n" do throw fail
+  let [ws, ps] := (s.dropEnd 1).toString.splitOn ":" | throw fail
+  let some wid := Id.parse? .window ws | throw fail
+  let some pid := Id.parse? .pane ps | throw fail
+  return ⟨wid, pid⟩
+
+/-- Build a detached session request and return session, window and pane IDs in one call. -/
+def newSession (opts : SessionOptions) : Except Error (Command CreatedSessionIds) := do
   if opts.name.isEmpty || opts.width == 0 || opts.height == 0 then
     throw (.invalid "session requires a name and positive dimensions")
   let envs ← envFlags opts.env
-  let cmd := #["new-session", "-d", "-P", "-F", "#{session_id}",
+  let cwd ← dirFlags opts.directory
+  let cmd := #["new-session", "-d", "-P", "-F", "#{session_id}:#{window_id}:#{pane_id}",
     "-s", Internal.literalFormat opts.name, "-x", toString opts.width,
-    "-y", toString opts.height] ++ envs ++ #["--"] ++ (← opts.command.words)
-  return ⟨cmd, true, created .session⟩
+    "-y", toString opts.height] ++ cwd ++ envs ++ #["--"] ++ (← opts.command.words)
+  return ⟨cmd, true, createdSessionIds⟩
 
 /-- Change the title of an explicitly named pane. -/
 def setPaneTitle (id : PaneId) (text : String) : Except Error (Command Unit) := do
@@ -190,6 +239,8 @@ structure SplitOptions where
   command : Program := .default
   /-- Environment variables added to the pane environment via {lit}`-e KEY=VALUE`. -/
   env : Array (String × String) := #[]
+  /-- Optional starting working directory ({lit}`-c`). -/
+  directory : Option System.FilePath := none
 deriving Repr
 
 /-- Direction to grow or adjust a pane boundary. -/
@@ -216,10 +267,34 @@ structure RespawnOptions where
   /-- Kill any active process in the target before restarting ({lit}`-k`). -/
   killExisting : Bool := true
   /-- Optional starting working directory ({lit}`-c`). -/
-  directory : Option String := none
+  directory : Option System.FilePath := none
   /-- Environment variables set for the restarted command ({lit}`-e KEY=VALUE`). -/
   env : Array (String × String) := #[]
   /-- Replacement command, or {name}`Program.default` to reuse the configured command. -/
+  command : Program := .default
+deriving Repr
+
+/-- Settings for displaying a popup window via {lit}`display-popup`. -/
+structure PopupOptions where
+  /-- Optional popup title ({lit}`-T`). -/
+  title : Option String := none
+  /-- Optional starting working directory ({lit}`-d`). -/
+  directory : Option System.FilePath := none
+  /-- Optional width in cells ({lit}`-w`). -/
+  width : Option Cells := none
+  /-- Optional height in cells ({lit}`-h`). -/
+  height : Option Cells := none
+  /-- Optional horizontal position ({lit}`-x`). -/
+  x : Option Nat := none
+  /-- Optional vertical position ({lit}`-y`). -/
+  y : Option Nat := none
+  /-- Close the popup automatically when its command exits ({lit}`-E`). -/
+  closeOnExit : Bool := true
+  /-- Omit the popup border ({lit}`-B`). -/
+  borderless : Bool := false
+  /-- Environment variables passed to the popup command ({lit}`-e KEY=VALUE`). -/
+  env : Array (String × String) := #[]
+  /-- Program executed inside the popup. -/
   command : Program := .default
 deriving Repr
 
@@ -246,6 +321,8 @@ structure WindowOptions where
   command : Program := .default
   /-- Environment variables added to the window pane via {lit}`-e KEY=VALUE`. -/
   env : Array (String × String) := #[]
+  /-- Optional starting working directory ({lit}`-c`). -/
+  directory : Option System.FilePath := none
 deriving Repr
 
 /-- Validated arbitrary tmux key token such as a modified chord or keypad name. -/
@@ -396,20 +473,23 @@ def splitPane (pane : PaneId) (opts : SplitOptions) : Except Error (Command Pane
     | .percent p => #["-l", s!"{p.value}%"]
     | .cells c => #["-l", toString c.value]
   let select := if opts.select then #[] else #["-d"]
+  let cwd ← dirFlags opts.directory
   let envs ← envFlags opts.env
   let args := #["split-window", "-t", pane.render, "-P", "-F", "#{pane_id}"] ++
-    select ++ opts.placement.flags ++ dims ++ envs ++ #["--"] ++ (← opts.command.words)
+    select ++ opts.placement.flags ++ dims ++ cwd ++ envs ++ #["--"] ++ (← opts.command.words)
   return ⟨args, true, created .pane⟩
 
-/-- Start a window in a specific session. Never replace an existing slot. -/
-def newWindow (session : SessionId) (opts : WindowOptions) : Except Error (Command WindowId) := do
+/-- Start a window in a specific session and return both window and pane IDs in one call. -/
+def newWindow (session : SessionId) (opts : WindowOptions) :
+    Except Error (Command CreatedWindowIds) := do
   let target := session.render ++ ":" ++ (opts.index.map toString).getD ""
   let select := if opts.select then #[] else #["-d"]
   let name := (opts.name.map (fun t => #["-n", Internal.literalFormat t])).getD #[]
+  let cwd ← dirFlags opts.directory
   let envs ← envFlags opts.env
-  let args := #["new-window", "-t", target, "-P", "-F", "#{window_id}"] ++
-    select ++ name ++ envs ++ #["--"] ++ (← opts.command.words)
-  return ⟨args, true, created .window⟩
+  let args := #["new-window", "-t", target, "-P", "-F", "#{window_id}:#{pane_id}"] ++
+    select ++ name ++ cwd ++ envs ++ #["--"] ++ (← opts.command.words)
+  return ⟨args, true, createdWindowIds⟩
 
 /-- Move a pane into its own window and request the new window's ID. -/
 def breakPane (pane : PaneId) (name : Option String) : Command WindowId :=
@@ -435,9 +515,7 @@ def respawnWords (verb target : String) (opts : RespawnOptions) :
     Except Error (Array String) := do
   let mut args := #[verb, "-t", target]
   if opts.killExisting then args := args.push "-k"
-  if let some dir := opts.directory then
-    if dir.isEmpty || dir.contains '\x00' then throw (.invalid "invalid working directory")
-    args := args ++ #["-c", dir]
+  args := args ++ (← dirFlags opts.directory)
   args := args ++ (← envFlags opts.env)
   let cmd ← opts.command.words
   if cmd.isEmpty then return args
@@ -499,6 +577,30 @@ def pipePane (pane : PaneId) (shellCommand : Option String) (onlyIfClosed := fal
     if cmd.isEmpty || cmd.contains '\x00' then throw (.invalid "invalid pipe shell command")
     args := args ++ #["--", cmd]
   return ⟨args, true, fun _ => .ok ()⟩
+
+/-- Build a {lit}`display-popup` command with optional client/pane target and geometry. -/
+def displayPopup (target : Option PaneId) (opts : PopupOptions) :
+    Except Error (Command Unit) := do
+  let mut args := #["display-popup"]
+  if let some id := target then args := args ++ #["-t", id.render]
+  if opts.closeOnExit then args := args.push "-E"
+  if opts.borderless then args := args.push "-B"
+  if let some t := opts.title then
+    if t.contains '\x00' || t.toList.any (fun c => c.toNat < 32 || c.toNat == 127) then
+      throw (.invalid "invalid popup title")
+    args := args ++ #["-T", Internal.literalFormat t]
+  if let some dir := opts.directory then
+    let s := dir.toString
+    if s.isEmpty || s.contains '\x00' then throw (.invalid "invalid working directory")
+    args := args ++ #["-d", s]
+  if let some w := opts.width then args := args ++ #["-w", toString w.value]
+  if let some h := opts.height then args := args ++ #["-h", toString h.value]
+  if let some x := opts.x then args := args ++ #["-x", toString x]
+  if let some y := opts.y then args := args ++ #["-y", toString y]
+  args := args ++ (← envFlags opts.env)
+  let cmd ← opts.command.words
+  if cmd.isEmpty then return ⟨args, true, fun _ => .ok ()⟩
+  return ⟨args ++ #["--"] ++ cmd, true, fun _ => .ok ()⟩
 
 end Command
 end Tmux

@@ -1,6 +1,7 @@
 module
 
 public import Tmux.Capture
+import all Tmux.Scope
 
 /-! Option scope and sparse session hooks. Absence differs from an empty local value. -/
 

@@ -48,7 +48,7 @@ private def labelPane (c : Connection) : TmuxIO Unit := do
     name := "guest", width := 80
     command := .program "/bin/cat" #["-u"]
   }
-  c.linkWindow original guest 7
+  c.linkWindow original guest.session 7
 
   let before ← c.snapshot
   let launches ← c.clientCount
@@ -99,7 +99,7 @@ gone. After the supervisor identifies tmux, expect this line.
 3 appearances, 2 panes, 1 title change, stale target refused
 ```
 
-The call to [`Connection.paneRef`](../Tmux/Internal/Engine.lean) checks the
+The call to [`Connection.paneRef`](../Tmux/Scope.lean) checks the
 snapshot origin and membership locally (or use `onePaneRef`, `oneWindowRef`,
 `oneSessionRef` and `Selection.oneIO` to select and resolve in one step).
 [`setPaneTitle`](../Tmux/Connection.lean) checks the local socket pin metadata
@@ -161,14 +161,14 @@ yields `Error.wrongConnection`. A removed target can yield `Error.stale`.
 Closing a scope invalidates its connection. The earlier snapshot remains
 readable. A server at the same address can reuse an ID.
 
-With [`withConnection`](../Tmux/Internal/Engine.lean), supply the socket of
+With [`withConnection`](../Tmux/Scope.lean), supply the socket of
 a running server. The owner keeps the daemon. With `withPrivateServer`, the
 library starts a foreground daemon and collects it on return.
 
 To keep the callback result even when cleanup fails, use
-[`withConnectionReport`](../Tmux/Internal/Engine.lean) or
-[`withPrivateServerReport`](../Tmux/Internal/Engine.lean). Both return a
-[`ScopeReport`](../Tmux/Internal/Engine.lean). Learn how to
+[`withConnectionReport`](../Tmux/Scope.lean) or
+[`withPrivateServerReport`](../Tmux/Scope.lean). Both return a
+[`ScopeReport`](../Tmux/Scope.lean). Learn how to
 [check the two outcomes](cancel.md#account-for-cleanup).
 
 A single [request budget](../Tmux/Process.lean) covers queueing, qualification,

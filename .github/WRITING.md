@@ -41,7 +41,7 @@ the reader guessing.
 Write a complete Lean program in [`Examples/`](../Examples). Give it the
 imports a consumer needs, a module introduction and a documented `main`.
 Use the public API. Keep live examples self-contained with
-[`withPrivateServer`](../Tmux/Internal/Engine.lean) and deterministic pane
+[`withPrivateServer`](../Tmux/Scope.lean) and deterministic pane
 programs. Avoid depending on a login shell or a user's configuration.
 
 Put its exact stdout in a neighboring `.expected` file, including the last
@@ -122,7 +122,7 @@ A syntactically valid change can reverse the meaning of a predicate.
 - Link the first use of a public name to its reference. Until a reference
   is published, link to the defining Lean file. Use the declaration's
   actual namespace, including a final `?` or `!`. Give each name its own
-  link. For example, [`ScopeReport.result`](../Tmux/Internal/Engine.lean)
+  link. For example, [`ScopeReport.result`](../Tmux/Scope.lean)
   and [`Control.Report.result`](../Tmux/Control/Channel.lean) have
   different owners and failure modes. Follow each link in the rendered
   guide and check the signature against the example.
@@ -174,7 +174,7 @@ A later read can see a different graph. Describe independent native
 conformance cases alongside claims about the wire format.
 
 Use `--` for an invariant a maintainer could otherwise lose. Explain why
-the [probe](../Tmux/Internal/Engine.lean) expects a failure or why the
+the [probe](../Tmux/Scope.lean) expects a failure or why the
 [decoder](../Tmux/Protocol.lean) accepts a newline in a payload. Remove
 line-by-line narration, commented code and temporary review notes.
 

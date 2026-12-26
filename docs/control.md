@@ -14,7 +14,7 @@ when choosing window dimensions. Per-pane output suppression via
 
 ## Observe one echo
 
-From a checkout with [Lean 4.37.0 and tmux](../.github/CONTRIBUTING.md#set-up-lean),
+From a checkout with [Lean 4.37.1 and tmux](../.github/CONTRIBUTING.md#set-up-lean),
 build the optional module and run [the example](../Examples/Control.lean).
 It starts a [private server](../Tmux/Scope.lean) with `cat` in
 its only pane. The terminal echoes `ready` as you type. Without Enter,
@@ -155,7 +155,7 @@ encoding. See [layout geometry](layouts.md#read-the-geometry) and the
 
 ## Throughput and runtime limits
 
-On Lean 4.37.0, the control reader reads one byte per call (`Handle.read 1`
+On Lean 4.37.1, the control reader reads one byte per call (`Handle.read 1`
 in [`Transport.lean`](../Tmux/Control/Transport.lean)) because
 `IO.FS.Handle.read` delegates to blocking `std::fread`. Internal wait gates
 use a monotonic-epoch `Gate` with 1 to 5 ms bounded `IO.sleep` backoff

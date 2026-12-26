@@ -120,7 +120,7 @@ private def checked {α} (file : FilePath) : Except String α → IO α
   | .ok value => pure value
   | .error msg => throw (IO.userError s!"{file}: {msg}")
 
-/-- Extract the pinned Lean version (e.g. {lit}`4.37.0`) from {lit}`lean-toolchain`. -/
+/-- Extract the pinned Lean version (e.g. {lit}`4.37.1`) from {lit}`lean-toolchain`. -/
 private def pinnedLeanVersion : IO String := do
   let raw := (← IO.FS.readFile "lean-toolchain").trimAscii.toString
   let [_, tag] := raw.splitOn ":v"
@@ -165,8 +165,8 @@ private def selfTest : IO Unit := do
       !(render examples (stale.dropEnd 4).toString).isOk &&
       !(inventory #["Hidden.lean"] #[]).isOk &&
       !(links "[bad][missing]").isOk && !(links "[bad](file").isOk &&
-      (checkToolchainRefs "4.37.0" "Use Lean 4.37.0 and Lake 4.37.").isOk &&
-      !(checkToolchainRefs "4.37.0" "Use Lean 4.36.0.").isOk &&
+      (checkToolchainRefs "4.37.1" "Use Lean 4.37.1 and Lake 4.37.").isOk &&
+      !(checkToolchainRefs "4.37.1" "Use Lean 4.36.0.").isOk &&
       (checkConsolePrereqs "```console\n$ lake build\n```\n").isOk &&
       !(checkConsolePrereqs "```console\n$ tmux new-session -d\n```\n").isOk do
     throw (IO.userError "stale documentation escaped validation")

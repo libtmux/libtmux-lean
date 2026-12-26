@@ -88,7 +88,7 @@ cannot satisfy a wait. The library leaves the owner's hooks intact.
 
 ## Qualify the library
 
-[CI](../.github/workflows/ci.yml) gates Ubuntu 24.04 on Lean `4.37.0` without
+[CI](../.github/workflows/ci.yml) gates Ubuntu 24.04 on Lean `4.37.1` without
 tmux, runs live Ubuntu jobs for 3.3a and 3.8a, and runs a live `macos-latest`
 job. Each live job verifies the executable and
 the daemon and installs the proposed revision in a new Lake project.

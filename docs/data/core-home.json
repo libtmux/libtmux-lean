@@ -1,0 +1,28 @@
+{
+  "objects": {
+    "server": "Tmux.Connection",
+    "session": "Tmux.Session",
+    "window": "Tmux.Window",
+    "pane": "Tmux.Pane"
+  },
+  "association": "Tmux.WindowLink",
+  "wraps": {
+    "server": "A connection to one tmux daemon",
+    "window": "A window that can be shared across sessions"
+  },
+  "capabilities": {
+    "objects": "Tmux.Snapshot",
+    "ids": "Tmux.PaneId",
+    "queries": "Tmux.Selection.filter",
+    "errors": "Tmux.Error",
+    "servers": "Tmux.withPrivateServer",
+    "connect": "Tmux.withConnection",
+    "traversal": "Tmux.Connection.snapshot",
+    "send-keys": "Tmux.Connection.sendKeys",
+    "control-mode": "Tmux.Connection.withControl",
+    "watch-other": "Tmux.Connection.waitForText",
+    "capture": "Tmux.Connection.captureBytes",
+    "argv": "Tmux.Command",
+    "version-gate": "Tmux.Error.unsupported"
+  }
+}

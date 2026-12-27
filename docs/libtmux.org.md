@@ -36,8 +36,8 @@ has no runtime dependency on the site or its tooling.
 
 ## Inspect what readers get
 
-Follow the [site commands][commands] to render one version locally.
-Open `/en/lean/latest/` for a trunk build. Run the full site audit
+Follow the [site commands][commands] to render the pages locally.
+Open `/lean/`. Run the full site audit
 before relying on search or links to another port.
 
 1. Copy the Lake requirement from the getting-started guide. The
@@ -54,12 +54,12 @@ before relying on search or links to another port.
    and the Markdown views.
 4. Check the [guide to proofs](proofs.md), [cancellation](cancel.md)
    and [control mode](control.md) on a narrow screen. Inspect the
-   signature wrapping, copy buttons and version switcher.
+   signature wrapping and copy buttons.
 
 The [page tests][pages] compare the copied files, HTML anchors, Markdown
 source ranges and public inventory against the selected library. The
-workflow uploads `docs-lean-<version>` and a separate
-`docs-lean-<version>-publication` descriptor. Download both from the
+workflow uploads `docs-lean-latest` and a separate
+`docs-lean-latest-publication` descriptor. Download both from the
 same run and compare the revision and artifact digest before review.
 
 ## Update the shared workflow pin
@@ -75,22 +75,21 @@ fails on a branch name, mismatched pins or stale links.
 Pull requests and ordinary pushes cannot publish. The manual workflow
 defaults to building only. Keep `publish` off while reviewing a tree.
 An authorized publication requires a manual dispatch from `master`,
-a successful build, the `docs` environment and a role scoped to the
-selected `lean/<version>` tree. Only that job requests an identity token.
+a successful build, the `docs` environment and a role scoped to
+`lean/`. Only that job requests an identity token.
 
-Follow the [version policy][versions]. Use `latest` for trunk. The
-newest stable release becomes canonical once it exists. Preserve an
-immutable tree for each tag. A prerelease may supply `next`, which
-must resolve to its immutable tag. A backport keeps its own version.
+The site holds one copy of the Lean docs, at
+[libtmux.org/lean](https://libtmux.org/lean/). It describes `master`, and
+each publication replaces it. The source at each Git tag records what a
+release contained.
 
-After an approved publication, check `manifest/lean.json`, the merged
-version selector, canonical URLs, search and source links. Verify the
+After an approved publication, check `/lean/build-provenance.json`,
+canonical URLs, search and source links. Verify the
 public destination before adding a site badge or registry link.
 
-[setup]: https://github.com/libtmux/docs/blob/950361e9f3b33e56b2d4e884baa48fff6b56d8cc/.github/CONTRIBUTING.md#rebuild-the-lean-reference-and-the-lake-example
-[commands]: https://github.com/libtmux/docs/blob/950361e9f3b33e56b2d4e884baa48fff6b56d8cc/scripts/README.md#lean-library-builds
-[adapter]: https://github.com/libtmux/docs/blob/950361e9f3b33e56b2d4e884baa48fff6b56d8cc/packages/api-model/src/languages/lean.ts
-[pages]: https://github.com/libtmux/docs/blob/950361e9f3b33e56b2d4e884baa48fff6b56d8cc/site/test/lean-pages.test.ts
-[build]: https://github.com/libtmux/docs/blob/950361e9f3b33e56b2d4e884baa48fff6b56d8cc/.github/workflows/port-docs.yml
-[publisher]: https://github.com/libtmux/docs/blob/950361e9f3b33e56b2d4e884baa48fff6b56d8cc/.github/workflows/reusable-deploy.yml
-[versions]: https://github.com/libtmux/docs/blob/950361e9f3b33e56b2d4e884baa48fff6b56d8cc/scripts/publish-plan.mjs
+[setup]: https://github.com/libtmux/docs/blob/1010a994972b4cfe39be5ca33076357ed38e6ed7/.github/CONTRIBUTING.md#rebuild-the-lean-reference-and-the-lake-example
+[commands]: https://github.com/libtmux/docs/blob/1010a994972b4cfe39be5ca33076357ed38e6ed7/scripts/README.md#lean-library-builds
+[adapter]: https://github.com/libtmux/docs/blob/1010a994972b4cfe39be5ca33076357ed38e6ed7/packages/api-model/src/languages/lean.ts
+[pages]: https://github.com/libtmux/docs/blob/1010a994972b4cfe39be5ca33076357ed38e6ed7/site/test/lean-pages.test.ts
+[build]: https://github.com/libtmux/docs/blob/1010a994972b4cfe39be5ca33076357ed38e6ed7/.github/workflows/port-docs.yml
+[publisher]: https://github.com/libtmux/docs/blob/1010a994972b4cfe39be5ca33076357ed38e6ed7/.github/workflows/reusable-deploy.yml

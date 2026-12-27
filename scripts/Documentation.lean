@@ -187,7 +187,9 @@ def main (args : List String) : IO Unit := do
   let examples ← loadExamples
   let mut pages : Array FilePath := #["README.md", "CHANGELOG.md", "AGENTS.md", "scripts/README.md"]
   for dir in ["docs", ".github"] do
-    pages := pages ++ (← FilePath.walkDir dir).filter (·.extension == some "md")
+    -- The pages of libtmux.org link by web address, which its own build checks.
+    pages := pages ++ (← FilePath.walkDir dir).filter fun path =>
+      path.extension == some "md" && !path.toString.startsWith "docs/pages/"
   let mut used := #[]
   let mut total := 0
   let mut changed := #[]

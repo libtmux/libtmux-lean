@@ -2,7 +2,7 @@
 
 Use the [Lean documentation workflow](../.github/workflows/docs.yml)
 to build the guides, examples and API for a single Git revision. A pull
-request produces a downloadable tree. It has no publishing permissions.
+request builds and checks the pages. It has no publishing permissions.
 Readers can [install the library from Git](../README.md#install-from-git)
 while hosting and registry publication are pending.
 
@@ -58,38 +58,39 @@ before relying on search or links to another port.
 
 The [page tests][pages] compare the copied files, HTML anchors, Markdown
 source ranges and public inventory against the selected library. The
-workflow uploads `docs-lean-latest` and a separate
-`docs-lean-latest-publication` descriptor. Download both from the
-same run and compare the revision and artifact digest before review.
+workflow runs them before it can publish. A pull request keeps its pages
+for a week as the artifact `docs-lean`. Download it, and compare its
+`build-provenance.json` with the revision under review.
 
 ## Update the shared workflow pin
 
 Review one public `libtmux/docs` commit containing the Lean adapter.
-Pin [the build][build] and [the publisher][publisher] to its full SHA
-in the [caller](../.github/workflows/docs.yml). Update the shared
-links below at the same time. [Check.lean](../scripts/Check.lean)
-fails on a branch name, mismatched pins or stale links.
+Pin [the build][build] to its full SHA in the
+[workflow](../.github/workflows/docs.yml). Update the shared links
+below at the same time. [Check.lean](../scripts/Check.lean) fails on
+a branch name or stale links.
 
-## Publication is a separate decision
+## What publishes
 
-Pull requests and ordinary pushes cannot publish. The manual workflow
-defaults to building only. Keep `publish` off while reviewing a tree.
-An authorized publication requires a manual dispatch from `master`,
-a successful build, the `docs` environment and a role scoped to
-`lean/`. Only that job requests an identity token.
+A push to `master` publishes the docs at
+[libtmux.org/lean](https://libtmux.org/lean/), and so does a `v*`
+release tag, so that the install commands name the new release. Both
+build the newest `master`. A pull request publishes nothing. To check
+another branch without publishing it, run the workflow there:
 
-The site holds one copy of the Lean docs, at
-[libtmux.org/lean](https://libtmux.org/lean/). It describes `master`, and
-each publication replaces it. The source at each Git tag records what a
-release contained.
+```console
+$ gh workflow run docs.yml --ref BRANCH
+```
 
-After an approved publication, check `/lean/build-provenance.json`,
-canonical URLs, search and source links. Verify the
-public destination before adding a site badge or registry link.
+The site holds one copy of the Lean docs, and each publication replaces
+it. The source at each Git tag records what a release contained.
 
-[setup]: https://github.com/libtmux/docs/blob/3aace0ad568ec580a8ca81f0154f75dec6ed4c26/.github/CONTRIBUTING.md#rebuild-the-lean-reference-and-the-lake-example
-[commands]: https://github.com/libtmux/docs/blob/3aace0ad568ec580a8ca81f0154f75dec6ed4c26/scripts/README.md#lean-library-builds
-[adapter]: https://github.com/libtmux/docs/blob/3aace0ad568ec580a8ca81f0154f75dec6ed4c26/packages/api-model/src/languages/lean.ts
-[pages]: https://github.com/libtmux/docs/blob/3aace0ad568ec580a8ca81f0154f75dec6ed4c26/site/test/lean-pages.test.ts
-[build]: https://github.com/libtmux/docs/blob/3aace0ad568ec580a8ca81f0154f75dec6ed4c26/.github/workflows/port-docs.yml
-[publisher]: https://github.com/libtmux/docs/blob/3aace0ad568ec580a8ca81f0154f75dec6ed4c26/.github/workflows/reusable-deploy.yml
+After a publication, check `/lean/build-provenance.json`, canonical URLs,
+search and source links. Verify the public destination before adding a
+site badge or registry link.
+
+[setup]: https://github.com/libtmux/docs/blob/0823b0fcc9ff396f3eae6122577af058f2b835f5/.github/CONTRIBUTING.md#rebuild-the-lean-reference-and-the-lake-example
+[commands]: https://github.com/libtmux/docs/blob/0823b0fcc9ff396f3eae6122577af058f2b835f5/scripts/README.md#lean-library-builds
+[adapter]: https://github.com/libtmux/docs/blob/0823b0fcc9ff396f3eae6122577af058f2b835f5/packages/api-model/src/languages/lean.ts
+[pages]: https://github.com/libtmux/docs/blob/0823b0fcc9ff396f3eae6122577af058f2b835f5/site/test/lean-pages.test.ts
+[build]: https://github.com/libtmux/docs/blob/0823b0fcc9ff396f3eae6122577af058f2b835f5/action.yml

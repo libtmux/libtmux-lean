@@ -1,0 +1,568 @@
+[
+  {
+    "port": "lean",
+    "owner": "Command",
+    "names": [
+      "breakPane",
+      "newSession",
+      "newWindow",
+      "sendKeys",
+      "clearHistory",
+      "killPane",
+      "killSession",
+      "killWindow",
+      "pipePane",
+      "renameSession",
+      "renameWindow",
+      "resizePane",
+      "respawnPane",
+      "selectPane",
+      "selectWindow",
+      "swapPane",
+      "displayPopup"
+    ],
+    "kind": "builds",
+    "why": "These functions return typed command values. Connection operations submit them.",
+    "evidence": [
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def breakPane"
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def newSession"
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def newWindow"
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def sendKeys"
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def clearHistory ("
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def killPane ("
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def killSession ("
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def killWindow ("
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def pipePane ("
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def renameSession ("
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def renameWindow ("
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def resizePane ("
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def respawnPane ("
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def selectPane ("
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def selectWindow ("
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def swapPane ("
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "def displayPopup ("
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lean",
+    "owner": "Connection",
+    "names": [
+      "waitForText"
+    ],
+    "kind": "other-command",
+    "why": "Polls joined pane captures for a substring. No named wait channel is involved.",
+    "evidence": [
+      {
+        "at": "Tmux/Capture.lean",
+        "has": [
+          "capture c b pane { joinWrapped := true }"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lean",
+    "owner": "Hook",
+    "names": [
+      "afterCapturePane",
+      "afterDisplayMessage",
+      "afterSelectPane",
+      "afterSplitWindow"
+    ],
+    "kind": "values",
+    "why": "These constructors identify hook events.",
+    "evidence": [
+      {
+        "at": "Tmux/Options.lean",
+        "has": [
+          "inductive Hook where"
+        ]
+      },
+      {
+        "at": "Tmux/Options.lean",
+        "has": [
+          "| .afterCapturePane =>"
+        ]
+      },
+      {
+        "at": "Tmux/Options.lean",
+        "has": [
+          "| .afterDisplayMessage =>"
+        ]
+      },
+      {
+        "at": "Tmux/Options.lean",
+        "has": [
+          "| .afterSelectPane =>"
+        ]
+      },
+      {
+        "at": "Tmux/Options.lean",
+        "has": [
+          "| .afterSplitWindow =>"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lean",
+    "owner": "HookUpdate",
+    "names": [
+      "append"
+    ],
+    "kind": "values",
+    "why": "The constructor selects how an update will treat existing entries.",
+    "evidence": [
+      {
+        "at": "Tmux/Options.lean",
+        "has": [
+          "inductive HookUpdate where"
+        ]
+      },
+      {
+        "at": "Tmux/Options.lean",
+        "has": [
+          "| append"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lean",
+    "owner": "PaneStep",
+    "names": [
+      "split",
+      "resize",
+      "respawn",
+      "clearHistory",
+      "pipe"
+    ],
+    "kind": "builds",
+    "why": "The steps are data until a plan runs them.",
+    "evidence": [
+      {
+        "at": "Tmux/Plan.lean",
+        "has": [
+          "| split (opts : SplitOptions)"
+        ]
+      },
+      {
+        "at": "Tmux/Plan.lean",
+        "has": [
+          "| resize (direction : ResizeDirection)"
+        ]
+      },
+      {
+        "at": "Tmux/Plan.lean",
+        "has": [
+          "| respawn (opts : RespawnOptions"
+        ]
+      },
+      {
+        "at": "Tmux/Plan.lean",
+        "has": [
+          "| clearHistory"
+        ]
+      },
+      {
+        "at": "Tmux/Plan.lean",
+        "has": [
+          "| pipe (shellCommand : Option String)"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lean",
+    "owner": "Snapshot",
+    "names": [
+      "windowLinks",
+      "windowLinksIn",
+      "windowLinksFor",
+      "findPane?",
+      "findSession?",
+      "findWindow?"
+    ],
+    "kind": "no-send",
+    "why": "These read immutable data captured during acquisition.",
+    "evidence": [
+      {
+        "at": "Tmux/Model.lean",
+        "has": [
+          "⟨s, s.links⟩"
+        ]
+      },
+      {
+        "at": "Tmux/Model.lean",
+        "has": [
+          "⟨s, s.linksBySession.getD id #[]⟩"
+        ]
+      },
+      {
+        "at": "Tmux/Model.lean",
+        "has": [
+          "⟨s, s.linksByWindow.getD id #[]⟩"
+        ]
+      },
+      {
+        "at": "Tmux/Model.lean",
+        "has": [
+          "s.paneTable.index[id]?"
+        ]
+      },
+      {
+        "at": "Tmux/Model.lean",
+        "has": [
+          "s.sessionTable.index[id]?"
+        ]
+      },
+      {
+        "at": "Tmux/Model.lean",
+        "has": [
+          "s.windowTable.index[id]?"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lean",
+    "owner": "WindowOptions",
+    "names": [
+      "select"
+    ],
+    "kind": "values",
+    "why": "The field controls initial selection when creating a window.",
+    "evidence": [
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "structure WindowOptions where"
+        ]
+      },
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "Whether to select the new window."
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lean",
+    "owner": "Connection",
+    "names": [
+      "waitFor"
+    ],
+    "kind": "other-command",
+    "why": "Polls the caller's probe until it returns a value. No named wait channel is involved.",
+    "evidence": [
+      {
+        "at": "Tmux/Capture.lean",
+        "has": [
+          "if let some found ← probe c then"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lean",
+    "names": [
+      "clearHistory"
+    ],
+    "commands": [
+      "clear-prompt-history"
+    ],
+    "kind": "other-command",
+    "why": "Clears pane scrollback with clear-history. Prompt history is left alone.",
+    "evidence": [
+      {
+        "at": "Tmux/Command.lean",
+        "has": [
+          "⟨#[\"clear-history\", \"-t\", pane.render]"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lean",
+    "owner": "WellFormed",
+    "names": [
+      "linksByWindow_spec"
+    ],
+    "kind": "no-send",
+    "why": "A proof field about the snapshot index. It has no runtime effect.",
+    "evidence": [
+      {
+        "at": "Tmux/Proofs/Snapshot.lean",
+        "has": [
+          "linksByWindow_spec : ∀ wid l, l ∈ (s.windowLinksFor wid).toArray ↔"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lean",
+    "owner": "WindowPred",
+    "names": [
+      "links"
+    ],
+    "kind": "values",
+    "why": "The function builds a predicate that counts window placements.",
+    "evidence": [
+      {
+        "at": "Tmux/Query/Predicate.lean",
+        "has": [
+          "def links (q : Quantifier) (active : Bool) : WindowPred"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lean",
+    "owner": "WindowAtom",
+    "names": [
+      "links"
+    ],
+    "kind": "values",
+    "why": "The constructor counts placements in a window predicate.",
+    "evidence": [
+      {
+        "at": "Tmux/Query/Predicate.lean",
+        "has": [
+          "inductive WindowAtom where"
+        ]
+      },
+      {
+        "at": "Tmux/Query/Predicate.lean:323",
+        "has": [
+          "| links (quantifier : Quantifier) (active : Bool)"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lean",
+    "owner": "Control",
+    "names": [
+      "waitForText"
+    ],
+    "kind": "other-command",
+    "why": "Polls joined pane captures for a substring. No named wait channel is involved.",
+    "evidence": [
+      {
+        "at": "Tmux/Control.lean",
+        "has": [
+          "captureArgs pane.id.render { joinWrapped := true }"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lean",
+    "owner": "NativeFeature",
+    "names": [
+      "clearHistoryHyperlink",
+      "copyModeDiscard",
+      "copyModeKey",
+      "copyModeScroll",
+      "displayPopupFlags",
+      "newWindowEmpty",
+      "respawnPaneEmpty",
+      "respawnWindowEmpty",
+      "sendKeysFlags",
+      "switchClientOverlay",
+      "waitForOptions"
+    ],
+    "kind": "values",
+    "why": "These constructors name the native feature that a release refuses.",
+    "evidence": [
+      {
+        "at": "Tmux/Error.lean",
+        "has": [
+          "inductive NativeFeature where"
+        ]
+      },
+      {
+        "at": "Tmux/Error.lean",
+        "has": [
+          "| clearHistoryHyperlink"
+        ]
+      },
+      {
+        "at": "Tmux/Error.lean",
+        "has": [
+          "| copyModeDiscard"
+        ]
+      },
+      {
+        "at": "Tmux/Error.lean",
+        "has": [
+          "| copyModeKey"
+        ]
+      },
+      {
+        "at": "Tmux/Error.lean",
+        "has": [
+          "| copyModeScroll"
+        ]
+      },
+      {
+        "at": "Tmux/Error.lean",
+        "has": [
+          "| displayPopupFlags"
+        ]
+      },
+      {
+        "at": "Tmux/Error.lean",
+        "has": [
+          "| newWindowEmpty"
+        ]
+      },
+      {
+        "at": "Tmux/Error.lean",
+        "has": [
+          "| respawnPaneEmpty"
+        ]
+      },
+      {
+        "at": "Tmux/Error.lean",
+        "has": [
+          "| respawnWindowEmpty"
+        ]
+      },
+      {
+        "at": "Tmux/Error.lean",
+        "has": [
+          "| sendKeysFlags"
+        ]
+      },
+      {
+        "at": "Tmux/Error.lean",
+        "has": [
+          "| switchClientOverlay"
+        ]
+      },
+      {
+        "at": "Tmux/Error.lean",
+        "has": [
+          "| waitForOptions"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "lean",
+    "owner": "Notification",
+    "names": [
+      "unlinkedWindowClose",
+      "windowClose"
+    ],
+    "kind": "values",
+    "why": "These constructors report a closed window to a control client.",
+    "evidence": [
+      {
+        "at": "Tmux/Control/Protocol.lean",
+        "has": [
+          "inductive Notification where"
+        ]
+      },
+      {
+        "at": "Tmux/Control/Protocol.lean",
+        "has": [
+          "| unlinkedWindowClose (window : WindowId)"
+        ]
+      },
+      {
+        "at": "Tmux/Control/Protocol.lean",
+        "has": [
+          "| windowClose (window : WindowId)"
+        ]
+      }
+    ]
+  }
+]

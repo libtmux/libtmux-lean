@@ -22,10 +22,10 @@ It builds every library module, checks imports and lint, runs the counted
 [test driver](../Tests/Main.lean) and checks expected compiler diagnostics.
 A deliberate failed assertion must fail with the right message.
 
-The same check compares the [two site workflow pins](../.github/workflows/docs.yml)
-and the [shared build instructions](../docs/libtmux.org.md#update-the-shared-workflow-pin).
-A branch name or a different revision for the publisher fails before
-Lake runs. Review both upstream workflows before updating the pins.
+The same check compares the [docs action's pin](../.github/workflows/docs.yml)
+with the [shared build instructions](../docs/libtmux.org.md#update-the-shared-workflow-pin).
+A branch name or an older revision in the guide fails before Lake
+runs. Review the upstream action before updating the pin.
 
 Lake 4.37 [imports each named module][lint-source] into a fresh environment.
 The script runs the default lint check and then lints every module in

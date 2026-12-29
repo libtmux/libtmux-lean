@@ -1,0 +1,79 @@
+schema = 1
+
+[ports.lean]
+projectName = "libtmux-lean"
+logoLanguage = "lean"
+shortName = "Ln"
+name = "Lean"
+language = "Lean"
+packageName = "libtmux"
+repo = "libtmux/libtmux-lean"
+checkout = "~/work/libtmux/libtmux-lean"
+worktree = "~/work/libtmux/libtmux-lean-docs"
+tagGrammar = "semver"
+renderer = "astro"
+referenceKind = "model"
+generator = "Lean compiler declarations, docstrings and source ranges"
+installRevision = "6285b47a678fe6dbbae54d72684d10f2a638f1c4"
+installNote = "Install the library from Git with Lake. Commit lean-toolchain and lake-manifest.json so another checkout resolves the same compiler and library."
+
+[ports.lean.source]
+path = "Tmux"
+ref = "master"
+
+[ports.lean.docsDispatch]
+workflow = "docs.yml"
+ref = "master"
+
+[ports.lean.productAvailability]
+workspace = "excluded"
+mcp = "excluded"
+
+[[ports.lean.packages]]
+id = "core"
+name = "libtmux"
+require = "Tmux"
+
+[ports.lean.packages.source]
+path = "Tmux"
+ref = "6285b47a678fe6dbbae54d72684d10f2a638f1c4"
+
+[[ports.lean.installs]]
+label = "Lake"
+target = "lakefile.toml"
+lang = "toml"
+filename = "lakefile.toml"
+code = '''
+[[require]]
+name = "libtmux"
+git = "https://github.com/libtmux/libtmux-lean.git"
+rev = {revision}'''
+note = "Append this dependency to lakefile.toml in a Lean 4.37.0 project. Run lake --wfail update and lake build. Import Tmux.Pure for recordings or Tmux for live calls on Linux or macOS with stable tmux 3.3a or later."
+
+[ports.lean.initProject]
+lang = "console"
+code = "lake +leanprover/lean4:v4.37.0 new downstream exe && cd downstream"
+
+[ports.lean.installForms.release]
+code = '''
+[[require]]
+name = "libtmux"
+git = "https://github.com/libtmux/libtmux-lean.git"
+rev = "6285b47a678fe6dbbae54d72684d10f2a638f1c4"'''
+lang = "toml"
+
+[ports.lean.installForms.prerelease]
+code = '''
+[[require]]
+name = "libtmux"
+git = "https://github.com/libtmux/libtmux-lean.git"
+rev = "6285b47a678fe6dbbae54d72684d10f2a638f1c4"'''
+lang = "toml"
+
+[ports.lean.installForms.git]
+code = '''
+[[require]]
+name = "libtmux"
+git = "https://github.com/libtmux/libtmux-lean.git"
+rev = "6285b47a678fe6dbbae54d72684d10f2a638f1c4"'''
+lang = "toml"

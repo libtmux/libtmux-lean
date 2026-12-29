@@ -1,0 +1,15 @@
+{
+  "typed-graph": [
+    "Tmux.Connection",
+    "Tmux.Connection.snapshot",
+    "Tmux.Connection.oneWindowRef",
+    "Tmux.Selection.one",
+    "Tmux.Connection.createSession",
+    "Tmux.Connection.linkWindow",
+    "Tmux.Selection.filter",
+    "Tmux.Connection.paneRef",
+    "Tmux.Connection.setPaneTitle",
+    "Tmux.Connection.killPane",
+    "Tmux.withPrivateServer"
+  ]
+}

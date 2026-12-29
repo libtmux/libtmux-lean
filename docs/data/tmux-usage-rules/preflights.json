@@ -1,0 +1,33 @@
+[
+  {
+    "port": "lean",
+    "command": "run-shell",
+    "why": "A Connection compares its pinned socket with the endpoint before every command, and probes the daemon with run-shell -C when it has no pin or the two differ, so the check is the library's own and not a send of the method that triggers it. No method is credited with it for that reason; the functions that open a connection, which always probe, carry an incidental claim.",
+    "evidence": [
+      {
+        "at": "Tmux/Scope.lean",
+        "has": [
+          "if ← pinValid c then return"
+        ]
+      },
+      {
+        "at": "Tmux/Scope.lean",
+        "has": [
+          "  probeEndpoint c b"
+        ]
+      },
+      {
+        "at": "Tmux/Scope.lean",
+        "has": [
+          "probe c.executable c.endpoint.path b"
+        ]
+      },
+      {
+        "at": "Tmux/Scope.lean",
+        "has": [
+          "#[\"run-shell\", \"-C\", word]"
+        ]
+      }
+    ]
+  }
+]

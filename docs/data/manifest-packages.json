@@ -1,0 +1,14 @@
+{
+  "repo": "libtmux/libtmux-lean",
+  "revision": "6285b47a678fe6dbbae54d72684d10f2a638f1c4",
+  "distributions": [
+    {
+      "name": "libtmux",
+      "version": "0.2.0",
+      "manifest": "lakefile.toml",
+      "repo": "libtmux/libtmux-lean",
+      "revision": "6285b47a678fe6dbbae54d72684d10f2a638f1c4"
+    }
+  ],
+  "units": []
+}

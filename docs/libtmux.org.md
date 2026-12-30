@@ -89,8 +89,8 @@ After a publication, check `/lean/build-provenance.json`, canonical URLs,
 search and source links. Verify the public destination before adding a
 site badge or registry link.
 
-[setup]: https://github.com/libtmux/docs/blob/dfd299261c447a126000ddc68dec57538dd56fbd/.github/CONTRIBUTING.md#rebuild-the-lean-reference-and-the-lake-example
-[commands]: https://github.com/libtmux/docs/blob/dfd299261c447a126000ddc68dec57538dd56fbd/scripts/README.md#lean-library-builds
-[adapter]: https://github.com/libtmux/docs/blob/dfd299261c447a126000ddc68dec57538dd56fbd/packages/api-model/src/languages/lean.ts
-[pages]: https://github.com/libtmux/docs/blob/dfd299261c447a126000ddc68dec57538dd56fbd/site/test/lean-pages.test.ts
-[build]: https://github.com/libtmux/docs/blob/dfd299261c447a126000ddc68dec57538dd56fbd/action.yml
+[setup]: https://github.com/libtmux/docs/blob/ae77b024bfe46d182408b2292f6a1cc4bb0b73a9/.github/CONTRIBUTING.md#rebuild-the-lean-reference-and-the-lake-example
+[commands]: https://github.com/libtmux/docs/blob/ae77b024bfe46d182408b2292f6a1cc4bb0b73a9/scripts/README.md#lean-library-builds
+[adapter]: https://github.com/libtmux/docs/blob/ae77b024bfe46d182408b2292f6a1cc4bb0b73a9/packages/api-model/src/languages/lean.ts
+[pages]: https://github.com/libtmux/docs/blob/ae77b024bfe46d182408b2292f6a1cc4bb0b73a9/site/test/lean-pages.test.ts
+[build]: https://github.com/libtmux/docs/blob/ae77b024bfe46d182408b2292f6a1cc4bb0b73a9/action.yml

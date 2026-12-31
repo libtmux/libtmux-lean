@@ -124,6 +124,32 @@ private def exits (c : Connection) : Scenario Unit := do
   verify (killed == .signaled ⟨some 9, some "KILL"⟩) s!"SIGKILL, got {repr killed}"
   stubborn.close
 
+/-- {lit}`terminate` signals only the program the handle started. After a respawn the pane
+holds another process, which must outlive both signals. A call that read the pane's
+process ID at that moment would end the newcomer instead. -/
+private def replaced (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let p ← c.startProgram s #["sleep", "600"]
+  let id := p.pane.id.render
+  let state := do
+    let out ← c.raw #["display-message", "-p", "-t", id, "#{pane_pid} #{pane_dead}"]
+    return (String.fromUTF8! out.stdout).trimAscii.toString
+  let first ← state
+  let _ ← c.raw #["respawn-pane", "-k", "-t", id, "sleep", "601"]
+  let second ← state
+  verify (second != first && second.endsWith " 0") s!"respawned from {first} to {second}"
+  for force in [false, true] do
+    let result ← (p.terminate (force := force)).toBaseIO
+    let got := match result with
+      | .ok () => "a signal sent"
+      | .error e => toString e
+    verify (result matches .error (.stale _)) s!"terminate (force := {force}) got {got}"
+  IO.sleep 300
+  let last ← state
+  verify (last == second) s!"the respawned program changed from {second} to {last}"
+  p.close
+  verify ((← c.snapshot).panes.size == 1) "close removes the created pane after a respawn"
+
 /-- Each word reaches the program as written. A shell or tmux's own parser in the path
 would split the space, expand the dollar or the format, drop the empty word, or end the
 command at the semicolon. A one-word program sent bare would be a shell command line. -/
@@ -230,7 +256,7 @@ private def refusal (c : Connection) : Scenario Unit := do
   refused c (old.runProgram s #["true"]) feature
   refused c (old.withProgram s #["true"] fun _ => pure ()) feature
   let held : OwnedProgram :=
-    ⟨← c.onePaneRef before.panes, ← c.oneWindowRef before.windows, old, ← IO.mkRef false⟩
+    ⟨← c.onePaneRef before.panes, ← c.oneWindowRef before.windows, old, 0, ← IO.mkRef false⟩
   refused c held.poll feature
   refused c held.wait feature
   refused c held.collect feature
@@ -249,6 +275,6 @@ public def programs : Suite Unit := do
     able.set (c.supports .programOwned)
     refusal c
   if ← able.get then
-    for work in [exits, arguments, cleanup, bounded] do scenario work
+    for work in [exits, replaced, arguments, cleanup, bounded] do scenario work
 
 end Tests

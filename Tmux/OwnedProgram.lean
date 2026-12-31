@@ -27,6 +27,9 @@ structure OwnedProgram where
   window : WindowRef
   /-- The connection that created the pane and checks every later request. -/
   private parent : Connection
+  /-- The process ID tmux reported for the program in the command queue that started it.
+  {lit}`OwnedProgram.terminate` signals this process and no other. -/
+  private birth : Nat
   /-- Set once the pane is known to be gone, so a second close sends nothing. -/
   private released : IO.Ref Bool
 
@@ -186,20 +189,27 @@ def fields : Format.Schema .panes (PaneId × Reading) :=
     Format.stringField (.ofString "pane_pid") <*>
     Format.natField (.ofString "history_size")
 
-/-- Read the pane's own row. Its window never holds another pane unless the caller adds
-one, and the filter drops those. A missing pane raises {name}`Error.stale`. -/
-def read (c : Connection) (b : Budget) (pane : PaneRef) : TmuxIO Reading := do
-  let id := pane.id.render
-  TmuxIO.ofExcept (fields.validate c.daemon.version)
-  let words := #["list-panes", "-t", id, "-f", "#{==:#{pane_id}," ++ id ++ "}",
-    "-F", fields.render]
-  let bytes ← execute c b #[words] false (some id)
-  match ← TmuxIO.ofExcept (fields.decode bytes { bytes := b.stdoutLimit }) with
-  | #[] => throw (.stale id)
+/-- The command that lists the pane's own row. Its window never holds another pane
+unless the caller adds one, and the filter drops those. -/
+def row (pane : PaneId) : Array String :=
+  let id := pane.render
+  #["list-panes", "-t", id, "-f", "#{==:#{pane_id}," ++ id ++ "}", "-F", fields.render]
+
+/-- Decode the reply to {name}`row`. No row means the pane is gone, which is
+{name}`Error.stale`. -/
+def Reading.ofRow (pane : PaneId) (bytes : ByteArray) (limit : Nat) : Except Error Reading := do
+  match ← fields.decode bytes { bytes := limit } with
+  | #[] => throw (.stale pane.render)
   | #[(seen, reading)] =>
-    unless seen == pane.id do throw (.protocol "another pane answered the exit reading")
+    unless seen == pane do throw (.protocol "another pane answered the exit reading")
     return reading
   | _ => throw (.protocol "expected one row for the owned pane")
+
+/-- Read the pane's own row. A missing pane raises {name}`Error.stale`. -/
+def read (c : Connection) (b : Budget) (pane : PaneRef) : TmuxIO Reading := do
+  TmuxIO.ofExcept (fields.validate c.daemon.version)
+  let bytes ← execute c b #[row pane.id] false (some pane.id.render)
+  TmuxIO.ofExcept (Reading.ofRow pane.id bytes b.stdoutLimit)
 
 /-- The program has ended once tmux has both closed the terminal and collected the
 program. Either can come first, and output can still arrive between them. -/
@@ -299,8 +309,10 @@ def dispose (p : OwnedProgram) : BaseIO (Option String) := do
   IO.wait task
 
 /-- Create the pane with a placeholder, arm retention and only then start the program,
-so a program that exits at once still leaves its status. Everything is checked before
-the first command, and a failure after it removes the new pane. -/
+so a program that exits at once still leaves its status. The queue that starts the
+program also reads its process ID, before tmux can notice an exit or run a later
+respawn. Everything is checked before the first command, and a failure after it removes
+the new pane. -/
 def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array String)
     (opts : Options) : TmuxIO OwnedProgram := do
   let v := c.daemon.version
@@ -316,20 +328,27 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
     return #[#["set-option", "-p", "-t", target, "--", retain.token, retain.encode .on],
       -- An empty format keeps tmux's own "Pane is dead" line out of the output.
       #["set-option", "-p", "-t", target, "--", "remain-on-exit-format", ""],
-      ← respawn target]
+      ← respawn target, row pane]
   let hold ← TmuxIO.ofExcept (Command.newWindow session.id {
     name := opts.name, command := placeholder })
   for item in #[hold.words] ++ (← TmuxIO.ofExcept (arm ⟨0⟩)) do
     let _ ← TmuxIO.ofExcept (Native.prepare v item)
+  TmuxIO.ofExcept (fields.validate v)
   let made := bindWindow c (← submit c b hold (some session.id.render))
-  let p : OwnedProgram := ⟨made.pane, made.window, c, ← IO.mkRef false⟩
+  let p : OwnedProgram := ⟨made.pane, made.window, c, 0, ← IO.mkRef false⟩
   let id := made.pane.id.render
   let armed ← (do
-    let _ ← execute c b (← TmuxIO.ofExcept (arm made.pane.id)) true (some id)).toBaseIO
-  if let .error e := armed then
+    let bytes ← execute c b (← TmuxIO.ofExcept (arm made.pane.id)) true (some id)
+    let reading ← TmuxIO.ofExcept (Reading.ofRow made.pane.id bytes b.stdoutLimit)
+    -- Never record 0 or 1, which name this process group and init to `kill`.
+    let some birth := (decimal? reading.pid).filter (· > 1)
+      | throw (.protocol "tmux reported no process ID for the started program")
+    return birth : TmuxIO Nat).toBaseIO
+  match armed with
+  | .ok birth => return { p with birth }
+  | .error e =>
     if let some issue ← dispose p then throw (.cleanup (some e) #[issue])
     throw e
-  return p
 
 end Tmux.OwnedProgram
 
@@ -366,9 +385,12 @@ def collect (p : OwnedProgram) (limits : Limits := {}) (request : RequestOptions
 /-- Ask the program to stop with {lit}`SIGTERM`, or {lit}`SIGKILL` when {lit}`force` is
 set, then return without waiting. Call {name}`OwnedProgram.wait` to read the signal back.
 A program that has already ended is left alone. The signal goes from this process to the
-process ID tmux reports for the pane, so both must share one PID namespace. Only that
-process is signalled. Children it leaves behind keep the pane's terminal open, and the
-exit is not reported until they end or the handle is closed. -/
+process ID tmux reported when the program started, so both must share one PID namespace.
+Only that process is signalled. If the pane now runs another process, as it does after
+a respawn, this raises {name}`Error.stale` and sends no signal. The check and the signal
+are two steps, so a program that ends between them has given its process ID up.
+Children the program leaves behind keep the pane's terminal open, and the exit is not
+reported until they end or the handle is closed. -/
 def terminate (p : OwnedProgram) (force := false) (request : RequestOptions := {}) :
     TmuxIO Unit := do
   let b ← budget request
@@ -377,10 +399,9 @@ def terminate (p : OwnedProgram) (force := false) (request : RequestOptions := {
     return reading.dead || (← TmuxIO.ofExcept (Exit.ofFields reading.status reading.signal)).isSome
   let reading ← read c b p.pane
   if ← ended reading then return
-  -- Never signal 0 or 1, which name this process group and init.
-  let some pid := (decimal? reading.pid).filter (· > 1)
-    | throw (.protocol "tmux reported no process ID for a running pane")
-  let sent ← run "kill" #[if force then "-KILL" else "-TERM", toString pid] "kill" b true
+  -- Another process ID means the pane was respawned. That process is not this handle's.
+  unless decimal? reading.pid == some p.birth do throw (.stale p.pane.id.render)
+  let sent ← run "kill" #[if force then "-KILL" else "-TERM", toString p.birth] "kill" b true
   if sent.status != 0 then
     -- The program can end between the reading and the signal.
     if ← ended (← read c b p.pane) then return

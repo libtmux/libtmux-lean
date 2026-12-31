@@ -242,12 +242,15 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   both for signals numbered alike there, such as `TERM` and `KILL`, and
   one of them otherwise.
 - **What if it takes too long?** `wait` raises `Error.deadline` when the
-  request's timeout passes, and the program keeps running. Wait again,
-  call [`OwnedProgram.terminate`](../Tmux/OwnedProgram.lean) or close the
-  handle. `terminate` signals the program alone, so children it leaves
-  behind still delay the exit. The timeout of `runProgram` covers the
-  whole run and defaults to five seconds, so pass `{ timeout := 60000 }`
-  for a one-minute build.
+  request's timeout passes, and the program keeps running. Wait again, call
+  [`OwnedProgram.terminate`](../Tmux/OwnedProgram.lean) or close the handle.
+  `terminate` signals the program alone, so children it leaves behind still
+  delay the exit. The signal goes from the calling process to the process ID
+  tmux reported when the program started, so both must share one PID
+  namespace. After a respawn the pane runs another process, and `terminate`
+  raises `Error.stale` without signalling it. The timeout of `runProgram`
+  covers the whole run and defaults to five seconds, so pass `{ timeout :=
+  60000 }` for a one-minute build.
 - **How much output comes back?**
   [`OwnedProgram.collect`](../Tmux/OwnedProgram.lean) reads the pane's
   grid as plain text. Escape sequences have taken effect, colors are left

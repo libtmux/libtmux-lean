@@ -11,7 +11,7 @@
   tmux 3.3a and later, with `program-argv` and `program-owned` in
   [capabilities.json](capabilities.json). See
   [the program guide](docs/commands.md#run-a-program-and-read-its-exit-status)
-  and [Examples/Program.lean](Examples/Program.lean).
+  and [Examples/Program.lean](Examples/Program.lean). (#78)
 
 ## 0.2.0 - 2026-12-20
 

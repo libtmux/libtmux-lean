@@ -169,25 +169,27 @@ import Tmux
 
 open Tmux
 
-/-- Print each argument on its own row, then leave with status 7. -/
-private def script : String := "printf '%s\\n' \"$@\"; exit 7"
+/-- Print each argument on its own row, then keep running. -/
+private def script : String := "printf '%s\\n' \"$@\"; exec sleep 600"
 
 /-- Name an exit the way a shell user reads it. -/
 private def describe : OwnedProgram.Exit → String
   | .exited status => s!"exit status {status}"
   | .signaled signal => s!"signal {signal.name.getD "unnamed"}"
 
-/-- Run one program to its end, stop a second one and count the panes left. -/
+/-- Run one program to its end, then read and stop a second one. -/
 private def demo (c : Connection) : TmuxIO (Array String) := do
   let session ← c.oneSessionRef (← c.snapshot).sessions
-  let first ← c.runProgram session
+  let first ← c.runProgram session #["/bin/sh", "-c", "exit 7"]
+  let words :=
     #["/bin/sh", "-c", script, "sh", "two words", "$HOME", "", "end;"]
-  let printed ← TmuxIO.ofExcept first.output.text
-  let second ← c.withProgram session #["sleep", "600"] fun program => do
+  let (printed, second) ← c.withProgram session words fun program => do
+    let _ ← c.waitForText program.pane "end;"
+    let printed ← TmuxIO.ofExcept (← program.collect).text
     program.terminate
-    program.wait
+    return (printed, ← program.wait)
   let panes := (← c.snapshot).panes.size
-  return #[s!"First program: {describe first.exit}",
+  return #[s!"First program: {describe first.exit}", "Second program printed:",
     printed.trimAsciiEnd.toString, s!"Second program: {describe second}",
     s!"Panes left: {panes}"]
 
@@ -199,14 +201,16 @@ def main : IO Unit := do
   for line in lines do IO.println line
 ```
 
-The first program receives four arguments and prints one per row. The
-space, the dollar sign, the empty argument and the final semicolon arrive
-as written. The second program is stopped with `SIGTERM`, so it reports a
-signal and no status. Afterwards only the server's first pane is left.
+The first program leaves with status 7. The second receives four arguments
+and prints one per row. The space, the dollar sign, the empty argument and
+the final semicolon arrive as written. Its rows are read while it still
+runs. It is then stopped with `SIGTERM`, so it reports a signal and no
+status. Afterwards only the server's first pane is left.
 
 <!-- example Examples/Program.expected -->
 ```text
 First program: exit status 7
+Second program printed:
 two words
 $HOME
 
@@ -250,6 +254,17 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   history and one mebibyte by default and keeps the end.
   `Output.truncated` says whether a limit left something out. tmux itself
   discards rows beyond the session's `history-limit`.
+- **Can the end of the output be missing?** Yes, when the program exits
+  right after writing. This happens on every tmux release tested, 3.3a
+  through 3.8, and more often before 3.7. tmux
+  [closes the pane's terminal][closes] when it collects the program.
+  Through 3.6b it looks for unread output
+  [only on a pane with a pipe][piped], so the library opens a pipe there
+  that discards its copy. tmux 3.7 [looks on every pane][every]
+  ([release notes][notes]). Neither the pipe nor 3.7 ends the loss. Both
+  make it rarer. The exit status and signal are exact in every case. A
+  program whose last rows matter should stay alive until they are on the
+  screen, as the second program in the example does.
 - **What remains after return?**
   [`OwnedProgram.close`](../Tmux/OwnedProgram.lean) removes the created
   pane and its window. A program that is still running loses its terminal
@@ -296,3 +311,8 @@ stable releases. It describes the behavior required of the daemon. The
 client binary can have a different version. See
 [the compatibility guide](compatibility.md) for how the client checks the daemon
 before dispatch.
+
+[closes]: https://github.com/tmux/tmux/blob/3.3a/server-fn.c#L319-L327
+[piped]: https://github.com/tmux/tmux/blob/3.6b/window.c#L370-L384
+[every]: https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384
+[notes]: https://github.com/tmux/tmux/blob/3.7/CHANGES?plain=1#L50

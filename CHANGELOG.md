@@ -7,7 +7,9 @@
 - Run a program in its own pane and read its exit status or signal with
   `Connection.runProgram`, `Connection.startProgram` and
   `Connection.withProgram`. Arguments reach the program as written, output
-  is bounded and the created pane is removed afterwards. Works on stable
+  is bounded and the created pane is removed afterwards. The end of the
+  output can be missing when the program exits right after writing, on
+  every tmux release tested, while its exit is exact. Works on stable
   tmux 3.3a and later, with `program-argv` and `program-owned` in
   [capabilities.json](capabilities.json). See
   [the program guide](docs/commands.md#run-a-program-and-read-its-exit-status)

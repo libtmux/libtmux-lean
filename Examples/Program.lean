@@ -4,25 +4,27 @@ import Tmux
 
 open Tmux
 
-/-- Print each argument on its own row, then leave with status 7. -/
-private def script : String := "printf '%s\\n' \"$@\"; exit 7"
+/-- Print each argument on its own row, then keep running. -/
+private def script : String := "printf '%s\\n' \"$@\"; exec sleep 600"
 
 /-- Name an exit the way a shell user reads it. -/
 private def describe : OwnedProgram.Exit → String
   | .exited status => s!"exit status {status}"
   | .signaled signal => s!"signal {signal.name.getD "unnamed"}"
 
-/-- Run one program to its end, stop a second one and count the panes left. -/
+/-- Run one program to its end, then read and stop a second one. -/
 private def demo (c : Connection) : TmuxIO (Array String) := do
   let session ← c.oneSessionRef (← c.snapshot).sessions
-  let first ← c.runProgram session
+  let first ← c.runProgram session #["/bin/sh", "-c", "exit 7"]
+  let words :=
     #["/bin/sh", "-c", script, "sh", "two words", "$HOME", "", "end;"]
-  let printed ← TmuxIO.ofExcept first.output.text
-  let second ← c.withProgram session #["sleep", "600"] fun program => do
+  let (printed, second) ← c.withProgram session words fun program => do
+    let _ ← c.waitForText program.pane "end;"
+    let printed ← TmuxIO.ofExcept (← program.collect).text
     program.terminate
-    program.wait
+    return (printed, ← program.wait)
   let panes := (← c.snapshot).panes.size
-  return #[s!"First program: {describe first.exit}",
+  return #[s!"First program: {describe first.exit}", "Second program printed:",
     printed.trimAsciiEnd.toString, s!"Second program: {describe second}",
     s!"Panes left: {panes}"]
 

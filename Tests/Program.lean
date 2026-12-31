@@ -139,10 +139,13 @@ private def exits (c : Connection) : Scenario Unit := do
 /-- Require {lit}`Error.stale` from every call that would speak for the program, on a pane
 that holds another one. -/
 private def disowned (p : OwnedProgram) (label : String) : Scenario Unit := do
+  let shown := fun (output : OwnedProgram.Output) => s!"{repr (String.fromUTF8? output.bytes)}"
   let told : List (String × Except Error String) := [
     ("poll", (← p.poll.toBaseIO).map fun exit => s!"{repr exit}"),
     ("wait", (← (p.wait { timeout := 3000 }).toBaseIO).map fun exit => s!"{repr exit}"),
-    ("collect", (← p.collect.toBaseIO).map fun output => s!"{repr (String.fromUTF8? output.bytes)}"),
+    ("collect", (← p.collect.toBaseIO).map shown),
+    ("a capture", (← (OwnedProgram.screen p.parent (← Internal.budget {}) p.pane p.birth 10
+      ).toBaseIO).map fun bytes => shown (OwnedProgram.bound bytes {} false)),
     ("terminate", (← p.terminate.toBaseIO).map fun _ => "no error"),
     ("terminate with force", (← (p.terminate (force := true)).toBaseIO).map fun _ => "no error")]
   for (call, result) in told do
@@ -172,9 +175,10 @@ private def detached (c : Connection) : Scenario Unit := do
       IO.sleep 20
     verify (state == wanted) s!"a program without its terminal reads {state}"
     verify ((← p.poll).isNone) "a program without its terminal still runs"
-    for started in [none, some "another start"] do
+    -- The first program shows the plain case, the second one what is refused before it.
+    for started in if force then [none, some "another start"] else [] do
       let other := { p with started }
-      let result ← (other.terminate (force := force)).toBaseIO
+      let result ← (other.terminate (force := true)).toBaseIO
       let got := match result with
         | .ok () => "a signal sent"
         | .error e => toString e
@@ -190,6 +194,18 @@ private def detached (c : Connection) : Scenario Unit := do
     verify (ended == .signaled signal) s!"the signal that ended it, got {repr ended}"
     p.close
 
+/-- Wait until the pane's program has ended with the wanted status. -/
+private def endedWith (c : Connection) (p : OwnedProgram) (status label : String) :
+    Scenario Unit := do
+  let mut state := ""
+  for _ in [0:250] do
+    let out ← c.raw #["display-message", "-p", "-t", p.pane.id.render,
+      "#{pane_dead} #{pane_dead_status}"]
+    state := (String.fromUTF8! out.stdout).trimAscii.toString
+    if state == s!"1 {status}" then break
+    IO.sleep 20
+  verify (state == s!"1 {status}") s!"{label} ended with {state}"
+
 /-- A replacement that has ended must not lend the handle its exit or its output. Before
 tmux 3.8 the pane still names the replacement's process then. From 3.8 it names none, and a
 respawn that repeats the command leaves nothing else to compare. -/
@@ -199,18 +215,22 @@ private def replacementEnded (c : Connection) : Scenario Unit := do
   for (label, verb, words) in [("another command", "respawn-pane", other),
       ("the same command", "respawn-pane", #[]), ("respawn-window", "respawn-window", #[])] do
     let p ← c.startProgram s #["/bin/sh", "-c", "echo mine; sleep 1; exit 5"]
-    let id := p.pane.id.render
-    let _ ← c.raw (#[verb, "-k", "-t", id] ++ words)
-    let mut state := ""
-    for _ in [0:200] do
-      let out ← c.raw #["display-message", "-p", "-t", id, "#{pane_dead} #{pane_dead_status}"]
-      state := (String.fromUTF8! out.stdout).trimAscii.toString
-      if state.startsWith "1" then break
-      IO.sleep 20
-    verify (state == if words.isEmpty then "1 5" else "1 42") s!"{label} ended with {state}"
+    let _ ← c.raw (#[verb, "-k", "-t", p.pane.id.render] ++ words)
+    endedWith c p (if words.isEmpty then "5" else "42") label
     disowned p label
     p.close
   verify ((← c.snapshot).panes.size == 1) "close removes the created pane after a respawn"
+
+/-- tmux runs no hooks for a respawn that a hook makes, so on tmux 3.8 only the command
+shows this one. -/
+private def replacedByHook (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let _ ← c.raw #["set-hook", "-g", "pane-died",
+    "set-hook -gu pane-died ; respawn-pane /bin/sh -c 'echo theirs; exit 42'"]
+  let p ← c.startProgram s #["/bin/sh", "-c", "echo mine; exit 5"]
+  endedWith c p "42" "the hook's program"
+  disowned p "a respawn by a hook"
+  p.close
 
 /-- A run whose pane somebody respawns while it waits has no exit to report. -/
 private def replacedRun (c : Connection) : Scenario Unit := do
@@ -286,8 +306,8 @@ private def arguments (c : Connection) : Scenario Unit := do
   let (exit, text) ← said c s #["/bin/sh", "-c", bars, "sh", "a b", "$HOME", "", "x;"] "x;|"
   verify (exit == .exited 0 && text == "a b|$HOME||x;|\n") s!"literal words, got {repr text}"
   let (_, odd) ← said c s
-    #["/bin/sh", "-c", bars, "sh", ";", "it's", "a\\b", "#{pane_id}", "~", "-x"] "-x|"
-  verify (odd == ";|it's|a\\b|#{pane_id}|~|-x|\n") s!"other syntax, got {repr odd}"
+    #["/bin/sh", "-c", bars, "sh", ";", "it's", "a\\b", "#{pane_id}", "%H,}", "~", "-x"] "-x|"
+  verify (odd == ";|it's|a\\b|#{pane_id}|%H,}|~|-x|\n") s!"other syntax, got {repr odd}"
   let (instant, nothing) ← ran c s #["true"]
   verify (instant == .exited 0 && nothing.isEmpty) "one-word program that exits at once"
   let (absent, _) ← ran c s #["false"]
@@ -439,25 +459,18 @@ private def lostCalls (c : Connection) : Scenario Unit := do
 reports in other words than a socket without a listener. -/
 private def cutOff (c : Connection) : Scenario Unit := do
   let s ← c.oneSessionRef (← c.snapshot).sessions
-  let run ← IO.asTask (prio := .dedicated)
-    (c.runProgram s #["sleep", "600"] (request := { timeout := 60000 })).toBaseIO
-  let mut started := false
-  for _ in [0:300] do
-    let out ← c.raw #["list-panes", "-a", "-f", "#{m:sleep 600,#{pane_start_command}}",
-      "-F", "#{pane_id}"]
-    started := !out.stdout.isEmpty
-    if started then break
-    IO.sleep 10
-  verify started "the run has started its program"
+  let p ← c.startProgram s #["sleep", "600"]
   let pid := toString c.daemon.pid
   let _ ← IO.Process.output { cmd := "kill", args := #["-STOP", pid] }
   let before ← c.clientCount
-  for _ in [0:300] do
+  let reading ← IO.asTask (prio := .dedicated) (p.wait { timeout := 60000 }).toBaseIO
+  for _ in [0:500] do
     if (← c.clientCount) > before then break
     IO.sleep 10
-  IO.sleep 300
+  verify ((← c.clientCount) > before) "a reading is under way"
+  IO.sleep 500
   let _ ← IO.Process.output { cmd := "kill", args := #["-KILL", pid] }
-  let result ← TmuxIO.ofIO (IO.ofExcept run.get)
+  let result ← TmuxIO.ofIO (IO.ofExcept reading.get)
   verify (result matches .error .absent) s!"a reading cut off by the loss got {told result}"
 
 /-- The socket path can disappear or come to name another daemon while the first one still
@@ -540,17 +553,16 @@ private def lostReply (c : Connection) : Scenario Unit := do
     s!"the placeholder still holds {after.windows.size - 1} window after six seconds"
 
 /-- A daemon can die between the reply to {lit}`new-window` and the queue that starts the
-program. The start then has a pane to remove and no daemon to ask. -/
-private def lostStart (c : Connection) : Scenario Unit := do
-  let next := s!"kill -KILL {c.daemon.pid}; sleep 0.5; printf '%s\\n' \"$out\"; exit 0"
+program. The start then has a pane to remove and no daemon to ask. A daemon that is
+shutting down can also let the client succeed with nothing printed. -/
+private def lostStart (reply : String) (c : Connection) : Scenario Unit := do
+  let next := s!"kill -KILL {c.daemon.pid}; sleep 0.5; {reply}; exit 0"
   let result ← IO.FS.withTempDir fun dir => do
     let client ← newWindowClient dir c.executable next
     (withConnection { endpoint := c.endpoint, executable := client } fun guest => do
       let s ← guest.oneSessionRef (← guest.snapshot).sessions
-      let result ← (guest.startProgram s #["sleep", "600"]).toBaseIO
-      return told result : TmuxIO String).toBaseIO
-  let expected := toString Error.absent
-  verify (result.toOption == some expected)
+      return told (← (guest.startProgram s #["sleep", "600"]).toBaseIO)).toBaseIO
+  verify (result.toOption == some (toString Error.absent))
     s!"a start that lost its daemon got {result.toOption}"
 
 /-- History rows and bytes are both capped, and the caller is told when either cut
@@ -613,8 +625,9 @@ public def programs : Suite Unit := do
     able.set (c.supports .programOwned)
     refusal c
   if ← able.get then
-    for work in [exits, chatty, detached, replaced, replacementEnded, replacedRun, otherAbsent,
-        lostCalls, cutOff, otherSocket, lostReply, lostStart, arguments, cleanup, bounded] ++
+    for work in [exits, chatty, detached, replaced, replacementEnded, replacedByHook,
+        replacedRun, otherAbsent, lostCalls, cutOff, otherSocket, lostReply,
+        lostStart "printf '%s\\n' \"$out\"", lostStart ":", arguments, cleanup, bounded] ++
         lostServers do
       scenario work
 

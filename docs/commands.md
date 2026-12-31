@@ -306,11 +306,11 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   not lost: a call raises `Error.deadline`, and a removal that gets no
   answer is `Error.cleanup`. `Error.closed` means that the connection has
   ended.
-- **A failed start can leave a window for a few seconds.** A start that
-  fails before tmux's first reply arrives has no pane ID to remove, and
-  tmux may have made the window. That window runs only a placeholder, which
-  ends two seconds after the request's timeout, and tmux then closes the
-  window unless `remain-on-exit` keeps it.
+- **A failed start can leave a window until its placeholder ends.** A
+  start that fails before tmux's first reply arrives has no pane ID to
+  remove, and tmux may have made the window. That window runs only a
+  placeholder, which ends two seconds after the request's timeout. tmux
+  then closes the window unless `remain-on-exit` keeps it.
   `tmux list-panes -a -f '#{m:*libtmux-program*,#{pane_start_command}}'`
   lists such panes.
 

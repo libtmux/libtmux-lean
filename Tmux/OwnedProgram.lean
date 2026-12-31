@@ -287,14 +287,16 @@ def gather (p : OwnedProgram) (b : Budget) (limits : Limits) : TmuxIO Output := 
   return bound (← screen c b p.pane limits.lines) limits (reading.history > limits.lines)
 
 /-- Remove the created pane, which takes its window with it. A pane that is already gone
-counts as removed. Any other failure leaves the handle open for another attempt. -/
+counts as removed, and so does one whose daemon this request finds gone. Any other
+failure leaves the handle open for another attempt. A connection whose scope has ended
+raises {name}`Error.closed`: a borrowed server may still hold the pane. -/
 def remove (p : OwnedProgram) (b : Budget) : TmuxIO Unit := do
   gate p.parent
   if ← p.released.get then return
   checkRef p.parent p.pane
   let id := p.pane.id.render
   match ← (execute p.parent b #[(Command.killPane p.pane.id).words] true (some id)).toBaseIO with
-  | .ok _ => p.released.set true
+  | .ok _ | .error .absent => p.released.set true
   | .error (.stale gone) => if gone == id then p.released.set true else throw (.stale gone)
   | .error e => throw e
 
@@ -307,6 +309,18 @@ def dispose (p : OwnedProgram) : BaseIO (Option String) := do
     | .ok () => return none
     | .error e => return some s!"remove {p.pane.id.render}: {e}") .dedicated
   IO.wait task
+
+/-- Remove the pane after the body and report both outcomes. A body that found the daemon
+gone left nothing to remove, because the pane went with the server, so its
+{name}`Error.absent` comes back as it is. -/
+def finish (p : OwnedProgram) (result : Except Error α) : TmuxIO α := do
+  if result matches .error .absent then p.released.set true
+  let issue ← dispose p
+  match result, issue with
+  | .ok value, none => return value
+  | .error e, none => throw e
+  | .ok _, some issue => throw (.cleanup none #[issue])
+  | .error e, some issue => throw (.cleanup (some e) #[issue])
 
 /-- Create the pane with a placeholder, arm retention and only then start the program,
 so a program that exits at once still leaves its status. The queue that starts the
@@ -412,7 +426,10 @@ def terminate (p : OwnedProgram) (force := false) (request : RequestOptions := {
 /-- Remove the pane and the window created for it. A program that is still running loses
 its terminal and gets the hang-up signal, which ends it unless it ignores that signal.
 The session and everything else on the server stay. A second call does nothing, and
-other operations on a closed handle raise {name}`Error.stale`. -/
+other operations on a closed handle raise {name}`Error.stale`. A daemon that this call
+finds gone took the pane with it, which counts as removed. Once the connection's scope
+has ended this raises {name}`Error.closed`, because a borrowed server may still hold the
+pane. -/
 def close (p : OwnedProgram) (request : RequestOptions := {}) : TmuxIO Unit := do
   remove p (← budget request)
 
@@ -440,20 +457,15 @@ def startProgram (c : Connection) (session : SessionRef) (argv : Array String)
 /-- Start a program as {name}`Connection.startProgram` does, run {lit}`body` and remove
 the pane afterwards whether {lit}`body` returned, failed or was cancelled. Removal has
 its own short deadline. If it fails, the result is {name}`Error.cleanup` carrying the
-body's error when there was one.
+body's error when there was one. A body that fails with {name}`Error.absent` found the
+daemon gone and the pane with it, so that error comes back as it is.
 
 versionadded: 0.3.0 -/
 def withProgram (c : Connection) (session : SessionRef) (argv : Array String)
     (body : OwnedProgram → TmuxIO α) (opts : Options := {})
     (request : RequestOptions := {}) : TmuxIO α := do
   let p ← launch c (← budget request) session argv opts
-  let result ← (body p).toBaseIO
-  let issue ← dispose p
-  match result, issue with
-  | .ok value, none => return value
-  | .error e, none => throw e
-  | .ok _, some issue => throw (.cleanup none #[issue])
-  | .error e, some issue => throw (.cleanup (some e) #[issue])
+  finish p (← (body p).toBaseIO)
 
 /-- Start a program, wait for it to end, read its output and remove its pane in one
 call. The request's timeout covers the whole run. If it passes first, the pane is
@@ -467,15 +479,9 @@ def runProgram (c : Connection) (session : SessionRef) (argv : Array String)
     TmuxIO Result := do
   let b ← budget request
   let p ← launch c b session argv opts
-  let result ← (do
+  finish p (← (do
     let exit ← await p b
-    return (⟨exit, ← gather p b limits⟩ : Result)).toBaseIO
-  let issue ← dispose p
-  match result, issue with
-  | .ok value, none => return value
-  | .error e, none => throw e
-  | .ok _, some issue => throw (.cleanup none #[issue])
-  | .error e, some issue => throw (.cleanup (some e) #[issue])
+    return (⟨exit, ← gather p b limits⟩ : Result)).toBaseIO)
 
 end Connection
 end Tmux

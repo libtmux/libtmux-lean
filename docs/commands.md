@@ -273,6 +273,11 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   signal. The session and its other windows stay. `withProgram` and
   `runProgram` do this after success, failure and cancellation. If
   removal fails they raise `Error.cleanup` with the body's error inside.
+  A daemon that is gone took the pane with it: the two calls then report
+  the body's `Error.absent` as it is, and a `close` that finds the daemon
+  gone counts the pane as removed. After the connection's scope has ended
+  `close` raises `Error.closed`, because a borrowed server may still hold
+  the pane.
 
 ## Interpret the output
 

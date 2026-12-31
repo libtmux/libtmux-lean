@@ -214,6 +214,56 @@ private def cleanup (c : Connection) : Scenario Unit := do
     return (← running.poll.toBaseIO)
   verify (gone matches .error (.stale _)) "pane removed by someone else"
   verify ((← c.snapshot).sessions.size == 1) "session survives a foreign removal"
+  -- A handle that outlives a borrowed connection cannot remove its pane. Counting the
+  -- ended scope as a removed pane would report success while the pane stays.
+  let escaped ← withConnection { endpoint := c.endpoint } fun guest => do
+    guest.startProgram (← guest.oneSessionRef (← guest.snapshot).sessions) #["sleep", "600"]
+  verify ((← escaped.close.toBaseIO) matches .error .closed) "close after the scope ended"
+  let left ← c.snapshot
+  verify (left.panes.size == 2) "the escaped handle's pane is still there"
+  c.killPane (← c.paneRef left escaped.pane.id)
+
+/-- Kill the fixture's daemon and wait until the kernel has closed its socket, so the
+next request finds no server instead of one that is still going down. The daemon is this
+process's child and stays a zombie until the scope reaps it. -/
+private def stopDaemon (c : Connection) : Scenario Unit := do
+  let pid := toString c.daemon.pid
+  let sent ← IO.Process.output { cmd := "kill", args := #["-KILL", pid] }
+  verify (sent.exitCode == 0) "signal the fixture's daemon"
+  let mut gone := false
+  for _ in [0:300] do
+    let seen ← IO.Process.output { cmd := "ps", args := #["-o", "stat=", "-p", pid] }
+    if seen.exitCode != 0 || seen.stdout.trimAscii.startsWith "Z" then
+      gone := true
+      break
+    IO.sleep 10
+  verify gone "the daemon has exited"
+
+/-- A daemon that is gone took the pane with it, so a body that finds it gone leaves
+nothing to remove. The call reports {lit}`Error.absent` as it is. Reporting the removal
+that could not run would hide the lost server inside {lit}`Error.cleanup`. -/
+private def lostServer (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let result ← (c.withProgram s #["sleep", "600"] fun p => do
+    let (_, count) ← (stopDaemon c).run 0
+    unless count == 2 do throw (Error.invalid "daemon still running")
+    p.wait { timeout := 3000 }).toBaseIO
+  let got := match result with
+    | .ok exit => s!"{repr exit}"
+    | .error e => toString e
+  verify (result matches .error .absent) s!"a wait that lost its daemon got {got}"
+
+/-- Removal itself can be the first request to find the daemon gone. The pane went with
+the server, so the handle counts as closed and the body's value comes back. -/
+private def lostBeforeClose (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let result ← (c.withProgram s #["sleep", "600"] fun _ => do
+    let (_, count) ← (stopDaemon c).run 0
+    return count).toBaseIO
+  let got := match result with
+    | .ok count => s!"{count} checks"
+    | .error e => toString e
+  verify (result matches .ok 2) s!"removal after the daemon was lost got {got}"
 
 /-- History rows and bytes are both capped, and the caller is told when either cut
 something. An unbounded read could return megabytes from a noisy program. -/
@@ -275,6 +325,7 @@ public def programs : Suite Unit := do
     able.set (c.supports .programOwned)
     refusal c
   if ← able.get then
-    for work in [exits, replaced, arguments, cleanup, bounded] do scenario work
+    for work in [exits, replaced, lostServer, lostBeforeClose, arguments, cleanup, bounded] do
+      scenario work
 
 end Tests

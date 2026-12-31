@@ -54,8 +54,9 @@ deriving Repr, DecidableEq
 
 versionadded: 0.3.0 -/
 inductive Exit where
-  /-- The program returned this status, from 0 to 255. tmux reports 1 for a program it
-  could not execute. -/
+  /-- The program returned this status, from 0 to 255. A program that could not be
+  executed has one too: 1 from tmux for two words or more, and 127 from {lit}`sh` for one
+  word it did not find. -/
   | exited (status : Nat)
   /-- A signal ended the program, so it returned no status. -/
   | signaled (signal : Signal)

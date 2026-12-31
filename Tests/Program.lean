@@ -176,8 +176,12 @@ private def arguments (c : Connection) : Scenario Unit := do
     #["/bin/sh", "-c", "printf '%s\\n' \"$LT_OWNED\"; read reply"] "a b;" {
     env := #[("LT_OWNED", "a b;")], name := some "owned" }
   verify (value == "a b;\n") s!"environment, got {repr value}"
+  -- A program that cannot be executed ends with a status on both paths, and not the
+  -- same one: tmux's for two words or more, the shell's for one.
   let (missing, _) ← ran c s #["libtmux-no-such-program", "x"]
   verify (missing == .exited 1) s!"program tmux could not execute, got {repr missing}"
+  let (unfound, _) ← ran c s #["libtmux-no-such-program"]
+  verify (unfound == .exited 127) s!"one-word program sh could not find, got {repr unfound}"
   let before := (← c.snapshot).panes.size
   for bad in [#[], #[""], #["-v"]] do
     let refused ← (c.startProgram s bad).toBaseIO

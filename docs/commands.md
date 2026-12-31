@@ -230,7 +230,9 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   two or more words directly and hands a single word to a shell, so a
   one-word program runs through a fixed `/bin/sh` script that replaces
   itself with the program. A one-word name that starts with `-` raises
-  `Error.invalid`. tmux reports status 1 for a program it cannot execute.
+  `Error.invalid`. A program that cannot be executed still ends with a
+  status: tmux reports 1 for two words or more, and `/bin/sh` exits with
+  127 for one word it does not find.
 - **When is the exit known?** The pane gets `remain-on-exit` before the
   program starts, so tmux keeps the pane and its status even when the
   program ends at once. [`OwnedProgram.wait`](../Tmux/OwnedProgram.lean)

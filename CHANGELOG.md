@@ -12,7 +12,10 @@
   its exit is exact. Requires stable tmux 3.7 or newer, the release
   `program-argv` and `program-owned` name in
   [capabilities.json](capabilities.json). An older daemon gets
-  `Error.unsupported` naming `program-owned` and no pane. See
+  `Error.unsupported` naming `program-owned` and no pane.
+  `OwnedProgram.terminate` signals only the process the handle started and
+  raises `Error.stale` once the pane runs another. A daemon lost during a
+  run is reported as `Error.absent`. See
   [the program guide](docs/commands.md#run-a-program-and-read-its-exit-status)
   and [Examples/Program.lean](Examples/Program.lean). (#78)
 

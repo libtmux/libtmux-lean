@@ -32,7 +32,7 @@ a subprocess per call).
 | `select-pane -T title` | `c.setPaneTitle pane "title"` |
 | `select-pane` / `resize-pane` / `swap-pane` / `kill-pane` | `c.selectPane`, `c.resizePane`, `c.swapPane`, `c.killPane` |
 | `break-pane` / `join-pane` / `respawn-pane` | `c.breakPane`, `c.movePane`, `c.respawnPane` |
-| Run a program and read its exit status | `c.runProgram session #["make", "test"]` → `OwnedProgram.Result` (`.exit`, `.output`); `c.startProgram`, `c.withProgram` |
+| Run a program and read its exit status (tmux 3.7 or newer) | `c.runProgram session #["make", "test"]` → `OwnedProgram.Result` (`.exit`, `.output`); `c.startProgram`, `c.withProgram` |
 | `send-keys -l` / `send-keys` | `c.sendText`, `c.sendKeys` |
 | `capture-pane -p` | `c.captureBytes`, `c.captureText`, `c.waitForText` |
 | `clear-history` | `c.clearHistory pane` |

@@ -8,10 +8,11 @@
   `Connection.runProgram`, `Connection.startProgram` and
   `Connection.withProgram`. Arguments reach the program as written, output
   is bounded and the created pane is removed afterwards. The end of the
-  output can be missing when the program exits right after writing, on
-  every tmux release tested, while its exit is exact. Works on stable
-  tmux 3.3a and later, with `program-argv` and `program-owned` in
-  [capabilities.json](capabilities.json). See
+  output can be missing when the program exits right after writing, while
+  its exit is exact. Requires stable tmux 3.7 or newer, the release
+  `program-argv` and `program-owned` name in
+  [capabilities.json](capabilities.json). An older daemon gets
+  `Error.unsupported` naming `program-owned` and no pane. See
   [the program guide](docs/commands.md#run-a-program-and-read-its-exit-status)
   and [Examples/Program.lean](Examples/Program.lean). (#78)
 

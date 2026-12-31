@@ -158,8 +158,10 @@ the returned ID and read a new snapshot to see the server's spelling.
 
 [`Connection.runProgram`](../Tmux/OwnedProgram.lean) starts an argument
 vector in a new pane, waits for the program to end and returns its exit and
-what it printed. It works on stable tmux 3.3a and later. The example starts
-a private server and stops it before returning.
+what it printed. It requires stable tmux 3.7 or newer. On an older daemon
+every program call raises `Error.unsupported` naming `program-owned` before
+it sends a command, so no pane appears. The example starts a private server
+and stops it before returning.
 
 <!-- example Examples/Program.lean -->
 ```lean
@@ -255,16 +257,12 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   `Output.truncated` says whether a limit left something out. tmux itself
   discards rows beyond the session's `history-limit`.
 - **Can the end of the output be missing?** Yes, when the program exits
-  right after writing. This happens on every tmux release tested, 3.3a
-  through 3.8, and more often before 3.7. tmux
-  [closes the pane's terminal][closes] when it collects the program.
-  Through 3.6b it looks for unread output
-  [only on a pane with a pipe][piped], so the library opens a pipe there
-  that discards its copy. tmux 3.7 [looks on every pane][every]
-  ([release notes][notes]). Neither the pipe nor 3.7 ends the loss. Both
-  make it rarer. The exit status and signal are exact in every case. A
-  program whose last rows matter should stay alive until they are on the
-  screen, as the second program in the example does.
+  right after writing. tmux [closes the pane's terminal][closes] when it
+  collects the program. From 3.7 it [looks for unread output][every] on
+  every pane first ([release notes][notes]), which does not end the loss.
+  It still happens on tmux 3.8. The exit status and signal are exact in
+  every case. A program whose last rows matter should stay alive until
+  they are on the screen, as the second program in the example does.
 - **What remains after return?**
   [`OwnedProgram.close`](../Tmux/OwnedProgram.lean) removes the created
   pane and its window. A program that is still running loses its terminal
@@ -312,7 +310,6 @@ client binary can have a different version. See
 [the compatibility guide](compatibility.md) for how the client checks the daemon
 before dispatch.
 
-[closes]: https://github.com/tmux/tmux/blob/3.3a/server-fn.c#L319-L327
-[piped]: https://github.com/tmux/tmux/blob/3.6b/window.c#L370-L384
+[closes]: https://github.com/tmux/tmux/blob/3.7/server-fn.c#L325-L334
 [every]: https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384
 [notes]: https://github.com/tmux/tmux/blob/3.7/CHANGES?plain=1#L50

@@ -297,43 +297,50 @@ def gather (p : OwnedProgram) (b : Budget) (limits : Limits) : TmuxIO Output := 
   return bound (← screen c b p.pane limits.lines) limits (reading.history > limits.lines)
 
 /-- Remove the created pane, which takes its window with it. A pane that is already gone
-counts as removed, and so does one whose daemon this request finds gone. Any other
-failure leaves the handle open for another attempt. A connection whose scope has ended
-raises {name}`Error.closed`: a borrowed server may still hold the pane. -/
+counts as removed. Any other failure leaves the handle open for another attempt. A
+server socket that is absent raises {name}`Error.absent`: nothing was sent, and a daemon
+that only recreated its socket still holds the pane. -/
 def remove (p : OwnedProgram) (b : Budget) : TmuxIO Unit := do
   gate p.parent
   if ← p.released.get then return
   checkRef p.parent p.pane
   let id := p.pane.id.render
   match ← (execute p.parent b #[(Command.killPane p.pane.id).words] true (some id)).toBaseIO with
-  | .ok _ | .error .absent => p.released.set true
+  | .ok _ => p.released.set true
   | .error (.stale gone) => if gone == id then p.released.set true else throw (.stale gone)
   | .error e => throw e
 
 /-- Remove the pane with its own short deadline, on a task that the caller's cancellation
-does not reach. Report a failure as text for {name}`Error.cleanup`. -/
-def dispose (p : OwnedProgram) : BaseIO (Option String) := do
+does not reach. -/
+def release (p : OwnedProgram) : BaseIO (Option Error) := do
   let task ← BaseIO.asTask (do
     let finish ← budget { timeout := 1500 }
     match ← (remove p finish).toBaseIO with
     | .ok () => return none
-    | .error e => return some s!"remove {p.pane.id.render}: {e}") .dedicated
+    | .error e => return some e) .dedicated
   IO.wait task
 
-/-- Remove the pane after the body and report both outcomes. A body that found this
-handle's daemon gone left nothing to remove, because the pane went with the server, so
-its {name}`Error.absent` comes back as it is. A request that finds the daemon gone also
-closes the connection, which tells that case from an {name}`Error.absent` another
+/-- A failed removal as text for {name}`Error.cleanup`. -/
+def unremoved (p : OwnedProgram) (e : Error) : String := s!"remove {p.pane.id.render}: {e}"
+
+/-- Remove the pane as {name}`release` does and report a failure as text. -/
+def dispose (p : OwnedProgram) : BaseIO (Option String) :=
+  return (← release p).map (unremoved p)
+
+/-- Remove the pane after the body and report both outcomes. An absent server socket is
+reported as {name}`Error.absent` itself and not as a failed cleanup, whether the body or
+the removal found it: no removal could be sent. A request that finds the socket absent
+also closes the connection, which tells that case from an {name}`Error.absent` another
 connection raised in the body. -/
 def finish (p : OwnedProgram) (result : Except Error α) : TmuxIO α := do
   if result matches .error .absent then
-    if ← p.parent.closed.get then p.released.set true
-  let issue ← dispose p
-  match result, issue with
+    if ← p.parent.closed.get then throw .absent
+  match result, ← release p with
   | .ok value, none => return value
   | .error e, none => throw e
-  | .ok _, some issue => throw (.cleanup none #[issue])
-  | .error e, some issue => throw (.cleanup (some e) #[issue])
+  | .ok _, some .absent => throw .absent
+  | .ok _, some issue => throw (.cleanup none #[unremoved p issue])
+  | .error e, some issue => throw (.cleanup (some e) #[unremoved p issue])
 
 /-- Create the pane with a placeholder, arm retention and only then start the program,
 so a program that exits at once still leaves its status. The queue that starts the
@@ -443,10 +450,10 @@ def terminate (p : OwnedProgram) (force := false) (request : RequestOptions := {
 /-- Remove the pane and the window created for it. A program that is still running loses
 its terminal and gets the hang-up signal, which ends it unless it ignores that signal.
 The session and everything else on the server stay. A second call does nothing, and
-other operations on a closed handle raise {name}`Error.stale`. A daemon that this call
-finds gone took the pane with it, which counts as removed. Once the connection's scope
-has ended this raises {name}`Error.closed`, because a borrowed server may still hold the
-pane. -/
+other operations on a closed handle raise {name}`Error.stale`. When the server's socket
+is absent this raises {name}`Error.absent`, and once the connection has ended it raises
+{name}`Error.closed`. Neither says that the pane is gone: a borrowed server, or a daemon
+that recreated its socket, may still hold it. -/
 def close (p : OwnedProgram) (request : RequestOptions := {}) : TmuxIO Unit := do
   remove p (← budget request)
 
@@ -474,9 +481,8 @@ def startProgram (c : Connection) (session : SessionRef) (argv : Array String)
 /-- Start a program as {name}`Connection.startProgram` does, run {lit}`body` and remove
 the pane afterwards whether {lit}`body` returned, failed or was cancelled. Removal has
 its own short deadline. If it fails, the result is {name}`Error.cleanup` carrying the
-body's error when there was one. A body that fails with {name}`Error.absent` because
-this connection's daemon is gone has lost the pane with it, so that error comes back as
-it is.
+body's error when there was one. When the server's socket is absent no removal can be
+sent, and the result is {name}`Error.absent` itself.
 
 versionadded: 0.3.0 -/
 def withProgram (c : Connection) (session : SessionRef) (argv : Array String)

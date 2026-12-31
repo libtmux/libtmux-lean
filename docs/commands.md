@@ -281,11 +281,11 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   windows stay. `withProgram` and `runProgram` close after success, failure
   and cancellation. If removal fails they raise `Error.cleanup` with the
   body's error inside.
-- **A daemon that is gone took the pane with it.** `withProgram` and
-  `runProgram` then report the body's `Error.absent` as it is, and a
-  `close` that finds the daemon gone counts the pane as removed. After the
-  connection's scope has ended `close` raises `Error.closed`, because a
-  borrowed server may still hold the pane.
+- **A lost daemon is `Error.absent`, not a failed cleanup.** When the
+  server's socket is absent no removal can be sent, so `withProgram` and
+  `runProgram` raise `Error.absent` itself, and so does `close`. After the
+  connection has ended `close` raises `Error.closed`. Neither error says
+  that the pane is gone, because a borrowed server may still hold it.
 - **A failed start can leave a window for a few seconds.** A start that
   fails before tmux's first reply arrives has no pane ID to remove, and
   tmux may have made the window. That window runs only a placeholder, which

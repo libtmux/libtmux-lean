@@ -248,9 +248,9 @@ private def stopDaemon (c : Connection) : Scenario Unit := do
     IO.sleep 10
   verify gone "the daemon has exited"
 
-/-- A daemon that is gone took the pane with it, so a body that finds it gone leaves
-nothing to remove. The call reports {lit}`Error.absent` as it is. Reporting the removal
-that could not run would hide the lost server inside {lit}`Error.cleanup`. -/
+/-- A body that finds the daemon gone fails with {lit}`Error.absent`, and the call
+reports that error as it is. Reporting the removal that could not be sent would hide the
+lost server inside {lit}`Error.cleanup`. -/
 private def lostServer (c : Connection) : Scenario Unit := do
   let s ← c.oneSessionRef (← c.snapshot).sessions
   let result ← (c.withProgram s #["sleep", "600"] fun p => do
@@ -273,17 +273,17 @@ private def otherAbsent (c : Connection) : Scenario Unit := do
   let panes := (← c.snapshot).panes.size
   verify (panes == 1) s!"a body's unrelated Error.absent left {panes - 1} pane behind"
 
-/-- Removal itself can be the first request to find the daemon gone. The pane went with
-the server, so the handle counts as closed and the body's value comes back. -/
+/-- Removal itself can be the first request to find the daemon gone. That is the same
+lost server and gets the same error, not a failed cleanup. -/
 private def lostBeforeClose (c : Connection) : Scenario Unit := do
   let s ← c.oneSessionRef (← c.snapshot).sessions
   let result ← (c.withProgram s #["sleep", "600"] fun _ => do
     let (_, count) ← (stopDaemon c).run 0
     return count).toBaseIO
   let got := match result with
-    | .ok count => s!"{count} checks"
+    | .ok count => s!"{count} checks and no error"
     | .error e => toString e
-  verify (result matches .ok 2) s!"removal after the daemon was lost got {got}"
+  verify (result matches .error .absent) s!"removal after the daemon was lost got {got}"
 
 /-- A client that runs {lit}`new-window` and then drops tmux's reply, as a client killed
 at its deadline does. Every other command goes through unchanged. -/

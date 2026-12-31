@@ -165,7 +165,9 @@ private def detached (c : Connection) : Scenario Unit := do
   for (force, signal) in cases do
     let p ← c.startProgram s #["/bin/sh", "-c", script]
     let row := "#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{pane_pid}"
-    let wanted := s!"0|||{if c.daemon.version.atLeast (.stable 8) then "" else toString p.birth}"
+    -- On macOS tmux does not see the terminal close and goes on naming the process.
+    let unnamed := c.daemon.version.atLeast (.stable 8) && !System.Platform.isOSX
+    let wanted := s!"0|||{if unnamed then "" else toString p.birth}"
     let mut state := ""
     IO.sleep 300
     for _ in [0:250] do

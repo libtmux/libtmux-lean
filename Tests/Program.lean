@@ -44,6 +44,10 @@ public def programCodec : Suite Unit := do
     command := ← must (OwnedProgram.direct #["printf", "x;", ";"]) })
   check ((← must (Internal.groupArgs #[respawn])) ==
     #["respawn-pane", "-t", "%1", "-k", "--", "printf", "x\\;", "\\;"]) "separators escaped"
+  -- A hook's lines can stand before and after the row, and can end without the row.
+  let seen := (OwnedProgram.afterMark "row-1-" "hello\nrow-1-2:%1,\nhello\n".toUTF8)
+  check (seen == some "2:%1,\n".toUTF8) "row between a hook's lines"
+  check (OwnedProgram.afterMark "row-1-" "hello\nrow-2-\n".toUTF8 == none) "reply without the row"
   let rows := "one\ntwo\n\n\n".toUTF8
   let all := OwnedProgram.bound rows {} false
   check (all.bytes == "one\ntwo\n".toUTF8 && !all.truncated) "blank rows dropped"
@@ -149,6 +153,28 @@ private def replaced (c : Connection) : Scenario Unit := do
   verify (last == second) s!"the respawned program changed from {second} to {last}"
   p.close
   verify ((← c.snapshot).panes.size == 1) "close removes the created pane after a respawn"
+
+/-- Hooks can print to the client of a queue that starts or reads the program. A start that
+took their lines for its reply would remove the pane of a program that already runs. -/
+private def chatty (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let hooks := ["after-new-window", "after-set-option", "after-set-hook", "after-list-panes"]
+  for hook in hooks do
+    let _ ← c.raw #["set-hook", "-g", hook, "display-message -p hello"]
+  let result ← (c.startProgram s #["sleep", "600"]).toBaseIO
+  let got := match result with
+    | .ok _ => "a handle"
+    | .error e => toString e
+  verify result.isOk s!"a start among hooks that print got {got}"
+  let p ← TmuxIO.ofExcept result
+  verify ((← p.poll).isNone) "the program runs among hooks that print"
+  p.terminate
+  let ended ← p.wait
+  verify (ended == .signaled ⟨some 15, some "TERM"⟩) s!"SIGTERM, got {repr ended}"
+  p.close
+  for hook in hooks do
+    let _ ← c.raw #["set-hook", "-gu", hook]
+  verify ((← c.snapshot).panes.size == 1) "close removes the pane among hooks that print"
 
 /-- Each word reaches the program as written. A shell or tmux's own parser in the path
 would split the space, expand the dollar or the format, drop the empty word, or end the
@@ -389,7 +415,7 @@ public def programs : Suite Unit := do
     able.set (c.supports .programOwned)
     refusal c
   if ← able.get then
-    for work in [exits, replaced, lostServer, otherAbsent, lostBeforeClose, lostReply, arguments,
+    for work in [exits, chatty, replaced, lostServer, otherAbsent, lostBeforeClose, lostReply, arguments,
         cleanup, bounded] do
       scenario work
 

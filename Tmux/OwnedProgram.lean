@@ -199,27 +199,42 @@ def fields : Format.Schema .panes (PaneId × Reading) :=
     Format.stringField (.ofString "pane_pid") <*>
     Format.natField (.ofString "history_size")
 
-/-- The command that lists the pane's own row. Its window never holds another pane
-unless the caller adds one, and the filter drops those. -/
-def row (pane : PaneId) : Array String :=
+/-- The command that lists the pane's own row, which starts with {lit}`mark`. Its window
+never holds another pane unless the caller adds one, and the filter drops those. -/
+def row (pane : PaneId) (mark : String) : Array String :=
   let id := pane.render
-  #["list-panes", "-t", id, "-f", "#{==:#{pane_id}," ++ id ++ "}", "-F", fields.render]
+  #["list-panes", "-t", id, "-f", "#{==:#{pane_id}," ++ id ++ "}", "-F", mark ++ fields.render]
 
-/-- Decode the reply to {name}`row`. No row means the pane is gone, which is
-{name}`Error.stale`. -/
-def Reading.ofRow (pane : PaneId) (bytes : ByteArray) (limit : Nat) : Except Error Reading := do
-  match ← fields.decode bytes { bytes := limit } with
-  | #[] => throw (.stale pane.render)
-  | #[(seen, reading)] =>
-    unless seen == pane do throw (.protocol "another pane answered the exit reading")
-    return reading
-  | _ => throw (.protocol "expected one row for the owned pane")
+/-- Text no other line of a reply contains. A hook that prints to the client adds lines
+before and after the row, so {lit}`Reading.ofRow` looks for the mark. -/
+def freshMark : BaseIO String := return s!"libtmux-{← IO.rand 0 0x7FFFFFFFFFFFFFFF}-"
+
+/-- The bytes that follow {lit}`mark` on its line, with the line feed. -/
+def afterMark (mark : String) (bytes : ByteArray) : Option ByteArray := Id.run do
+  let mark := mark.toUTF8
+  for start in [0:bytes.size] do
+    if Protocol.stripPrefixAt mark bytes start then
+      let mut stop := start + mark.size
+      while stop < bytes.size && bytes[stop]! != 10 do stop := stop + 1
+      return some (bytes.extract (start + mark.size) (stop + 1))
+  return none
+
+/-- Decode the reply to {name}`row`. tmux prints the row of an existing pane and an error
+for a missing one, so a reply without the row is no answer about the pane. -/
+def Reading.ofRow (pane : PaneId) (mark : String) (bytes : ByteArray) (limit : Nat) :
+    Except Error Reading := do
+  let some line := afterMark mark bytes | throw (.protocol "no row for the owned pane")
+  let #[(seen, reading)] ← fields.decode line { bytes := limit }
+    | throw (.protocol "expected one row for the owned pane")
+  unless seen == pane do throw (.protocol "another pane answered the exit reading")
+  return reading
 
 /-- Read the pane's own row. A missing pane raises {name}`Error.stale`. -/
 def read (c : Connection) (b : Budget) (pane : PaneRef) : TmuxIO Reading := do
   TmuxIO.ofExcept (fields.validate c.daemon.version)
-  let bytes ← execute c b #[row pane.id] false (some pane.id.render)
-  TmuxIO.ofExcept (Reading.ofRow pane.id bytes b.stdoutLimit)
+  let mark ← freshMark
+  let bytes ← execute c b #[row pane.id mark] false (some pane.id.render)
+  TmuxIO.ofExcept (Reading.ofRow pane.id mark bytes b.stdoutLimit)
 
 /-- The program has ended once tmux has both closed the terminal and collected the
 program. Either can come first, and output can still arrive between them. -/
@@ -358,12 +373,13 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
   let respawn := fun (target : String) => Command.respawnWords "respawn-pane" target {
     directory := opts.directory, env := opts.env, command := program }
   let retain := OptionKey.remainOnExit
+  let mark ← freshMark
   let arm := fun (pane : PaneId) => do
     let target := pane.render
     return #[#["set-option", "-p", "-t", target, "--", retain.token, retain.encode .on],
       -- An empty format keeps tmux's own "Pane is dead" line out of the output.
       #["set-option", "-p", "-t", target, "--", "remain-on-exit-format", ""],
-      ← respawn target, row pane]
+      ← respawn target, row pane mark]
   -- The placeholder outlives this request by two seconds, so the queue that replaces
   -- it is sent while it runs.
   let left := (b.untilMs - (← IO.monoMsNow) + 999) / 1000 + 2
@@ -372,12 +388,17 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
   for item in #[hold.words] ++ (← TmuxIO.ofExcept (arm ⟨0⟩)) do
     let _ ← TmuxIO.ofExcept (Native.prepare v item)
   TmuxIO.ofExcept (fields.validate v)
-  let made := bindWindow c (← submit c b hold (some session.id.render))
+  let ids := "#{window_id}:#{pane_id}"
+  let marked := hold.words.map fun word => if word == ids then mark ++ ids else word
+  let reply ← execute c b #[marked] true (some session.id.render)
+  let some line := afterMark mark reply
+    | throw (uncertain c "new-window" (some session.id.render) "no window ID in the reply")
+  let made := bindWindow c (← TmuxIO.ofExcept (hold.decode line))
   let p : OwnedProgram := ⟨made.pane, made.window, c, 0, ← IO.mkRef false⟩
   let id := made.pane.id.render
   let armed ← (do
     let bytes ← execute c b (← TmuxIO.ofExcept (arm made.pane.id)) true (some id)
-    let reading ← TmuxIO.ofExcept (Reading.ofRow made.pane.id bytes b.stdoutLimit)
+    let reading ← TmuxIO.ofExcept (Reading.ofRow made.pane.id mark bytes b.stdoutLimit)
     -- Never record 0 or 1, which name this process group and init to `kill`.
     let some birth := (decimal? reading.pid).filter (· > 1)
       | throw (.protocol "tmux reported no process ID for the started program")

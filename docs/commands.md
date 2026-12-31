@@ -303,9 +303,9 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   reason, the result is `Error.cleanup` with the body's error inside.
   `Error.absent` does not say that the pane is gone, because a daemon
   without its socket still runs. A daemon that runs but does not answer is
-  not lost: a call raises `Error.deadline`, and a removal that gets no
-  answer is `Error.cleanup`. `Error.closed` means that the connection has
-  ended.
+  not lost. A call then raises `Error.deadline`, or `Error.cleanup` with it
+  inside when the daemon still holds the client's output open.
+  `Error.closed` means that the connection has ended.
 - **A failed start can leave a window until its placeholder ends.** A
   start that fails before tmux's first reply arrives has no pane ID to
   remove, and tmux may have made the window. That window runs only a

@@ -27,7 +27,8 @@ The daemon that holds the program can go out of reach: it ends, its socket disap
 another daemon takes the socket. The call that finds this out raises {lit}`Error.absent`,
 and so does every later call on the handle. {lit}`Error.absent` does not say that the pane
 is gone, because a daemon without its socket still runs. A daemon that runs but does not
-answer is not lost, and the call raises {lit}`Error.deadline`.
+answer is not lost. The call then raises {lit}`Error.deadline`, or {lit}`Error.cleanup`
+with it inside when the daemon still holds the client's output open.
 
 versionadded: 0.3.0 -/
 structure OwnedProgram where

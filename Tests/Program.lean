@@ -176,6 +176,11 @@ private def arguments (c : Connection) : Scenario Unit := do
     #["/bin/sh", "-c", "printf '%s\\n' \"$LT_OWNED\"; read reply"] "a b;" {
     env := #[("LT_OWNED", "a b;")], name := some "owned" }
   verify (value == "a b;\n") s!"environment, got {repr value}"
+  -- The session's own variables reach the program without being passed again.
+  let _ ← c.raw #["set-environment", "-t", s.id.render, "LT_SESSION", "from session"]
+  let (_, inherited) ← said c s
+    #["/bin/sh", "-c", "printf '%s\\n' \"$LT_SESSION\"; read reply"] "from session"
+  verify (inherited == "from session\n") s!"session environment, got {repr inherited}"
   -- A program that cannot be executed ends with a status on both paths, and not the
   -- same one: tmux's for two words or more, the shell's for one.
   let (missing, _) ← ran c s #["libtmux-no-such-program", "x"]

@@ -265,6 +265,50 @@ private def lostBeforeClose (c : Connection) : Scenario Unit := do
     | .error e => toString e
   verify (result matches .ok 2) s!"removal after the daemon was lost got {got}"
 
+/-- A client that runs {lit}`new-window` and then drops tmux's reply, as a client killed
+at its deadline does. Every other command goes through unchanged. -/
+private def deafClient (dir : System.FilePath) (tmux : String) : IO String := do
+  let file := dir / "client"
+  let real := "'" ++ tmux.replace "'" "'\\''" ++ "'"
+  IO.FS.writeFile file s!"#!/bin/sh
+for arg; do
+  if [ \"$arg\" = new-window ]; then
+    {real} \"$@\" >/dev/null 2>&1
+    exit 1
+  fi
+done
+exec {real} \"$@\"
+"
+  IO.setAccessRights file { user := { read := true, write := true, execution := true } }
+  return file.toString
+
+/-- A start that loses the reply to {lit}`new-window` returns no handle, so nothing can
+close the window tmux made. Its placeholder carries a name to find it by and ends by
+itself. A placeholder that slept for good would keep one more window per lost reply. -/
+private def lostReply (c : Connection) : Scenario Unit := do
+  let marked := do
+    let out ← c.raw #["list-panes", "-a", "-f", OwnedProgram.placeholders,
+      "-F", "#{pane_id} #{pane_dead}"]
+    return ((String.fromUTF8! out.stdout).splitOn "\n").filter (!·.isEmpty)
+  verify ((← marked).isEmpty) "no placeholder before the start"
+  let result ← IO.FS.withTempDir fun dir => do
+    let client ← deafClient dir c.executable
+    (withConnection { endpoint := c.endpoint, executable := client } fun guest => do
+      let s ← guest.oneSessionRef (← guest.snapshot).sessions
+      discard <| guest.startProgram s #["sleep", "600"] {} { timeout := 1000 }).toBaseIO
+  verify (result matches .error _) "a start without its reply succeeded"
+  let left ← marked
+  verify (left.length == 1 && left.all (·.endsWith " 0"))
+    s!"expected one running placeholder to find, got {left}"
+  verify ((← c.snapshot).windows.size == 2) "the window without a handle exists"
+  -- One second of timeout and two of margin, then tmux closes the window.
+  for _ in [0:60] do
+    if (← c.snapshot).windows.size == 1 then break
+    IO.sleep 100
+  let after ← c.snapshot
+  verify (after.windows.size == 1 && (← marked).isEmpty)
+    s!"the placeholder still holds {after.windows.size - 1} window after six seconds"
+
 /-- History rows and bytes are both capped, and the caller is told when either cut
 something. An unbounded read could return megabytes from a noisy program. -/
 private def bounded (c : Connection) : Scenario Unit := do
@@ -325,7 +369,8 @@ public def programs : Suite Unit := do
     able.set (c.supports .programOwned)
     refusal c
   if ← able.get then
-    for work in [exits, replaced, lostServer, lostBeforeClose, arguments, cleanup, bounded] do
+    for work in [exits, replaced, lostServer, lostBeforeClose, lostReply, arguments, cleanup,
+        bounded] do
       scenario work
 
 end Tests

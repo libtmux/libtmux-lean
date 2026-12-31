@@ -277,7 +277,12 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   the body's `Error.absent` as it is, and a `close` that finds the daemon
   gone counts the pane as removed. After the connection's scope has ended
   `close` raises `Error.closed`, because a borrowed server may still hold
-  the pane.
+  the pane. A start that fails before tmux's first reply arrives has no
+  pane ID to remove, and tmux may have made the window. That window runs
+  only a placeholder, which ends two seconds after the request's timeout,
+  and tmux then closes the window unless `remain-on-exit` keeps it.
+  `tmux list-panes -a -f '#{m:*libtmux-program*,#{pane_start_command}}'`
+  lists such panes.
 
 ## Interpret the output
 

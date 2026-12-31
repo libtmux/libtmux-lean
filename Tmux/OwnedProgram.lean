@@ -164,8 +164,17 @@ def direct (argv : Array String) : Except Error Program := do
     Program.checked "/bin/sh" #["-c", "exec \"$@\"", "sh", executable]
   else Program.checked executable (argv.extract 1 argv.size)
 
-/-- Holds the new pane open until retention is armed. The respawn replaces it at once. -/
-def placeholder : Program := .program "sleep" #["2147483647"]
+/-- A filter for {lit}`list-panes -a -f` that keeps the panes still running a
+placeholder. -/
+def placeholders : String := "#{m:*libtmux-program*,#{pane_start_command}}"
+
+/-- Holds the new pane open until retention is armed. The respawn replaces it at once.
+A start that loses tmux's reply has no handle to close the window with, so the
+placeholder ends by itself after {lit}`seconds` and {lit}`sh` runs it under a name that
+{name}`placeholders` finds. -/
+def placeholder (seconds : Nat) : Program :=
+  .program "/bin/sh" #["-c", "exec sleep \"$1\"", "libtmux-program", toString seconds]
+    (by simp)
 
 /-- One observation of the owned pane. -/
 structure Reading where
@@ -326,7 +335,8 @@ def finish (p : OwnedProgram) (result : Except Error α) : TmuxIO α := do
 so a program that exits at once still leaves its status. The queue that starts the
 program also reads its process ID, before tmux can notice an exit or run a later
 respawn. Everything is checked before the first command, and a failure after it removes
-the new pane. -/
+the new pane. A lost reply to the first command leaves no pane ID to remove. That
+window keeps only the placeholder, which ends two seconds after the request's deadline. -/
 def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array String)
     (opts : Options) : TmuxIO OwnedProgram := do
   let v := c.daemon.version
@@ -343,8 +353,11 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
       -- An empty format keeps tmux's own "Pane is dead" line out of the output.
       #["set-option", "-p", "-t", target, "--", "remain-on-exit-format", ""],
       ← respawn target, row pane]
+  -- The placeholder outlives this request by two seconds, so the queue that replaces
+  -- it is sent while it runs.
+  let left := (b.untilMs - (← IO.monoMsNow) + 999) / 1000 + 2
   let hold ← TmuxIO.ofExcept (Command.newWindow session.id {
-    name := opts.name, command := placeholder })
+    name := opts.name, command := placeholder (min left 2147483647) })
   for item in #[hold.words] ++ (← TmuxIO.ofExcept (arm ⟨0⟩)) do
     let _ ← TmuxIO.ofExcept (Native.prepare v item)
   TmuxIO.ofExcept (fields.validate v)

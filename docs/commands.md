@@ -258,6 +258,17 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   started, so both must share one PID namespace. After a respawn the pane
   runs another process, and `terminate` raises `Error.stale` without
   signalling it.
+- **A respawned pane has no exit to report.** A respawn puts another
+  program in the pane. `poll`, `wait`, `collect`, `terminate` and
+  `runProgram` then raise `Error.stale`, also after the replacement has
+  ended. `close` still removes the pane with what runs in it. tmux 3.8
+  [names no process][pid] once the pane's terminal is closed, so on 3.8 the
+  start sets a `pane-created` hook on its pane that records a respawn. For
+  that pane it takes the place of your own `pane-created` hook. One case
+  goes unnoticed on 3.8. tmux [fires no hook][nohooks] for a respawn that a
+  hook such as `pane-died` makes. When that respawn repeats the command or
+  names none, and the replacement has ended or closed the terminal, its
+  exit and output are returned as the program's own.
 - **The output is the pane's text, within limits.**
   [`OwnedProgram.collect`](../Tmux/OwnedProgram.lean) reads the pane's
   grid as plain text. Escape sequences have taken effect, colors are left
@@ -271,7 +282,7 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   when it collects the program. From 3.7 it [looks for unread
   output][every] on every pane first ([release notes][notes]), which does
   not end the loss: measured on Linux, it still happens on tmux 3.8. The
-  exit status and signal are exact in every case. A program whose last rows
+  exit status and signal are exact even then. A program whose last rows
   matter should stay alive until they are on the screen, as the second
   program in the example does.
 - **Closing removes the pane and its window.**
@@ -336,3 +347,5 @@ before dispatch.
 [closes]: https://github.com/tmux/tmux/blob/3.7/server-fn.c#L325-L334
 [every]: https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384
 [notes]: https://github.com/tmux/tmux/blob/3.7/CHANGES?plain=1#L50
+[pid]: https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585
+[nohooks]: https://github.com/tmux/tmux/blob/3.8/hooks.c#L246-L248

@@ -55,7 +55,7 @@ private def specs : List Spec := [
   ⟨"show-hooks", "", "gpw", "t"⟩,
   ⟨"set-hook", "", "agpRuw", "t"⟩,
   ⟨"show-options", "show", "AgHpqsvw", "t"⟩,
-  ⟨"set-option", "set", "agopqsuUw", "t"⟩,
+  ⟨"set-option", "set", "aFgopqsuUw", "t"⟩,
   ⟨"set-window-option", "setw", "agoqu", "t"⟩,
   ⟨"show-environment", "showenv", "hgs", "t"⟩,
   ⟨"set-environment", "setenv", "Fhgru", "t"⟩,
@@ -274,6 +274,8 @@ public def prepare (v : Version) (words : Array String) (literal := false) :
   if literal && spec.verb == "if-shell" then throw (.invalid "nested conditional")
   let args := words.extract 1 words.size
   let p ← parse spec args
+  if literal && spec.verb == "set-option" && p.has 'F' then
+    throw (.invalid "unreviewed flag -F for set-option")
   requireFlags v spec.verb p literal
   return #[spec.verb] ++ args
 

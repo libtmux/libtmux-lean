@@ -28,7 +28,7 @@ public def programCodec : Suite Unit := do
     (OwnedProgram.Exit.exited 7).signal? == none &&
     (OwnedProgram.Exit.signaled term).status? == none &&
     (OwnedProgram.Exit.signaled term).signal? == some term) "exit accessors"
-  let reading : OwnedProgram.Reading := ⟨true, "7", "", "", 0⟩
+  let reading : OwnedProgram.Reading := ⟨true, true, "7", "", "", 0⟩
   check (reading.exit.toOption == some (some (.exited 7))) "dead pane with a status"
   check ({ reading with dead := false }.exit.toOption == some none) "terminal still open"
   check ({ reading with status := "" }.exit.toOption == some none) "dead before collection"
@@ -128,6 +128,66 @@ private def exits (c : Connection) : Scenario Unit := do
   verify (killed == .signaled ⟨some 9, some "KILL"⟩) s!"SIGKILL, got {repr killed}"
   stubborn.close
 
+/-- Require {lit}`Error.stale` from every call that would speak for the program, on a pane
+that holds another one. -/
+private def disowned (p : OwnedProgram) (label : String) : Scenario Unit := do
+  let told : List (String × Except Error String) := [
+    ("poll", (← p.poll.toBaseIO).map fun exit => s!"{repr exit}"),
+    ("wait", (← (p.wait { timeout := 3000 }).toBaseIO).map fun exit => s!"{repr exit}"),
+    ("collect", (← p.collect.toBaseIO).map fun output => s!"{repr (String.fromUTF8? output.bytes)}"),
+    ("terminate", (← p.terminate.toBaseIO).map fun _ => "no error"),
+    ("terminate with force", (← (p.terminate (force := true)).toBaseIO).map fun _ => "no error")]
+  for (call, result) in told do
+    let got := match result with
+      | .ok value => value
+      | .error e => toString e
+    verify (result matches .error (.stale _)) s!"{label}: {call} got {got}"
+
+/-- A replacement that has ended must not lend the handle its exit or its output. Before
+tmux 3.8 the pane still names the replacement's process then. From 3.8 it names none, and a
+respawn that repeats the command leaves nothing else to compare. -/
+private def replacementEnded (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let other := #["/bin/sh", "-c", "echo theirs; exit 42"]
+  for (label, verb, words) in [("another command", "respawn-pane", other),
+      ("the same command", "respawn-pane", #[]), ("respawn-window", "respawn-window", #[])] do
+    let p ← c.startProgram s #["/bin/sh", "-c", "echo mine; sleep 1; exit 5"]
+    let id := p.pane.id.render
+    let _ ← c.raw (#[verb, "-k", "-t", id] ++ words)
+    let mut state := ""
+    for _ in [0:200] do
+      let out ← c.raw #["display-message", "-p", "-t", id, "#{pane_dead} #{pane_dead_status}"]
+      state := (String.fromUTF8! out.stdout).trimAscii.toString
+      if state.startsWith "1" then break
+      IO.sleep 20
+    verify (state == if words.isEmpty then "1 5" else "1 42") s!"{label} ended with {state}"
+    disowned p label
+    p.close
+  verify ((← c.snapshot).panes.size == 1) "close removes the created pane after a respawn"
+
+/-- A run whose pane somebody respawns while it waits has no exit to report. -/
+private def replacedRun (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let task ← IO.asTask (prio := .dedicated) do
+    for _ in [0:300] do
+      let found ← (c.raw #["list-panes", "-a", "-f", "#{m:*echo mine*,#{pane_start_command}}",
+        "-F", "#{pane_id}"]).toBaseIO
+      if let .ok out := found then
+        let id := (String.fromUTF8! out.stdout).trimAscii.toString
+        if !id.isEmpty then
+          let _ ← (c.raw #["respawn-pane", "-k", "-t", id,
+            "/bin/sh", "-c", "echo theirs; exit 42"]).toBaseIO
+          return true
+      IO.sleep 10
+    return false
+  let result ← (c.runProgram s #["/bin/sh", "-c", "echo mine; exec sleep 600"]).toBaseIO
+  verify (task.get.toOption == some true) "the pane was respawned during the run"
+  let got := match result with
+    | .ok r => s!"{repr r.exit} with {repr (String.fromUTF8? r.output.bytes)}"
+    | .error e => toString e
+  verify (result matches .error (.stale _)) s!"a run whose pane was respawned got {got}"
+  verify ((← c.snapshot).panes.size == 1) "the run removes its pane after a respawn"
+
 /-- {lit}`terminate` signals only the program the handle started. After a respawn the pane
 holds another process, which must outlive both signals. A call that read the pane's
 process ID at that moment would end the newcomer instead. -/
@@ -142,12 +202,7 @@ private def replaced (c : Connection) : Scenario Unit := do
   let _ ← c.raw #["respawn-pane", "-k", "-t", id, "sleep", "601"]
   let second ← state
   verify (second != first && second.endsWith " 0") s!"respawned from {first} to {second}"
-  for force in [false, true] do
-    let result ← (p.terminate (force := force)).toBaseIO
-    let got := match result with
-      | .ok () => "a signal sent"
-      | .error e => toString e
-    verify (result matches .error (.stale _)) s!"terminate (force := {force}) got {got}"
+  disowned p "a running replacement"
   IO.sleep 300
   let last ← state
   verify (last == second) s!"the respawned program changed from {second} to {last}"
@@ -415,7 +470,7 @@ public def programs : Suite Unit := do
     able.set (c.supports .programOwned)
     refusal c
   if ← able.get then
-    for work in [exits, chatty, replaced, lostServer, otherAbsent, lostBeforeClose, lostReply, arguments,
+    for work in [exits, chatty, replaced, replacementEnded, replacedRun, lostServer, otherAbsent, lostBeforeClose, lostReply, arguments,
         cleanup, bounded] do
       scenario work
 

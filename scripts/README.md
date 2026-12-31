@@ -337,6 +337,10 @@ It creates a temporary Lake project, checks the public URL, resolved
 revision and dependency count, compiles downstream theorems and runs
 every installed example through the supervisor. The linked-pane example
 is the built executable. The other examples run from the Git dependency.
+The program example needs the release that `program-owned` names in the
+installed [manifest](../capabilities.json). On an older tmux the run must
+print nothing and stop at `program-owned unavailable on tmux` with that
+release, and the supervisor must find nothing left behind.
 
 For the [offline example](../docs/offline.md), append `--pure`. This mode
 builds and runs a downstream executable without launching the supervisor

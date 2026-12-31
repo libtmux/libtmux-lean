@@ -520,6 +520,7 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
   let armed ← (do
     let bytes ← send c b (← TmuxIO.ofExcept (arm made.pane.id)) true id
     let reading ← TmuxIO.ofExcept (Reading.ofRow made.pane.id mark bytes b.stdoutLimit)
+    unless reading.own do throw (.protocol "tmux did not record the program's start command")
     -- Never record 0 or 1, which name this process group and init to `kill`.
     let some birth := (decimal? reading.pid).filter (· > 1)
       | throw (.protocol "tmux reported no process ID for the started program")

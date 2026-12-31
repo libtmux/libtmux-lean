@@ -226,34 +226,36 @@ close yourself, or [`Connection.withProgram`](../Tmux/OwnedProgram.lean) to
 close it on every path. The handle's `pane` is an ordinary reference, so
 `sendText` and `waitForText` work on a program that reads input.
 
-- **What reaches the program?** The words you pass, unchanged. tmux starts
-  two or more words directly and hands a single word to a shell, so a
-  one-word program runs through a fixed `/bin/sh` script that replaces
-  itself with the program. A one-word name that starts with `-` raises
-  `Error.invalid`. A program that cannot be executed still ends with a
-  status: tmux reports 1 for two words or more, and `/bin/sh` exits with
-  127 for one word it does not find.
-- **When is the exit known?** The pane gets `remain-on-exit` before the
-  program starts, so tmux keeps the pane and its status even when the
-  program ends at once. [`OwnedProgram.wait`](../Tmux/OwnedProgram.lean)
-  reads `pane_dead_status` and `pane_dead_signal` until the pane is dead,
-  at most ten times a second, with one tmux client per reading. A child
-  that keeps the pane's terminal open delays the exit until it closes it.
-- **What does a signal look like?** tmux prints a number on Linux and a
-  name on macOS. [`OwnedProgram.Signal`](../Tmux/OwnedProgram.lean) has
-  both for signals numbered alike there, such as `TERM` and `KILL`, and
-  one of them otherwise.
-- **What if it takes too long?** `wait` raises `Error.deadline` when the
-  request's timeout passes, and the program keeps running. Wait again, call
-  [`OwnedProgram.terminate`](../Tmux/OwnedProgram.lean) or close the handle.
-  `terminate` signals the program alone, so children it leaves behind still
-  delay the exit. The signal goes from the calling process to the process ID
-  tmux reported when the program started, so both must share one PID
-  namespace. After a respawn the pane runs another process, and `terminate`
-  raises `Error.stale` without signalling it. The timeout of `runProgram`
-  covers the whole run and defaults to five seconds, so pass `{ timeout :=
-  60000 }` for a one-minute build.
-- **How much output comes back?**
+- **The program receives the words you pass, unchanged.** tmux starts two
+  or more words directly and hands a single word to a shell, so a one-word
+  program runs through a fixed `/bin/sh` script that replaces itself with
+  the program. A one-word name that starts with `-` raises `Error.invalid`.
+  A program that cannot be executed still ends with a status: tmux reports
+  1 for two words or more, and `/bin/sh` exits with 127 for one word it
+  does not find.
+- **The exit is kept even when the program ends at once.** The pane gets
+  `remain-on-exit` before the program starts, so tmux keeps the pane and
+  its status. [`OwnedProgram.wait`](../Tmux/OwnedProgram.lean) reads
+  `pane_dead_status` and `pane_dead_signal` until the pane is dead, at most
+  ten times a second, with one tmux client per reading. A child that keeps
+  the pane's terminal open delays the exit until it closes it.
+- **A signal is reported by number, by name or both.** tmux prints a number
+  on Linux and a name on macOS.
+  [`OwnedProgram.Signal`](../Tmux/OwnedProgram.lean) has both for signals
+  numbered alike there, such as `TERM` and `KILL`, and one of them
+  otherwise.
+- **A wait that runs out raises `Error.deadline`.** `wait` raises it when
+  the request's timeout passes, and the program keeps running. Wait again,
+  call [`OwnedProgram.terminate`](../Tmux/OwnedProgram.lean) or close the
+  handle. The timeout of `runProgram` covers the whole run and defaults to
+  five seconds, so pass `{ timeout := 60000 }` for a one-minute build.
+- **`terminate` signals the program the handle started and nothing else.**
+  Children the program leaves behind still delay the exit. The signal goes
+  from the calling process to the process ID tmux reported when the program
+  started, so both must share one PID namespace. After a respawn the pane
+  runs another process, and `terminate` raises `Error.stale` without
+  signalling it.
+- **The output is the pane's text, within limits.**
   [`OwnedProgram.collect`](../Tmux/OwnedProgram.lean) reads the pane's
   grid as plain text. Escape sequences have taken effect, colors are left
   out and blank rows at the end are dropped.
@@ -261,28 +263,31 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   history and one mebibyte by default and keeps the end.
   `Output.truncated` says whether a limit left something out. tmux itself
   discards rows beyond the session's `history-limit`.
-- **Can the end of the output be missing?** Yes, when the program exits
-  right after writing. tmux [closes the pane's terminal][closes] when it
-  collects the program. From 3.7 it [looks for unread output][every] on
-  every pane first ([release notes][notes]), which does not end the loss.
-  It still happens on tmux 3.8. The exit status and signal are exact in
-  every case. A program whose last rows matter should stay alive until
-  they are on the screen, as the second program in the example does.
-- **What remains after return?**
-  [`OwnedProgram.close`](../Tmux/OwnedProgram.lean) removes the created
-  pane and its window. A program that is still running loses its terminal
-  and gets the hang-up signal, which ends it unless it ignores that
-  signal. The session and its other windows stay. `withProgram` and
-  `runProgram` do this after success, failure and cancellation. If
-  removal fails they raise `Error.cleanup` with the body's error inside.
-  A daemon that is gone took the pane with it: the two calls then report
-  the body's `Error.absent` as it is, and a `close` that finds the daemon
-  gone counts the pane as removed. After the connection's scope has ended
-  `close` raises `Error.closed`, because a borrowed server may still hold
-  the pane. A start that fails before tmux's first reply arrives has no
-  pane ID to remove, and tmux may have made the window. That window runs
-  only a placeholder, which ends two seconds after the request's timeout,
-  and tmux then closes the window unless `remain-on-exit` keeps it.
+- **The end of the output can be missing.** This happens when the program
+  exits right after writing. tmux [closes the pane's terminal][closes]
+  when it collects the program. From 3.7 it [looks for unread
+  output][every] on every pane first ([release notes][notes]), which does
+  not end the loss. It still happens on tmux 3.8. The exit status and
+  signal are exact in every case. A program whose last rows matter should
+  stay alive until they are on the screen, as the second program in the
+  example does.
+- **Closing removes the pane and its window.**
+  [`OwnedProgram.close`](../Tmux/OwnedProgram.lean) does it. A program
+  that is still running loses its terminal and gets the hang-up signal,
+  which ends it unless it ignores that signal. The session and its other
+  windows stay. `withProgram` and `runProgram` close after success, failure
+  and cancellation. If removal fails they raise `Error.cleanup` with the
+  body's error inside.
+- **A daemon that is gone took the pane with it.** `withProgram` and
+  `runProgram` then report the body's `Error.absent` as it is, and a
+  `close` that finds the daemon gone counts the pane as removed. After the
+  connection's scope has ended `close` raises `Error.closed`, because a
+  borrowed server may still hold the pane.
+- **A failed start can leave a window for a few seconds.** A start that
+  fails before tmux's first reply arrives has no pane ID to remove, and
+  tmux may have made the window. That window runs only a placeholder, which
+  ends two seconds after the request's timeout, and tmux then closes the
+  window unless `remain-on-exit` keeps it.
   `tmux list-panes -a -f '#{m:*libtmux-program*,#{pane_start_command}}'`
   lists such panes.
 

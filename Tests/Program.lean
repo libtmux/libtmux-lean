@@ -53,16 +53,46 @@ public def programCodec : Suite Unit := do
   check ((OwnedProgram.bound .empty {} true).truncated &&
     (OwnedProgram.bound "\n\n".toUTF8 {} false).bytes.isEmpty) "empty screen"
   check ((OwnedProgram.bound rows { bytes := 0 } false).bytes.isEmpty) "zero byte limit"
+  -- tmux before 3.7 drops unread output of a pane without a pipe when the program ends.
+  check ((OwnedProgram.drain Version.minimum ⟨1⟩).toOption ==
+    some #[#["pipe-pane", "-t", "%1", "--", "exec cat >/dev/null"]] &&
+    (OwnedProgram.drain (.stable 6) ⟨1⟩).toOption.map (·.size) == some 1) "pipe before 3.7"
+  check ((OwnedProgram.drain (.stable 7) ⟨1⟩).toOption == some #[]) "no pipe from 3.7"
   for cap in [Capability.programArgv, .programOwned] do
     check (Version.minimum.supports cap && cap.since == Version.minimum) s!"{cap.id} at floor"
     check ((Version.stable 3).require cap matches .error (.unsupportedVersion "3.3"))
       s!"{cap.id} below the floor"
 
-/-- Run one program to its end and decode its screen. -/
+/-- Run one program to its end and decode its screen. Only for programs whose output is
+not compared: tmux can drop what a program writes just before it ends. -/
 private def ran (c : Connection) (s : SessionRef) (argv : Array String)
     (opts : OwnedProgram.Options := {}) : TmuxIO (OwnedProgram.Exit × String) := do
   let result ← c.runProgram s argv opts
   return (result.exit, ← TmuxIO.ofExcept result.output.text)
+
+/-- Run a program that prints and then reads a line. Release it only after {lit}`mark`,
+the last thing it prints, is on the screen, so the output compared here never depends on
+what tmux read before it closed the terminal. A program that ends early or never prints
+the mark is returned as it is, for the caller's assertion to describe. -/
+private def shown (c : Connection) (s : SessionRef) (argv : Array String) (mark : String)
+    (opts : OwnedProgram.Options := {}) (limits : OwnedProgram.Limits := {}) :
+    TmuxIO OwnedProgram.Result :=
+  c.withProgram s argv (opts := opts) fun p => do
+    for _ in [0:150] do
+      let seen ← TmuxIO.ofExcept (← p.collect).text
+      if (seen.splitOn mark).length > 1 || (← p.poll).isSome then break
+      IO.sleep 20
+    if (← p.poll).isNone then c.sendKeys p.pane #[.enter]
+    return ⟨← p.wait, ← p.collect limits⟩
+
+/-- The same run with its screen decoded. -/
+private def said (c : Connection) (s : SessionRef) (argv : Array String) (mark : String)
+    (opts : OwnedProgram.Options := {}) : TmuxIO (OwnedProgram.Exit × String) := do
+  let result ← shown c s argv mark opts
+  return (result.exit, ← TmuxIO.ofExcept result.output.text)
+
+/-- Print every argument with a bar after it, then wait for a line. -/
+private def bars : String := "printf '%s|' \"$@\"; echo; read reply"
 
 /-- A status, a signal and a program that ended before the first reading are each reported.
 Without retention armed before the start, the last one loses its pane and its status. -/
@@ -74,6 +104,10 @@ private def exits (c : Connection) : Scenario Unit := do
   verify ((← sleeper.poll).isNone) "running program has no exit"
   let slow ← (sleeper.wait { timeout := 150 }).toBaseIO
   verify (slow matches .error (.deadline _)) "wait reports its deadline"
+  let piped := (String.fromUTF8! (← c.raw #["display-message", "-p", "-t",
+    sleeper.pane.id.render, "#{pane_pipe}"]).stdout).trimAscii.toString
+  let expected := if c.daemon.version.atLeast (.stable 7) then "0" else "1"
+  verify (piped == expected) s!"pipe on the pane only before 3.7, got {piped}"
   sleeper.terminate
   let ended ← sleeper.wait
   verify (ended == .signaled ⟨some 15, some "TERM"⟩) s!"SIGTERM, got {repr ended}"
@@ -99,22 +133,25 @@ would split the space, expand the dollar or the format, drop the empty word, or 
 command at the semicolon. A one-word program sent bare would be a shell command line. -/
 private def arguments (c : Connection) : Scenario Unit := do
   let s ← c.oneSessionRef (← c.snapshot).sessions
-  let (exit, text) ← ran c s #["printf", "%s|%s|%s|%s|\n", "a b", "$HOME", "", "x;"]
+  let (exit, text) ← said c s #["/bin/sh", "-c", bars, "sh", "a b", "$HOME", "", "x;"] "x;|"
   verify (exit == .exited 0 && text == "a b|$HOME||x;|\n") s!"literal words, got {repr text}"
-  let (_, odd) ← ran c s #["printf", "%s|", ";", "it's", "a\\b", "#{pane_id}", "~", "-x"]
+  let (_, odd) ← said c s
+    #["/bin/sh", "-c", bars, "sh", ";", "it's", "a\\b", "#{pane_id}", "~", "-x"] "-x|"
   verify (odd == ";|it's|a\\b|#{pane_id}|~|-x|\n") s!"other syntax, got {repr odd}"
-  let (alone, cwd) ← ran c s #["pwd"] { directory := some "/" }
-  verify (alone == .exited 0 && cwd == "/\n") s!"one-word program, got {repr cwd}"
   let (instant, nothing) ← ran c s #["true"]
   verify (instant == .exited 0 && nothing.isEmpty) "one-word program that exits at once"
+  let (absent, _) ← ran c s #["false"]
+  verify (absent == .exited 1) s!"one-word program's own status, got {repr absent}"
   -- A shell reading this one word as a command line would split, expand and end it.
-  let said ← IO.FS.withTempDir fun dir => do
+  let alone ← IO.FS.withTempDir fun dir => do
     let file := dir / "two words $HOME;"
-    IO.FS.writeFile file "#!/bin/sh\necho \"ran $#\"\n"
+    IO.FS.writeFile file "#!/bin/sh\necho \"ran $# in $(pwd)\"\nread reply\n"
     IO.setAccessRights file { user := { read := true, write := true, execution := true } }
-    ran c s #[file.toString]
-  verify (said == (.exited 0, "ran 0\n")) s!"one-word path with shell syntax, got {repr said}"
-  let (_, value) ← ran c s #["/bin/sh", "-c", "printf '%s\\n' \"$LT_OWNED\""] {
+    said c s #[file.toString] "ran 0 in /" { directory := some "/" }
+  verify (alone == (.exited 0, "ran 0 in /\n"))
+    s!"one-word path with shell syntax, got {repr alone}"
+  let (_, value) ← said c s
+    #["/bin/sh", "-c", "printf '%s\\n' \"$LT_OWNED\"; read reply"] "a b;" {
     env := #[("LT_OWNED", "a b;")], name := some "owned" }
   verify (value == "a b;\n") s!"environment, got {repr value}"
   let (missing, _) ← ran c s #["libtmux-no-such-program", "x"]
@@ -160,16 +197,16 @@ private def cleanup (c : Connection) : Scenario Unit := do
 something. An unbounded read could return megabytes from a noisy program. -/
 private def bounded (c : Connection) : Scenario Unit := do
   let s ← c.oneSessionRef (← c.snapshot).sessions
-  let count := "i=0; while [ $i -lt 300 ]; do echo line$i; i=$((i+1)); done"
-  let all ← c.runProgram s #["/bin/sh", "-c", count]
+  let count := "i=0; while [ $i -lt 300 ]; do echo line$i; i=$((i+1)); done; read reply"
+  let all ← shown c s #["/bin/sh", "-c", count] "line299"
   let rows := (← TmuxIO.ofExcept all.output.text).splitOn "\n"
   verify (rows.length == 301 && rows.head? == some "line0" && !all.output.truncated)
     s!"all rows within the defaults, got {rows.length}"
-  let few ← c.runProgram s #["/bin/sh", "-c", count] {} { lines := 5 }
+  let few ← shown c s #["/bin/sh", "-c", count] "line299" {} { lines := 5 }
   let kept := (← TmuxIO.ofExcept few.output.text).splitOn "\n"
   verify (few.output.truncated && kept.length < 60 && kept.contains "line299")
     s!"history rows capped, got {kept.length}"
-  let small ← c.runProgram s #["/bin/sh", "-c", count] {} { bytes := 20 }
+  let small ← shown c s #["/bin/sh", "-c", count] "line299" {} { bytes := 20 }
   let tail ← TmuxIO.ofExcept small.output.text
   verify (small.output.truncated && tail == "line298\nline299\n") s!"bytes capped, got {repr tail}"
 

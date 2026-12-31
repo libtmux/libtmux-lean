@@ -69,8 +69,9 @@ def capability : Capability → Version × Claim
       ["Tmux.Connection.startProgram", "Tmux.Connection.withProgram",
        "Tmux.Connection.runProgram", "Tmux.OwnedProgram.poll", "Tmux.OwnedProgram.wait",
        "Tmux.OwnedProgram.collect", "Tmux.OwnedProgram.terminate", "Tmux.OwnedProgram.close"],
-      [("new-window", ["-d"]), ("set-option", ["-p"]), ("respawn-pane", ["-k"]),
-       ("list-panes", ["-f"]), ("capture-pane", ["-S"]), ("kill-pane", [])]⟩)
+      [("new-window", ["-d"]), ("set-option", ["-p"]), ("pipe-pane", []),
+       ("respawn-pane", ["-k"]), ("list-panes", ["-f"]), ("capture-pane", ["-S"]),
+       ("kill-pane", [])]⟩)
 
 /-- Exact affected releases and the action refused there. -/
 def workaround : Defect → List Version × Claim

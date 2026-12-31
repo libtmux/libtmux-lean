@@ -289,6 +289,14 @@ def dispose (p : OwnedProgram) : BaseIO (Option String) := do
     | .error e => return some s!"remove {p.pane.id.render}: {e}") .dedicated
   IO.wait task
 
+/-- Make tmux before 3.7 look for unread output before it closes the pane's terminal.
+Those releases look only when the pane has a pipe open, and later ones look on every
+pane. This makes a missing end of output rarer and does not rule it out. The pipe's own
+copy of the output is discarded. -/
+def drain (v : Version) (pane : PaneId) : Except Error (Array (Array String)) := do
+  if v.atLeast (.stable 7) then return #[]
+  return #[(← Command.pipePane pane (some "exec cat >/dev/null")).words]
+
 /-- Create the pane with a placeholder, arm retention and only then start the program,
 so a program that exits at once still leaves its status. Everything is checked before
 the first command, and a failure after it removes the new pane. -/
@@ -302,20 +310,21 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
   let respawn := fun (target : String) => Command.respawnWords "respawn-pane" target {
     directory := opts.directory, env := opts.env, command := program }
   let retain := OptionKey.remainOnExit
-  let arm := fun (target : String) => do
+  let arm := fun (pane : PaneId) => do
+    let target := pane.render
     return #[#["set-option", "-p", "-t", target, "--", retain.token, retain.encode .on],
       -- An empty format keeps tmux's own "Pane is dead" line out of the output.
-      #["set-option", "-p", "-t", target, "--", "remain-on-exit-format", ""],
-      ← respawn target]
+      #["set-option", "-p", "-t", target, "--", "remain-on-exit-format", ""]] ++
+      (← drain v pane) ++ #[← respawn target]
   let hold ← TmuxIO.ofExcept (Command.newWindow session.id {
     name := opts.name, command := placeholder })
-  for item in #[hold.words] ++ (← TmuxIO.ofExcept (arm "%0")) do
+  for item in #[hold.words] ++ (← TmuxIO.ofExcept (arm ⟨0⟩)) do
     let _ ← TmuxIO.ofExcept (Native.prepare v item)
   let made := bindWindow c (← submit c b hold (some session.id.render))
   let p : OwnedProgram := ⟨made.pane, made.window, c, ← IO.mkRef false⟩
   let id := made.pane.id.render
   let armed ← (do
-    let _ ← execute c b (← TmuxIO.ofExcept (arm id)) true (some id)).toBaseIO
+    let _ ← execute c b (← TmuxIO.ofExcept (arm made.pane.id)) true (some id)).toBaseIO
   if let .error e := armed then
     if let some issue ← dispose p then throw (.cleanup (some e) #[issue])
     throw e
@@ -344,7 +353,12 @@ def wait (p : OwnedProgram) (request : RequestOptions := {}) : TmuxIO Exit := do
 /-- Read what the program has printed so far, at most {lit}`limits.lines` rows of
 history above the screen and {lit}`limits.bytes` bytes. This reads the terminal's grid
 as plain text: escape sequences have taken effect, colors are left out and blank rows at
-the end are dropped. -/
+the end are dropped.
+
+tmux closes the terminal when it collects the program, so the end of the output can be
+missing when the program exits right after writing. This happens on every tmux release
+tested, 3.3a through 3.8, and more often before 3.7. The exit status and signal are
+exact either way. -/
 def collect (p : OwnedProgram) (limits : Limits := {}) (request : RequestOptions := {}) :
     TmuxIO Output := do
   gather p (← budget request) limits
@@ -422,6 +436,8 @@ def withProgram (c : Connection) (session : SessionRef) (argv : Array String)
 /-- Start a program, wait for it to end, read its output and remove its pane in one
 call. The request's timeout covers the whole run. If it passes first, the pane is
 removed, which hangs up the program, and the call raises {name}`Error.deadline`.
+The output has the limit {name}`OwnedProgram.collect` describes for a program that
+exits right after writing.
 
 versionadded: 0.3.0 -/
 def runProgram (c : Connection) (session : SessionRef) (argv : Array String)

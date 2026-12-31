@@ -154,6 +154,110 @@ the returned ID and read a new snapshot to see the server's spelling.
   after a successful paste on 3.3a. `pasteText` requires 3.4 to clean up a
   temporary buffer even after an aborted paste.
 
+## Run a program and read its exit status
+
+[`Connection.runProgram`](../Tmux/OwnedProgram.lean) starts an argument
+vector in a new pane, waits for the program to end and returns its exit and
+what it printed. It works on stable tmux 3.3a and later. The example starts
+a private server and stops it before returning.
+
+<!-- example Examples/Program.lean -->
+```lean
+import Tmux
+
+/-! Run a program in its own pane and read how it ended. -/
+
+open Tmux
+
+/-- Print each argument on its own row, then leave with status 7. -/
+private def script : String := "printf '%s\\n' \"$@\"; exit 7"
+
+/-- Name an exit the way a shell user reads it. -/
+private def describe : OwnedProgram.Exit → String
+  | .exited status => s!"exit status {status}"
+  | .signaled signal => s!"signal {signal.name.getD "unnamed"}"
+
+/-- Run one program to its end, stop a second one and count the panes left. -/
+private def demo (c : Connection) : TmuxIO (Array String) := do
+  let session ← c.oneSessionRef (← c.snapshot).sessions
+  let first ← c.runProgram session
+    #["/bin/sh", "-c", script, "sh", "two words", "$HOME", "", "end;"]
+  let printed ← TmuxIO.ofExcept first.output.text
+  let second ← c.withProgram session #["sleep", "600"] fun program => do
+    program.terminate
+    program.wait
+  let panes := (← c.snapshot).panes.size
+  return #[s!"First program: {describe first.exit}",
+    printed.trimAsciiEnd.toString, s!"Second program: {describe second}",
+    s!"Panes left: {panes}"]
+
+/-- Print both exits after the private server has stopped. -/
+def main : IO Unit := do
+  let lines ← TmuxIO.run <| withPrivateServer {
+    command := .program "/bin/cat" #["-u"]
+  } demo
+  for line in lines do IO.println line
+```
+
+The first program receives four arguments and prints one per row. The
+space, the dollar sign, the empty argument and the final semicolon arrive
+as written. The second program is stopped with `SIGTERM`, so it reports a
+signal and no status. Afterwards only the server's first pane is left.
+
+<!-- example Examples/Program.expected -->
+```text
+First program: exit status 7
+two words
+$HOME
+
+end;
+Second program: signal TERM
+Panes left: 1
+```
+
+Use [`Connection.startProgram`](../Tmux/OwnedProgram.lean) for a handle you
+close yourself, or [`Connection.withProgram`](../Tmux/OwnedProgram.lean) to
+close it on every path. The handle's `pane` is an ordinary reference, so
+`sendText` and `waitForText` work on a program that reads input.
+
+- **What reaches the program?** The words you pass, unchanged. tmux starts
+  two or more words directly and hands a single word to a shell, so a
+  one-word program runs through a fixed `/bin/sh` script that replaces
+  itself with the program. A one-word name that starts with `-` raises
+  `Error.invalid`. tmux reports status 1 for a program it cannot execute.
+- **When is the exit known?** The pane gets `remain-on-exit` before the
+  program starts, so tmux keeps the pane and its status even when the
+  program ends at once. [`OwnedProgram.wait`](../Tmux/OwnedProgram.lean)
+  reads `pane_dead_status` and `pane_dead_signal` until the pane is dead,
+  at most ten times a second, with one tmux client per reading. A child
+  that keeps the pane's terminal open delays the exit until it closes it.
+- **What does a signal look like?** tmux prints a number on Linux and a
+  name on macOS. [`OwnedProgram.Signal`](../Tmux/OwnedProgram.lean) has
+  both for signals numbered alike there, such as `TERM` and `KILL`, and
+  one of them otherwise.
+- **What if it takes too long?** `wait` raises `Error.deadline` when the
+  request's timeout passes, and the program keeps running. Wait again,
+  call [`OwnedProgram.terminate`](../Tmux/OwnedProgram.lean) or close the
+  handle. `terminate` signals the program alone, so children it leaves
+  behind still delay the exit. The timeout of `runProgram` covers the
+  whole run and defaults to five seconds, so pass `{ timeout := 60000 }`
+  for a one-minute build.
+- **How much output comes back?**
+  [`OwnedProgram.collect`](../Tmux/OwnedProgram.lean) reads the pane's
+  grid as plain text. Escape sequences have taken effect, colors are left
+  out and blank rows at the end are dropped.
+  [`OwnedProgram.Limits`](../Tmux/OwnedProgram.lean) allows 2000 rows of
+  history and one mebibyte by default and keeps the end.
+  `Output.truncated` says whether a limit left something out. tmux itself
+  discards rows beyond the session's `history-limit`.
+- **What remains after return?**
+  [`OwnedProgram.close`](../Tmux/OwnedProgram.lean) removes the created
+  pane and its window. A program that is still running loses its terminal
+  and gets the hang-up signal, which ends it unless it ignores that
+  signal. The session and its other windows stay. `withProgram` and
+  `runProgram` do this after success, failure and cancellation. If
+  removal fails they raise `Error.cleanup` with the body's error inside.
+
 ## Interpret the output
 
 [`captureBytes`](../Tmux/Capture.lean) returns tmux's printed grid with line

@@ -45,6 +45,7 @@ hook programs and owner-defined aliases under the caller's control.
 | Operation | Behavior |
 | --- | --- |
 | Wait for pane text | Poll joined rows with `capture-pane -J`, check the pane is alive and reject ambiguous hook output. |
+| Run a program and read its exit | Works from 3.3a. Set `remain-on-exit` on a new pane, start the argument vector with `respawn-pane -k` and poll `pane_dead_status` and `pane_dead_signal`. See [program runs](commands.md#run-a-program-and-read-its-exit-status). |
 | Attach a control client | Require 3.3a, including on reconnect. Per-pane output suppression requires 3.7. See [ordered output and shutdown](control.md). |
 | Delete or rename a named buffer | Require 3.4. A missing name can otherwise affect an unrelated top buffer. |
 | Paste text | Require 3.4 for cleanup after a failed paste. Pasting an existing named buffer with deletion works on 3.3a. |
@@ -101,7 +102,7 @@ Passing both CI jobs alone cannot establish behavior between them.
 | Exact tmux releases | Cases at the boundary |
 | --- | --- |
 | 3.3 | Refuse startup and a 3.3 daemon under a 3.8a client. |
-| 3.3a | Check the minimum, control mode, named-buffer refusal, job output and a newer client on a supported daemon. |
+| 3.3a | Check the minimum, control mode, named-buffer refusal, job output, program exits and a newer client on a supported daemon. |
 | 3.4 | Check named buffers, control mode, printer transformations, job output and percentage splits. |
 | 3.5, 3.5a | Check printer transformations and mirrored layouts. |
 | 3.6, 3.6a, 3.6b | Check byte preservation and screen polling. |

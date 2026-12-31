@@ -32,6 +32,14 @@ public def programCodec : Suite Unit := do
   check (reading.exit.toOption == some (some (.exited 7))) "dead pane with a status"
   check ({ reading with dead := false }.exit.toOption == some none) "terminal still open"
   check ({ reading with status := "" }.exit.toOption == some none) "dead before collection"
+  -- A program names itself, so its name can hold the text that follows it in the file.
+  let stat := "7 (a) S 1 (b)) S 42 7 7 34816 7 4194304 1 0 0 0 0 0 0 0 20 0 1 0 9001 2 3\n"
+  check (OwnedProgram.originOfStat stat.toUTF8 == some (42, "9001")) "process in /proc"
+  check (OwnedProgram.originOfStat "7 (sh) S 42 7\n".toUTF8 == none) "short /proc entry"
+  check (OwnedProgram.originOfStat .empty == none) "empty /proc entry"
+  check (OwnedProgram.originOfPs "   42 Thu Dec  3 15:57:02 2026    \n".toUTF8 ==
+    some (42, "Thu Dec 3 15:57:02 2026")) "process from ps"
+  check (OwnedProgram.originOfPs "42\n".toUTF8 == none) "ps without a start time"
   -- tmux gives a single word to a shell, so it must never be sent alone.
   let one ← must ((← must (OwnedProgram.direct #["true"])).words)
   check (one == #["/bin/sh", "-c", "exec \"$@\"", "sh", "true"]) "one-word program"
@@ -142,6 +150,45 @@ private def disowned (p : OwnedProgram) (label : String) : Scenario Unit := do
       | .ok value => value
       | .error e => toString e
     verify (result matches .error (.stale _)) s!"{label}: {call} got {got}"
+
+/-- A program can close its terminal, ignore the hang-up signal and go on. tmux 3.8 then
+prints no process ID for the pane, which is no sign of a respawn. The signal must reach the
+program there too, and never a process the handle cannot identify. -/
+private def detached (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let script := "trap '' HUP; echo ready; exec </dev/null >/dev/null 2>&1; exec sleep 600"
+  let cases : List (Bool × OwnedProgram.Signal) :=
+    [(false, ⟨some 15, some "TERM"⟩), (true, ⟨some 9, some "KILL"⟩)]
+  for (force, signal) in cases do
+    let p ← c.startProgram s #["/bin/sh", "-c", script]
+    let row := "#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{pane_pid}"
+    let wanted := s!"0|||{if c.daemon.version.atLeast (.stable 8) then "" else toString p.birth}"
+    let mut state := ""
+    IO.sleep 300
+    for _ in [0:250] do
+      let out ← c.raw #["display-message", "-p", "-t", p.pane.id.render, row]
+      state := (String.fromUTF8! out.stdout).trimAscii.toString
+      if state == wanted then break
+      IO.sleep 20
+    verify (state == wanted) s!"a program without its terminal reads {state}"
+    verify ((← p.poll).isNone) "a program without its terminal still runs"
+    for started in [none, some "another start"] do
+      let other := { p with started }
+      let result ← (other.terminate (force := force)).toBaseIO
+      let got := match result with
+        | .ok () => "a signal sent"
+        | .error e => toString e
+      verify (result matches .error (.protocol _)) s!"a process started {started} got {got}"
+      let left ← (p.wait { timeout := 200 }).toBaseIO
+      verify (left matches .error (.deadline _)) "the unidentified process still runs"
+    let result ← (p.terminate (force := force)).toBaseIO
+    let got := match result with
+      | .ok () => "a signal sent"
+      | .error e => toString e
+    verify result.isOk s!"terminate (force := {force}) without a terminal got {got}"
+    let ended ← p.wait
+    verify (ended == .signaled signal) s!"the signal that ended it, got {repr ended}"
+    p.close
 
 /-- A replacement that has ended must not lend the handle its exit or its output. Before
 tmux 3.8 the pane still names the replacement's process then. From 3.8 it names none, and a
@@ -451,7 +498,7 @@ private def refusal (c : Connection) : Scenario Unit := do
   refused c (old.runProgram s #["true"]) feature
   refused c (old.withProgram s #["true"] fun _ => pure ()) feature
   let held : OwnedProgram :=
-    ⟨← c.onePaneRef before.panes, ← c.oneWindowRef before.windows, old, 0, ← IO.mkRef false⟩
+    ⟨← c.onePaneRef before.panes, ← c.oneWindowRef before.windows, old, 0, none, ← IO.mkRef false⟩
   refused c held.poll feature
   refused c held.wait feature
   refused c held.collect feature
@@ -470,8 +517,8 @@ public def programs : Suite Unit := do
     able.set (c.supports .programOwned)
     refusal c
   if ← able.get then
-    for work in [exits, chatty, replaced, replacementEnded, replacedRun, lostServer, otherAbsent, lostBeforeClose, lostReply, arguments,
-        cleanup, bounded] do
+    for work in [exits, chatty, detached, replaced, replacementEnded, replacedRun, lostServer,
+        otherAbsent, lostBeforeClose, lostReply, arguments, cleanup, bounded] do
       scenario work
 
 end Tests

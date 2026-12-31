@@ -34,8 +34,12 @@ structure OwnedProgram where
   /-- The connection that created the pane and checks every later request. -/
   private parent : Connection
   /-- The process ID tmux reported for the program in the command queue that started it.
-  {lit}`OwnedProgram.terminate` signals this process and no other. -/
+  {lit}`OwnedProgram.terminate` signals no other. -/
   private birth : Nat
+  /-- When that process started, as the system reports it. A process ID is reused and a
+  start time is not. {name}`Option.none` when no process with that ID was a child of the
+  daemon, as when this process cannot see the daemon's processes. -/
+  private started : Option String
   /-- Set once the pane is known to be gone, so a second close sends nothing. -/
   private released : IO.Ref Bool
 
@@ -315,6 +319,36 @@ def bound (grid : ByteArray) (limits : Limits) (dropped : Bool) : Output := Id.r
       start := start + 1
   return ⟨rows.extract start rows.size, true⟩
 
+/-- Read the parent's process ID and the start time in ticks from {lit}`/proc/PID/stat`.
+The program chooses the name in parentheses, so the fields are counted after the last
+closing one. -/
+def originOfStat (stat : ByteArray) : Option (Nat × String) := do
+  let mut start := stat.size
+  while start > 0 && stat[start - 1]! != 41 do start := start - 1
+  guard (start > 0)
+  let words := (← String.fromUTF8? (stat.extract start stat.size)).trimAscii.toString.splitOn " "
+  -- `words` starts at the third field. The parent is the fourth and the start the 22nd.
+  let started ← words[19]?
+  let _ ← decimal? started 18446744073709551615
+  return (← decimal? (← words[1]?), started)
+
+/-- Read the parent's process ID and the start time, which has a resolution of one second,
+from {lit}`ps -o ppid= -o lstart=`. -/
+def originOfPs (line : ByteArray) : Option (Nat × String) := do
+  match ((← String.fromUTF8? line).trimAscii.toString.splitOn " ").filter (!·.isEmpty) with
+  | parent :: date => guard (!date.isEmpty); return (← decimal? parent, " ".intercalate date)
+  | [] => none
+
+/-- The parent and the start time of a process, or {name}`Option.none` when the system shows
+no such process. Linux answers from {lit}`/proc`, other systems through {lit}`ps`. -/
+def origin (pid : Nat) (b : Budget) : TmuxIO (Option (Nat × String)) := do
+  if ← System.FilePath.pathExists "/proc/self/stat" then
+    return (← (IO.FS.readBinFile s!"/proc/{pid}/stat").toBaseIO).toOption.bind originOfStat
+  match ← (run "ps" #["-o", "ppid=", "-o", "lstart=", "-p", toString pid] "ps" b).toBaseIO with
+  | .ok found => return if found.status == 0 then originOfPs found.stdout else none
+  | .error (.launch ..) => return none
+  | .error e => throw e
+
 /-- Refuse a daemon older than the first release of {lit}`program-owned`. Every entry
 point of the program run starts here, before it sends a command. -/
 def gate (c : Connection) : TmuxIO Unit :=
@@ -441,7 +475,7 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
   let some line := afterMark mark reply
     | throw (uncertain c "new-window" (some session.id.render) "no window ID in the reply")
   let made := bindWindow c (← TmuxIO.ofExcept (hold.decode line))
-  let p : OwnedProgram := ⟨made.pane, made.window, c, 0, ← IO.mkRef false⟩
+  let p : OwnedProgram := ⟨made.pane, made.window, c, 0, none, ← IO.mkRef false⟩
   let id := made.pane.id.render
   let armed ← (do
     let bytes ← execute c b (← TmuxIO.ofExcept (arm made.pane.id)) true (some id)
@@ -449,9 +483,12 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
     -- Never record 0 or 1, which name this process group and init to `kill`.
     let some birth := (decimal? reading.pid).filter (· > 1)
       | throw (.protocol "tmux reported no process ID for the started program")
-    return birth : TmuxIO Nat).toBaseIO
+    -- A process with another parent is not the program: it has ended, or its process ID
+    -- belongs to a PID namespace this process does not share.
+    let found := (← origin birth b).filter (·.1 == c.daemon.pid)
+    return { p with birth, started := found.map (·.2) } : TmuxIO OwnedProgram).toBaseIO
   match armed with
-  | .ok birth => return { p with birth }
+  | .ok p => return p
   | .error e =>
     if let some issue ← dispose p then throw (.cleanup (some e) #[issue])
     throw e
@@ -493,11 +530,16 @@ def collect (p : OwnedProgram) (limits : Limits := {}) (request : RequestOptions
 
 /-- Ask the program to stop with {lit}`SIGTERM`, or {lit}`SIGKILL` when {lit}`force` is
 set, then return without waiting. Call {name}`OwnedProgram.wait` to read the signal back.
-A program that has already ended is left alone. The signal goes from this process to the
-process ID tmux reported when the program started, so both must share one PID namespace.
-Only that process is signalled. If the pane now runs another process, as it does after
-a respawn, this raises {name}`Error.stale` and sends no signal. The check and the signal
-are two steps, so a program that ends between them has given its process ID up.
+A program that has already ended is left alone, and a pane that was respawned raises
+{name}`Error.stale`.
+
+The signal goes from this process to the process ID tmux reported when the program
+started. The process with that ID must also have the start time recorded then. When the
+system does not show that, this raises {name}`Error.protocol` and sends no signal. That is
+the case when this process and the daemon do not share a PID namespace. The check and the
+signal are two steps, so a process that gets the ID of a program ending between them would
+get the signal. Without {lit}`/proc`, as on macOS, start times are compared to the second.
+
 Children the program leaves behind keep the pane's terminal open, and the exit is not
 reported until they end or the handle is closed. -/
 def terminate (p : OwnedProgram) (force := false) (request : RequestOptions := {}) :
@@ -507,6 +549,13 @@ def terminate (p : OwnedProgram) (force := false) (request : RequestOptions := {
   let ended := fun (reading : Reading) => do
     return reading.dead || (← TmuxIO.ofExcept (Exit.ofFields reading.status reading.signal)).isSome
   if ← ended (← read c b p.pane p.birth) then return
+  -- tmux 3.8 prints no process ID for a program that closed its terminal, and an ID can
+  -- belong to another PID namespace. The process itself has to show that it is the program.
+  let found := (← origin p.birth b).map (·.2)
+  if p.started.isNone || found != p.started then
+    if ← ended (← read c b p.pane p.birth) then return
+    throw (.protocol
+      s!"process {p.birth} could not be identified as the program, so no signal was sent")
   let sent ← run "kill" #[if force then "-KILL" else "-TERM", toString p.birth] "kill" b true
   if sent.status != 0 then
     -- The program can end between the reading and the signal.

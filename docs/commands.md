@@ -255,9 +255,12 @@ close it on every path. The handle's `pane` is an ordinary reference, so
 - **`terminate` signals the program the handle started and nothing else.**
   Children the program leaves behind still delay the exit. The signal goes
   from the calling process to the process ID tmux reported when the program
-  started, so both must share one PID namespace. After a respawn the pane
-  runs another process, and `terminate` raises `Error.stale` without
-  signalling it.
+  started, and only while the process with that ID has the start time
+  recorded then. A program that closed its terminal gets the signal too.
+  When the start time cannot be compared, `terminate` raises
+  `Error.protocol` and sends nothing. That happens when the calling process
+  and the daemon do not share a PID namespace. After a respawn it raises
+  `Error.stale`.
 - **A respawned pane has no exit to report.** A respawn puts another
   program in the pane. `poll`, `wait`, `collect`, `terminate` and
   `runProgram` then raise `Error.stale`, also after the replacement has

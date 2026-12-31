@@ -27,15 +27,12 @@ private def cases : List (String × Except Error Unit) := [
   ("list-keys-format", literal (.stable 6) #["lsk", "-F#{key_string}"]),
   ("pane-border-style-per-pane",
     literal (.stable 6) #["set", "-pt%0", "pane-border-style", "fg=red"]),
-  ("program-argv", Version.require (.stable 3) .programArgv),
-  ("program-owned", Version.require (.stable 3) .programOwned),
+  ("program-argv", Version.require (.stable 6) .programArgv),
+  ("program-owned", Version.require (.stable 6) .programOwned),
   ("run-shell-output-in-copy-mode", avoid .minimum .jobOutput),
   ("break-pane-misnames-windows", literal (.stable 7) #["breakp", "-ds%0"]),
   ("split-window-percent-size", literal (.stable 4) #["splitw", "-dhp40"]),
   ("name-separators-rejected", literal (.stable 7) #["neww", "-dn", "x:y"])]
-
-/-- Rules whose first release is the floor. Only the floor check can refuse them. -/
-private def floorLevel : List String := ["floor", "control-mode", "program-argv", "program-owned"]
 
 /-- Exit nonzero and enumerate every missing guard. -/
 def main : IO UInt32 := do
@@ -43,7 +40,7 @@ def main : IO UInt32 := do
   for (name, result) in cases do
     let refused := match result with
       | .error (.unsupported feature _) => feature.id == name
-      | .error (.unsupportedVersion _) => floorLevel.contains name
+      | .error (.unsupportedVersion _) => name == "floor" || name == "control-mode"
       | _ => false
     if !refused then
       IO.println ("UNGUARDED " ++ name)

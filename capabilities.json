@@ -128,7 +128,7 @@
    "commands": [{"flags": ["-p"], "command": "set-option"}],
    "apis": ["Tmux.Connection.setOption"]},
   {"summary": "Start a program in a pane from an argument vector that no shell reads.",
-   "since": "3.3a",
+   "since": "3.7",
    "name": "Literal program arguments",
    "id": "program-argv",
    "handling": "refuse",
@@ -137,7 +137,7 @@
    "apis":
    ["Tmux.Connection.startProgram", "Tmux.Connection.withProgram", "Tmux.Connection.runProgram"]},
   {"summary": "Run a program in a pane the call creates, report its exit and remove the pane.",
-   "since": "3.3a",
+   "since": "3.7",
    "name": "Owned program",
    "id": "program-owned",
    "handling": "refuse",
@@ -145,7 +145,6 @@
    "commands":
    [{"flags": ["-d"], "command": "new-window"},
     {"flags": ["-p"], "command": "set-option"},
-    {"command": "pipe-pane"},
     {"flags": ["-k"], "command": "respawn-pane"},
     {"flags": ["-f"], "command": "list-panes"},
     {"flags": ["-S"], "command": "capture-pane"},

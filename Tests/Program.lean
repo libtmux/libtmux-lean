@@ -4,7 +4,8 @@ public import Tests.Scenario
 import all Tmux.Scope
 import all Tmux.OwnedProgram
 
-/-! Owned programs: literal arguments, exit evidence, bounded output and cleanup. -/
+/-! Owned programs: literal arguments, exit evidence, bounded output, cleanup and the
+refusal on a daemon older than tmux 3.7. -/
 
 open Tmux
 namespace Tests
@@ -53,15 +54,14 @@ public def programCodec : Suite Unit := do
   check ((OwnedProgram.bound .empty {} true).truncated &&
     (OwnedProgram.bound "\n\n".toUTF8 {} false).bytes.isEmpty) "empty screen"
   check ((OwnedProgram.bound rows { bytes := 0 } false).bytes.isEmpty) "zero byte limit"
-  -- tmux before 3.7 drops unread output of a pane without a pipe when the program ends.
-  check ((OwnedProgram.drain Version.minimum ⟨1⟩).toOption ==
-    some #[#["pipe-pane", "-t", "%1", "--", "exec cat >/dev/null"]] &&
-    (OwnedProgram.drain (.stable 6) ⟨1⟩).toOption.map (·.size) == some 1) "pipe before 3.7"
-  check ((OwnedProgram.drain (.stable 7) ⟨1⟩).toOption == some #[]) "no pipe from 3.7"
+  -- Both entries start at 3.7. The newest older release is refused by name.
+  let older : Version := ⟨3, 6, .stable (some 'b')⟩
   for cap in [Capability.programArgv, .programOwned] do
-    check (Version.minimum.supports cap && cap.since == Version.minimum) s!"{cap.id} at floor"
-    check ((Version.stable 3).require cap matches .error (.unsupportedVersion "3.3"))
-      s!"{cap.id} below the floor"
+    check (cap.since == .stable 7 && (Version.stable 7).supports cap) s!"{cap.id} from 3.7"
+    let named := match older.require cap with
+      | .error (.unsupported feature version) => feature == .capability cap && version == older
+      | _ => false
+    check (named && !older.supports cap) s!"{cap.id} refused on 3.6b"
 
 /-- Run one program to its end and decode its screen. Only for programs whose output is
 not compared: tmux can drop what a program writes just before it ends. -/
@@ -104,10 +104,6 @@ private def exits (c : Connection) : Scenario Unit := do
   verify ((← sleeper.poll).isNone) "running program has no exit"
   let slow ← (sleeper.wait { timeout := 150 }).toBaseIO
   verify (slow matches .error (.deadline _)) "wait reports its deadline"
-  let piped := (String.fromUTF8! (← c.raw #["display-message", "-p", "-t",
-    sleeper.pane.id.render, "#{pane_pipe}"]).stdout).trimAscii.toString
-  let expected := if c.daemon.version.atLeast (.stable 7) then "0" else "1"
-  verify (piped == expected) s!"pipe on the pane only before 3.7, got {piped}"
   sleeper.terminate
   let ended ← sleeper.wait
   verify (ended == .signaled ⟨some 15, some "TERM"⟩) s!"SIGTERM, got {repr ended}"
@@ -210,32 +206,49 @@ private def bounded (c : Connection) : Scenario Unit := do
   let tail ← TmuxIO.ofExcept small.output.text
   verify (small.output.truncated && tail == "line298\nline299\n") s!"bytes capped, got {repr tail}"
 
-/-- A daemon below the floor is refused before any command, so no pane appears. The
-record claims tmux 3.3 while the real server would accept every command, so only the
-version check stands between the call and a new pane. -/
-private def floor (c : Connection) : Scenario Unit := do
-  let s ← c.oneSessionRef (← c.snapshot).sessions
-  let old : Connection := { c with daemon := { c.daemon with version := .stable 3 } }
-  let panes := (← c.snapshot).panes.size
-  let clients ← c.clientCount
-  let refused := fun (result : Except Error Unit) (label : String) =>
-    let got := match result with
-      | .ok () => "a started program"
-      | .error e => toString e
-    verify (result matches .error (.unsupportedVersion "3.3")) s!"{label} on 3.3 got {got}"
-  refused (← (discard <| old.startProgram s #["true"]).toBaseIO) "startProgram"
-  refused (← (discard <| old.runProgram s #["true"]).toBaseIO) "runProgram"
-  refused (← (old.withProgram s #["true"] fun _ => pure ()).toBaseIO) "withProgram"
-  verify ((← c.clientCount) == clients) "a refused start launched a client"
-  verify ((← c.snapshot).panes.size == panes) "a refused start created a pane"
-  verify (c.supports .programArgv && c.supports .programOwned) "supported on this daemon"
+/-- Sessions and panes as tmux lists them, to compare the server before and after. -/
+private def listing (c : Connection) : TmuxIO String := do
+  let sessions ← c.raw #["list-sessions", "-F", "#{session_id} #{session_windows}"]
+  let panes ← c.raw #["list-panes", "-a", "-F",
+    "#{session_id} #{window_id} #{pane_id} #{pane_pid} #{pane_dead}"]
+  return String.fromUTF8! sessions.stdout ++ String.fromUTF8! panes.stdout
 
-/-- Live owned-program tests on the daemon selected by the runner. -/
+/-- A daemon older than the first release of {lit}`program-owned` is refused before any
+command, so its sessions and panes stay as they were. On a newer daemon the record
+claims tmux 3.6 while the real server would accept every command, so only the gate
+stands between the call and a new pane. The handle names the fixture's own pane: without
+the gate, {lit}`terminate` would signal its program and {lit}`close` would remove it. -/
+private def refusal (c : Connection) : Scenario Unit := do
+  let before ← c.snapshot
+  let s ← c.oneSessionRef before.sessions
+  let old : Connection := if c.supports .programOwned then
+    { c with daemon := { c.daemon with version := .stable 6 } } else c
+  verify (!old.supports .programOwned && !old.supports .programArgv) "older daemon is eligible"
+  let listed ← listing c
+  let feature := UnsupportedFeature.capability .programOwned
+  refused c (old.startProgram s #["true"]) feature
+  refused c (old.runProgram s #["true"]) feature
+  refused c (old.withProgram s #["true"] fun _ => pure ()) feature
+  let held : OwnedProgram :=
+    ⟨← c.onePaneRef before.panes, ← c.oneWindowRef before.windows, old, ← IO.mkRef false⟩
+  refused c held.poll feature
+  refused c held.wait feature
+  refused c held.collect feature
+  refused c held.terminate feature
+  refused c held.close feature
+  let now ← listing c
+  verify (now == listed) s!"a refused call changed {repr listed} to {repr now}"
+  let after ← c.snapshot
+  verify (after.sessions.size == 1 && after.sessions.all (·.id == s.id)) "session survives"
+
+/-- Live owned-program tests on the daemon selected by the runner. Every daemon runs the
+refusal. Only a daemon that runs programs goes on to the rest. -/
 public def programs : Suite Unit := do
-  scenario exits
-  scenario arguments
-  scenario cleanup
-  scenario bounded
-  scenario floor
+  let able ← IO.mkRef false
+  scenario fun c => do
+    able.set (c.supports .programOwned)
+    refusal c
+  if ← able.get then
+    for work in [exits, arguments, cleanup, bounded] do scenario work
 
 end Tests

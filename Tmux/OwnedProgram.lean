@@ -6,7 +6,8 @@ import all Tmux.Capture
 
 /-! Start one program in a pane that the call creates, learn how it ended, read a bounded
 part of what it printed and remove the pane. tmux keeps the exit status on a pane retained
-by {lit}`remain-on-exit`, so this works on every supported release from 3.3a. -/
+by {lit}`remain-on-exit`. Every call here requires tmux 3.7 or newer and raises
+{lit}`Error.unsupported` on an older daemon before it sends a command. -/
 
 public section
 namespace Tmux
@@ -240,8 +241,15 @@ def bound (grid : ByteArray) (limits : Limits) (dropped : Bool) : Output := Id.r
       start := start + 1
   return ⟨rows.extract start rows.size, true⟩
 
-/-- Refuse a released handle, a closed scope and a handle from another connection. -/
+/-- Refuse a daemon older than the first release of {lit}`program-owned`. Every entry
+point of the program run starts here, before it sends a command. -/
+def gate (c : Connection) : TmuxIO Unit :=
+  TmuxIO.ofExcept (c.daemon.version.require .programOwned)
+
+/-- Refuse an older daemon, a released handle, a closed scope and a handle from another
+connection. -/
 def live (p : OwnedProgram) : TmuxIO Connection := do
+  gate p.parent
   if ← p.released.get then throw (.stale p.pane.id.render)
   checkRef p.parent p.pane
   return p.parent
@@ -271,6 +279,7 @@ def gather (p : OwnedProgram) (b : Budget) (limits : Limits) : TmuxIO Output := 
 /-- Remove the created pane, which takes its window with it. A pane that is already gone
 counts as removed. Any other failure leaves the handle open for another attempt. -/
 def remove (p : OwnedProgram) (b : Budget) : TmuxIO Unit := do
+  gate p.parent
   if ← p.released.get then return
   checkRef p.parent p.pane
   let id := p.pane.id.render
@@ -289,22 +298,14 @@ def dispose (p : OwnedProgram) : BaseIO (Option String) := do
     | .error e => return some s!"remove {p.pane.id.render}: {e}") .dedicated
   IO.wait task
 
-/-- Make tmux before 3.7 look for unread output before it closes the pane's terminal.
-Those releases look only when the pane has a pipe open, and later ones look on every
-pane. This makes a missing end of output rarer and does not rule it out. The pipe's own
-copy of the output is discarded. -/
-def drain (v : Version) (pane : PaneId) : Except Error (Array (Array String)) := do
-  if v.atLeast (.stable 7) then return #[]
-  return #[(← Command.pipePane pane (some "exec cat >/dev/null")).words]
-
 /-- Create the pane with a placeholder, arm retention and only then start the program,
 so a program that exits at once still leaves its status. Everything is checked before
 the first command, and a failure after it removes the new pane. -/
 def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array String)
     (opts : Options) : TmuxIO OwnedProgram := do
   let v := c.daemon.version
+  gate c
   TmuxIO.ofExcept (v.require .programArgv)
-  TmuxIO.ofExcept (v.require .programOwned)
   checkRef c session
   let program ← TmuxIO.ofExcept (direct argv)
   let respawn := fun (target : String) => Command.respawnWords "respawn-pane" target {
@@ -314,8 +315,8 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
     let target := pane.render
     return #[#["set-option", "-p", "-t", target, "--", retain.token, retain.encode .on],
       -- An empty format keeps tmux's own "Pane is dead" line out of the output.
-      #["set-option", "-p", "-t", target, "--", "remain-on-exit-format", ""]] ++
-      (← drain v pane) ++ #[← respawn target]
+      #["set-option", "-p", "-t", target, "--", "remain-on-exit-format", ""],
+      ← respawn target]
   let hold ← TmuxIO.ofExcept (Command.newWindow session.id {
     name := opts.name, command := placeholder })
   for item in #[hold.words] ++ (← TmuxIO.ofExcept (arm ⟨0⟩)) do
@@ -356,9 +357,8 @@ as plain text: escape sequences have taken effect, colors are left out and blank
 the end are dropped.
 
 tmux closes the terminal when it collects the program, so the end of the output can be
-missing when the program exits right after writing. This happens on every tmux release
-tested, 3.3a through 3.8, and more often before 3.7. The exit status and signal are
-exact either way. -/
+missing when the program exits right after writing. This still happens on tmux 3.8. The
+exit status and signal are exact either way. -/
 def collect (p : OwnedProgram) (limits : Limits := {}) (request : RequestOptions := {}) :
     TmuxIO Output := do
   gather p (← budget request) limits
@@ -408,7 +408,8 @@ session's {lit}`PATH` for a name without a slash. A one-word program runs throug
 
 Retention is set on the pane before the program starts, so one that exits at once is
 still observed. Call {name}`OwnedProgram.close` when done, or use
-{lit}`Connection.withProgram` to have that happen on every path.
+{lit}`Connection.withProgram` to have that happen on every path. Requires tmux 3.7 or
+newer. An older daemon raises {name}`Error.unsupported` and gets no pane.
 
 versionadded: 0.3.0 -/
 def startProgram (c : Connection) (session : SessionRef) (argv : Array String)

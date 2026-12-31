@@ -509,8 +509,11 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
   for item in #[hold.words] ++ (← TmuxIO.ofExcept (arm ⟨0⟩)) do
     let _ ← TmuxIO.ofExcept (Native.prepare v item)
   TmuxIO.ofExcept (fields.validate v)
+  -- The first such word is the FORMAT of `-F`. A caller's window name comes after it.
   let ids := "#{window_id}:#{pane_id}"
-  let marked := hold.words.map fun word => if word == ids then mark ++ ids else word
+  let marked := match hold.words.idxOf? ids with
+    | some i => hold.words.modify i (mark ++ ·)
+    | none => hold.words
   let reply ← send c b #[marked] true session.id.render
   let some line := afterMark mark reply
     | throw (uncertain c "new-window" (some session.id.render) "no window ID in the reply")

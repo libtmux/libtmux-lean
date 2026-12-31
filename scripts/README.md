@@ -198,7 +198,8 @@ $ lean --run scripts/Live.lean self-test
 Select a particular run with `--expect VERSION`, `--seconds N` and
 `-- COMMAND ...` in that order. All three are optional. Use this form
 for a single live suite, replacing `wire` with `process`, `operations`,
-`lifecycle`, `settings`, `layouts`, `control` or `control-pipe` as needed.
+`lifecycle`, `settings`, `layouts`, `control`, `control-pipe` or `programs`
+as needed.
 
 ```console
 $ lean --run scripts/Live.lean --seconds 60 -- .lake/build/bin/tmuxTests wire

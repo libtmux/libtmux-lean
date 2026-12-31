@@ -31,6 +31,14 @@ inductive Capability where
   | keyFormat
   /-- Set a border style on a single pane. -/
   | paneBorder
+  /-- Start a program from an argument vector that no shell reads.
+
+  versionadded: 0.3.0 -/
+  | programArgv
+  /-- Run a program in a pane the call creates, report how it ended and remove the pane.
+
+  versionadded: 0.3.0 -/
+  | programOwned
 deriving Repr, DecidableEq
 
 /-- Exact release exceptions for native command behavior. -/
@@ -110,6 +118,8 @@ def Capability.id : Capability → String
   | .lineFlags => "capture-line-flags"
   | .keyFormat => "list-keys-format"
   | .paneBorder => "pane-border-style-per-pane"
+  | .programArgv => "program-argv"
+  | .programOwned => "program-owned"
 
 /-- Shared workaround identifier matching {lit}`capabilities.json`. -/
 def Defect.id : Defect → String

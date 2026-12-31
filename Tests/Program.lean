@@ -262,6 +262,17 @@ private def lostServer (c : Connection) : Scenario Unit := do
     | .error e => toString e
   verify (result matches .error .absent) s!"a wait that lost its daemon got {got}"
 
+/-- {lit}`Error.absent` from the body says nothing about this handle's daemon when another
+connection raised it. The pane is still there and must be removed, or every such body
+would leave a window behind. -/
+private def otherAbsent (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let result ← (c.withProgram s #["sleep", "600"] fun _ =>
+    (throw .absent : TmuxIO Unit)).toBaseIO
+  verify (result matches .error .absent) "the body's error comes back"
+  let panes := (← c.snapshot).panes.size
+  verify (panes == 1) s!"a body's unrelated Error.absent left {panes - 1} pane behind"
+
 /-- Removal itself can be the first request to find the daemon gone. The pane went with
 the server, so the handle counts as closed and the body's value comes back. -/
 private def lostBeforeClose (c : Connection) : Scenario Unit := do
@@ -378,8 +389,8 @@ public def programs : Suite Unit := do
     able.set (c.supports .programOwned)
     refusal c
   if ← able.get then
-    for work in [exits, replaced, lostServer, lostBeforeClose, lostReply, arguments, cleanup,
-        bounded] do
+    for work in [exits, replaced, lostServer, otherAbsent, lostBeforeClose, lostReply, arguments,
+        cleanup, bounded] do
       scenario work
 
 end Tests

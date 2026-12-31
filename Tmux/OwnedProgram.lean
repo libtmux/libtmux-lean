@@ -320,11 +320,14 @@ def dispose (p : OwnedProgram) : BaseIO (Option String) := do
     | .error e => return some s!"remove {p.pane.id.render}: {e}") .dedicated
   IO.wait task
 
-/-- Remove the pane after the body and report both outcomes. A body that found the daemon
-gone left nothing to remove, because the pane went with the server, so its
-{name}`Error.absent` comes back as it is. -/
+/-- Remove the pane after the body and report both outcomes. A body that found this
+handle's daemon gone left nothing to remove, because the pane went with the server, so
+its {name}`Error.absent` comes back as it is. A request that finds the daemon gone also
+closes the connection, which tells that case from an {name}`Error.absent` another
+connection raised in the body. -/
 def finish (p : OwnedProgram) (result : Except Error α) : TmuxIO α := do
-  if result matches .error .absent then p.released.set true
+  if result matches .error .absent then
+    if ← p.parent.closed.get then p.released.set true
   let issue ← dispose p
   match result, issue with
   | .ok value, none => return value
@@ -471,8 +474,9 @@ def startProgram (c : Connection) (session : SessionRef) (argv : Array String)
 /-- Start a program as {name}`Connection.startProgram` does, run {lit}`body` and remove
 the pane afterwards whether {lit}`body` returned, failed or was cancelled. Removal has
 its own short deadline. If it fails, the result is {name}`Error.cleanup` carrying the
-body's error when there was one. A body that fails with {name}`Error.absent` found the
-daemon gone and the pane with it, so that error comes back as it is.
+body's error when there was one. A body that fails with {name}`Error.absent` because
+this connection's daemon is gone has lost the pane with it, so that error comes back as
+it is.
 
 versionadded: 0.3.0 -/
 def withProgram (c : Connection) (session : SessionRef) (argv : Array String)

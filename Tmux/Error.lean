@@ -230,7 +230,8 @@ inductive Error where
   | unsupported (feature : UnsupportedFeature) (version : Version)
   /-- A schema or protocol constraint failed. -/
   | decode (cause : DecodeError)
-  /-- No server socket was present at the requested path. -/
+  /-- No server socket was present at the requested path. An owned program also raises this
+  when its daemon ended or another one took the socket. -/
   | absent
   /-- The server did not supply trustworthy identity evidence. -/
   | identity (reason : String)

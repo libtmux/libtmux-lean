@@ -376,19 +376,113 @@ private def stopDaemon (c : Connection) : Scenario Unit := do
     IO.sleep 10
   verify gone "the daemon has exited"
 
-/-- A body that finds the daemon gone fails with {lit}`Error.absent`, and the call
-reports that error as it is. Reporting the removal that could not be sent would hide the
-lost server inside {lit}`Error.cleanup`. -/
-private def lostServer (c : Connection) : Scenario Unit := do
+/-- Describe a result by its error or by {lit}`no error`. -/
+private def told (result : Except Error α) : String :=
+  match result with
+  | .ok _ => "no error"
+  | .error (.cleanup body issues) => s!"Error.cleanup (body {body.map toString}) {issues}"
+  | .error e => toString e
+
+/-- Kill the daemon and require {lit}`Error.absent` from {lit}`withProgram`, whatever the
+body does with the loss. Reporting the removal that could not be sent would hide the lost
+server inside {lit}`Error.cleanup`. The one exception is a body that fails with an error of
+its own, which is the caller's to see. -/
+private def lostServer (body : Connection → OwnedProgram → TmuxIO Unit) (label : String)
+    (own := false) (c : Connection) : Scenario Unit := do
   let s ← c.oneSessionRef (← c.snapshot).sessions
   let result ← (c.withProgram s #["sleep", "600"] fun p => do
     let (_, count) ← (stopDaemon c).run 0
     unless count == 2 do throw (Error.invalid "daemon still running")
-    p.wait { timeout := 3000 }).toBaseIO
-  let got := match result with
-    | .ok exit => s!"{repr exit}"
-    | .error e => toString e
-  verify (result matches .error .absent) s!"a wait that lost its daemon got {got}"
+    body c p).toBaseIO
+  let expected := match result with
+    | .error .absent => !own
+    | .error (.cleanup (some (.invalid reason)) issues) =>
+      own && reason == "the body's own" && issues.size == 1
+    | _ => false
+  verify expected s!"{label} after the daemon was lost got {told result}"
+
+/-- The ways a body can meet a lost daemon. -/
+private def lostServers : List (Connection → Scenario Unit) := [
+  lostServer (fun _ p => discard <| p.wait { timeout := 3000 }) "a wait",
+  lostServer (fun _ _ => pure ()) "a body that sent nothing",
+  lostServer (fun _ p => discard p.poll.toBaseIO) "a body that ignored the error",
+  lostServer (fun c p => do discard p.poll.toBaseIO; discard c.snapshot) "another request",
+  lostServer (fun _ p => do
+    discard p.poll.toBaseIO
+    throw (.invalid "the body's own")) "a body's own error" (own := true)]
+
+/-- Require {lit}`Error.absent` from every call on a handle whose daemon is out of reach, and
+from the calls that start another program. -/
+private def unreachable (c : Connection) (s : SessionRef) (p : OwnedProgram) (label : String) :
+    Scenario Unit := do
+  let results : List (String × Except Error Unit) := [
+    ("poll", ← (discard p.poll).toBaseIO),
+    ("wait", ← (discard (p.wait { timeout := 3000 })).toBaseIO),
+    ("collect", ← (discard p.collect).toBaseIO),
+    ("terminate", ← p.terminate.toBaseIO),
+    ("close", ← p.close.toBaseIO),
+    ("a second close", ← p.close.toBaseIO),
+    ("startProgram", ← (discard (c.startProgram s #["true"])).toBaseIO),
+    ("runProgram", ← (discard (c.runProgram s #["true"])).toBaseIO),
+    ("withProgram", ← (c.withProgram s #["true"] fun _ => pure ()).toBaseIO)]
+  for (call, result) in results do
+    verify (result matches .error .absent) s!"{call} {label} got {told result}"
+
+/-- Every call reports a killed daemon alike, the first to find it gone and those after. -/
+private def lostCalls (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let p ← c.startProgram s #["sleep", "600"]
+  stopDaemon c
+  unreachable c s p "on a killed daemon"
+
+/-- A daemon that ends while it holds a request cuts the client off halfway, which tmux
+reports in other words than a socket without a listener. -/
+private def cutOff (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let run ← IO.asTask (prio := .dedicated)
+    (c.runProgram s #["sleep", "600"] (request := { timeout := 60000 })).toBaseIO
+  let mut started := false
+  for _ in [0:300] do
+    let out ← c.raw #["list-panes", "-a", "-f", "#{m:sleep 600,#{pane_start_command}}",
+      "-F", "#{pane_id}"]
+    started := !out.stdout.isEmpty
+    if started then break
+    IO.sleep 10
+  verify started "the run has started its program"
+  let pid := toString c.daemon.pid
+  let _ ← IO.Process.output { cmd := "kill", args := #["-STOP", pid] }
+  let before ← c.clientCount
+  for _ in [0:300] do
+    if (← c.clientCount) > before then break
+    IO.sleep 10
+  IO.sleep 300
+  let _ ← IO.Process.output { cmd := "kill", args := #["-KILL", pid] }
+  let result ← TmuxIO.ofIO (IO.ofExcept run.get)
+  verify (result matches .error .absent) s!"a reading cut off by the loss got {told result}"
+
+/-- The socket path can disappear or come to name another daemon while the first one still
+runs. The program is out of reach either way, its pane stays on its daemon, and the other
+daemon is left alone. -/
+private def otherSocket (c : Connection) : Scenario Unit := do
+  for taken in [false, true] do
+    IO.FS.withTempDir fun dir => do
+      let path := dir / "s"
+      IO.FS.hardLink c.endpoint.path path
+      let label := if taken then "with another daemon on the socket" else "without its socket"
+      let (_, count) ← (withPrivateServer { command := cat } fun other =>
+        withConnection { endpoint := ⟨path⟩ } fun guest => (do
+          let s ← guest.oneSessionRef (← guest.snapshot).sessions
+          let p ← guest.startProgram s #["sleep", "600"]
+          IO.FS.removeFile path
+          if taken then IO.FS.hardLink other.endpoint.path path
+          unreachable guest s p label
+          verify ((← other.snapshot).panes.size == 1) "the other daemon is left alone"
+          : Scenario Unit).run 0 : TmuxIO (Unit × Nat))
+      modify (· + count)
+    let left ← c.snapshot
+    verify (left.panes.size == 2) "the pane is still on its daemon"
+    for pane in left.panes do
+      if pane.id.render != "%0" then c.killPane (← c.paneRef left pane.id)
 
 /-- {lit}`Error.absent` from the body says nothing about this handle's daemon when another
 connection raised it. The pane is still there and must be removed, or every such body
@@ -401,28 +495,16 @@ private def otherAbsent (c : Connection) : Scenario Unit := do
   let panes := (← c.snapshot).panes.size
   verify (panes == 1) s!"a body's unrelated Error.absent left {panes - 1} pane behind"
 
-/-- Removal itself can be the first request to find the daemon gone. That is the same
-lost server and gets the same error, not a failed cleanup. -/
-private def lostBeforeClose (c : Connection) : Scenario Unit := do
-  let s ← c.oneSessionRef (← c.snapshot).sessions
-  let result ← (c.withProgram s #["sleep", "600"] fun _ => do
-    let (_, count) ← (stopDaemon c).run 0
-    return count).toBaseIO
-  let got := match result with
-    | .ok count => s!"{count} checks and no error"
-    | .error e => toString e
-  verify (result matches .error .absent) s!"removal after the daemon was lost got {got}"
-
-/-- A client that runs {lit}`new-window` and then drops tmux's reply, as a client killed
-at its deadline does. Every other command goes through unchanged. -/
-private def deafClient (dir : System.FilePath) (tmux : String) : IO String := do
+/-- A client that runs {lit}`new-window` and then {lit}`next` with tmux's reply in
+{lit}`$out`. Every other command goes through unchanged. -/
+private def newWindowClient (dir : System.FilePath) (tmux next : String) : IO String := do
   let file := dir / "client"
   let real := "'" ++ tmux.replace "'" "'\\''" ++ "'"
   IO.FS.writeFile file s!"#!/bin/sh
 for arg; do
   if [ \"$arg\" = new-window ]; then
-    {real} \"$@\" >/dev/null 2>&1
-    exit 1
+    out=$({real} \"$@\" 2>/dev/null)
+    {next}
   fi
 done
 exec {real} \"$@\"
@@ -440,7 +522,7 @@ private def lostReply (c : Connection) : Scenario Unit := do
     return ((String.fromUTF8! out.stdout).splitOn "\n").filter (!·.isEmpty)
   verify ((← marked).isEmpty) "no placeholder before the start"
   let result ← IO.FS.withTempDir fun dir => do
-    let client ← deafClient dir c.executable
+    let client ← newWindowClient dir c.executable "exit 1"
     (withConnection { endpoint := c.endpoint, executable := client } fun guest => do
       let s ← guest.oneSessionRef (← guest.snapshot).sessions
       discard <| guest.startProgram s #["sleep", "600"] {} { timeout := 1000 }).toBaseIO
@@ -456,6 +538,20 @@ private def lostReply (c : Connection) : Scenario Unit := do
   let after ← c.snapshot
   verify (after.windows.size == 1 && (← marked).isEmpty)
     s!"the placeholder still holds {after.windows.size - 1} window after six seconds"
+
+/-- A daemon can die between the reply to {lit}`new-window` and the queue that starts the
+program. The start then has a pane to remove and no daemon to ask. -/
+private def lostStart (c : Connection) : Scenario Unit := do
+  let next := s!"kill -KILL {c.daemon.pid}; sleep 0.5; printf '%s\\n' \"$out\"; exit 0"
+  let result ← IO.FS.withTempDir fun dir => do
+    let client ← newWindowClient dir c.executable next
+    (withConnection { endpoint := c.endpoint, executable := client } fun guest => do
+      let s ← guest.oneSessionRef (← guest.snapshot).sessions
+      let result ← (guest.startProgram s #["sleep", "600"]).toBaseIO
+      return told result : TmuxIO String).toBaseIO
+  let expected := toString Error.absent
+  verify (result.toOption == some expected)
+    s!"a start that lost its daemon got {result.toOption}"
 
 /-- History rows and bytes are both capped, and the caller is told when either cut
 something. An unbounded read could return megabytes from a noisy program. -/
@@ -517,8 +613,9 @@ public def programs : Suite Unit := do
     able.set (c.supports .programOwned)
     refusal c
   if ← able.get then
-    for work in [exits, chatty, detached, replaced, replacementEnded, replacedRun, lostServer,
-        otherAbsent, lostBeforeClose, lostReply, arguments, cleanup, bounded] do
+    for work in [exits, chatty, detached, replaced, replacementEnded, replacedRun, otherAbsent,
+        lostCalls, cutOff, otherSocket, lostReply, lostStart, arguments, cleanup, bounded] ++
+        lostServers do
       scenario work
 
 end Tests

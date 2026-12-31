@@ -91,6 +91,9 @@ structure Connection where
   private token : IO.Ref Unit
   /-- Latch invalidation on disconnect, known replacement or scope exit. -/
   private closed : IO.Ref Bool
+  /-- Whether {lit}`closed` was latched because the qualified daemon could not be reached,
+  rather than by the end of the scope. -/
+  private lost : IO.Ref Bool
   /-- Keep identity checks and the subsequent client launch together on this connection. -/
   private lock : Internal.AsyncLock
   /-- Serialize plans across their dependent requests while leaving ordinary reads independent. -/
@@ -291,7 +294,7 @@ private def connect (exe : String) (endpoint : Endpoint) (tempDir : System.FileP
   if let some pid := owner then
     unless daemon.pid == pid.toNat do throw (.identity "unexpected foreground daemon")
   return ⟨endpoint, daemon, client, exe, pin?, pinLinks, ← IO.mkRef (), ← IO.mkRef false,
-    ← AsyncLock.new, ← AsyncLock.new, ← IO.mkRef 1⟩
+    ← IO.mkRef false, ← AsyncLock.new, ← AsyncLock.new, ← IO.mkRef 1⟩
 
 /-- Issue a target only for a checked observation or creation result. -/
 private def issued (c : Connection) {k : Kind} (id : Id k) : Ref k := ⟨id, c.token⟩
@@ -321,6 +324,11 @@ private def pinValid (c : Connection) : BaseIO Bool := do
   let some pin := c.pin | return false
   return (← (samePinnedSocket c.endpoint.path pin c.pinLinks).toBaseIO).toOption == some true
 
+/-- Refuse every later request because the qualified daemon cannot be reached. -/
+private def lose (c : Connection) : BaseIO Unit := do
+  c.lost.set true
+  c.closed.set true
+
 /-- Run the external {lit}`probe` subprocess to diagnose endpoint replacement or server drift. -/
 private def probeEndpoint (c : Connection) (b : Budget) : TmuxIO Unit := do
   c.count.modify (· + 1)
@@ -328,11 +336,10 @@ private def probeEndpoint (c : Connection) (b : Budget) : TmuxIO Unit := do
     if c.pin.isNone then requireSocket c.endpoint.path
     probe c.executable c.endpoint.path b
   catch e => do
-    if e matches .identity _ | .unsupportedVersion _ | .absent | .invalid _ then
-      c.closed.set true
+    if e matches .identity _ | .unsupportedVersion _ | .absent | .invalid _ then lose c
     throw e
   if current != c.daemon then
-    c.closed.set true
+    lose c
     throw (.stale "server generation")
 
 /-- Revalidate the public address via local pin metadata, falling back to {lit}`probe` on mismatch.
@@ -418,7 +425,7 @@ private def dispatchChecked (c : Connection) (b : Budget) (argv : Array String)
       let text := (String.fromUTF8? reply.stderr).getD ""
       if reply.stdout.isEmpty &&
           (text.startsWith "no server running on " || text.startsWith "error connecting to ") then
-        c.closed.set true
+        lose c
         throw .absent
       if let some id := target.bind (missingTarget text · destination) then throw (.stale id)
       let f := evidence c target {

@@ -28,7 +28,7 @@ public def programCodec : Suite Unit := do
     (OwnedProgram.Exit.exited 7).signal? == none &&
     (OwnedProgram.Exit.signaled term).status? == none &&
     (OwnedProgram.Exit.signaled term).signal? == some term) "exit accessors"
-  let reading : OwnedProgram.Reading := ⟨true, true, "7", "", 0⟩
+  let reading : OwnedProgram.Reading := ⟨true, true, "7", "", 0, false⟩
   check (reading.exit.toOption == some (some (.exited 7))) "dead pane with a status"
   check ({ reading with dead := false }.exit.toOption == some (some (.exited 7)))
     "a status while the terminal is still open"
@@ -402,7 +402,7 @@ private def children (c : Connection) : Scenario Unit := do
     if blocked then
       let _ ← c.raw #["pipe-pane", "-t", id, "exec sleep 9"]
     c.sendKeys p.pane #[.enter]
-    let result ← (p.wait { timeout := 5000 }).toBaseIO
+    let result ← (p.wait { timeout := if blocked then 3000 else 5000 }).toBaseIO
     let state ← c.raw #["display-message", "-p", "-t", id, "#{pane_dead}|#{pane_dead_status}"]
     let child := (← IO.FS.readFile file).trimAscii.toString
     let sent ← IO.Process.output { cmd := "kill", args := #["-KILL", child] }
@@ -422,6 +422,28 @@ private def children (c : Connection) : Scenario Unit := do
       let output ← p.collect { lines := 1000000, bytes := 64 * 1024 * 1024 }
       verify output.truncated "output that tmux has not read is marked"
     p.close
+
+/-- A user's {lit}`pipe-pane` command can lag behind the program. Removing the pane before the
+command has read everything would cut the user's log. -/
+private def piped (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  IO.FS.withTempDir fun dir => do
+    let (log, ended) := (dir / "log", dir / "ended")
+    let _ ← c.raw #["set-hook", "-g", "after-new-window",
+      s!"pipe-pane 'until [ -e {ended} ]; do sleep 0.1; done; sleep 2.5; exec cat >{log}'"]
+    let script := "i=0; while [ $i -lt 600 ]; do i=$((i+1)); \
+      printf 'row %01000d\\n' $i; done; : >\"$1\"; exit 7"
+    let result ← c.runProgram s #["/bin/sh", "-c", script, "sh", ended.toString] {} {}
+      { timeout := 20000 }
+    let _ ← c.raw #["set-hook", "-gu", "after-new-window"]
+    let mut rows := 0
+    for _ in [0:200] do
+      IO.sleep 50
+      unless ← log.pathExists do continue
+      rows := (← IO.FS.readBinFile log).foldl (fun n byte => if byte == 10 then n + 1 else n) 0
+      if rows == 600 then break
+    verify (result.exit == .exited 7 && rows == 600)
+      s!"a run whose log lags behind ended with {result.exit} and logged {rows} of 600 rows"
 
 /-- A child that writes without a pause keeps output waiting, so tmux has the exit long before
 the pane reads as dead. The exit comes all the same, and the output says that its end may be
@@ -1432,7 +1454,7 @@ public def programs : Suite Unit := do
     refusal c
   if ← able.get then
     for work in [exits, chatty, brokenHooks, selfRemoved, slowRemoval, busy, splitHook, detached,
-        identified, namespaced, children, endless, replaced,
+        identified, namespaced, children, piped, endless, replaced,
         replacementEnded, lateRespawn, emptied,
         unmarked, replacedByHook, replacedRun, replacedScope, sharedWindow "split",
         sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket,

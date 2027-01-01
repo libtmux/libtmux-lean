@@ -254,6 +254,12 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   keeps the pane's terminal open does not hide the exit. tmux can then leave
   the terminal open until the child ends, so `wait` gives it half a second
   to read the last output and returns the exit.
+- **`wait` lets a log finish.** When `pipe-pane` sends the pane's output to a
+  command, that command can still have output to read after the program has
+  ended, and removing the pane throws it away. `wait` and `runProgram` wait
+  for the command until a second before the request's deadline and then
+  return the exit, so a long log needs a longer timeout. `poll` and `close`
+  do not wait for it.
 - **A signal is reported by number, by name or both.** tmux prints a number
   on Linux and a name on macOS.
   [`OwnedProgram.Signal`](../Tmux/OwnedProgram.lean) has both for signals

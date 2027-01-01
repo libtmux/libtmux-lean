@@ -369,14 +369,18 @@ structure Reading where
   signal : String
   /-- Rows of history above the visible screen. -/
   history : Nat
+  /-- Whether somebody's {lit}`pipe-pane` command gets the output. -/
+  piped : Bool
 
 /-- The fields of one {name}`Reading` after the first, each framed by its byte count. -/
 def fields : Format.Schema .panes (PaneId × (Bool → Reading)) :=
-  (fun id dead status signal history => (id, fun own => ⟨own, dead, status, signal, history⟩)) <$>
+  (fun id dead status signal history piped =>
+      (id, fun own => ⟨own, dead, status, signal, history, piped⟩)) <$>
     Format.paneId <*> Format.paneDead <*>
     Format.stringField (.ofString "pane_dead_status") <*>
     Format.stringField (.ofString "pane_dead_signal") <*>
-    Format.natField (.ofString "history_size")
+    Format.natField (.ofString "history_size") <*>
+    Format.boolField (.ofString "pane_pipe")
 
 /-- The FORMAT of the pane's own row, which starts with {lit}`mark` and the digit of
 {name}`ownership`. -/
@@ -523,16 +527,25 @@ def live (p : OwnedProgram) : TmuxIO Connection := do
 /-- One exit reading under a budget shared with the caller's other steps. tmux can know the exit
 while output still waits to be read. It then reads on and leaves the terminal open until every
 child that holds it has ended. So a known exit waits for the terminal to close, but for no more
-than half a second or half the time that is left. -/
-def observe (p : OwnedProgram) (b : Budget) : TmuxIO (Option Exit) := do
+than half a second or half the time that is left.
+
+tmux also leaves it open while a user's {lit}`pipe-pane` command has output to read, and removing
+the pane throws that output away. A {lit}`patient` caller, which may remove the pane next, gives
+the command all but the last second of the budget, or half of a budget under two seconds. -/
+def observe (p : OwnedProgram) (b : Budget) (patient := false) : TmuxIO (Option Exit) := do
   let c ← live p
   let mut reading ← read c b p.pane
   let some exit ← TmuxIO.ofExcept reading.exit | return none
   let now ← IO.monoMsNow
-  let rest := { b with untilMs := now + min 500 ((b.untilMs - now) / 2) }
-  while !reading.dead && (← IO.monoMsNow) < rest.untilMs do
-    pause rest.untilMs 20 b.cancel
-    match ← (read c rest p.pane).toBaseIO with
+  let half := (b.untilMs - now) / 2
+  let mut delay := 20
+  while !reading.dead do
+    let untilMs := if patient && reading.piped then b.untilMs - min 1000 half
+      else now + min 500 half
+    if (← IO.monoMsNow) ≥ untilMs then break
+    pause untilMs delay b.cancel
+    if reading.piped then delay := min (delay * 2) 100
+    match ← (read c { b with untilMs } p.pane).toBaseIO with
     | .ok next => reading := next
     | .error (.deadline _) => break
     | .error e => throw e
@@ -544,7 +557,7 @@ def await (p : OwnedProgram) (b : Budget) : TmuxIO Exit := do
   let mut delay := 10
   repeat
     b.check "wait for exit"
-    if let some exit ← observe p b then return exit
+    if let some exit ← observe p b (patient := true) then return exit
     pause b.untilMs delay b.cancel
     delay := min (delay * 2) 100
   throw (.protocol "wait ended without a result")
@@ -782,7 +795,12 @@ def poll (p : OwnedProgram) (request : RequestOptions := {}) : TmuxIO (Option Ex
 that ended before the first reading is reported the same way. When the request's timeout
 passes first this raises {name}`Error.deadline` and the program keeps running, so the
 caller can wait again, {lit}`terminate` it or {lit}`close` the handle. A pane that was
-respawned raises {name}`Error.stale`. -/
+respawned raises {name}`Error.stale`.
+
+A {lit}`pipe-pane` command that a user set on the pane can still have output to read when the
+program ends. Removing the pane would throw that output away, so this waits for the command until
+a second before the request's deadline, or half the time that is left if that is less. It then
+returns the exit. -/
 def wait (p : OwnedProgram) (request : RequestOptions := {}) : TmuxIO Exit := do
   await p (← budget request)
 
@@ -865,7 +883,8 @@ no error either.
 
 A program that is still running loses its terminal and gets the hang-up signal, which ends it
 unless it ignores that signal. Such a program outlives this call, as it outlives a respawn.
-{name}`OwnedProgram.terminate` can end it before either.
+{name}`OwnedProgram.terminate` can end it before either. Output that a user's {lit}`pipe-pane`
+command has not read yet is lost with the pane. {name}`OwnedProgram.wait` gives it time first.
 
 A second call does nothing, and other operations on a closed handle raise
 {name}`Error.stale`. When the daemon is out of reach this raises {name}`Error.absent`, and

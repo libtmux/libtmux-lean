@@ -308,15 +308,19 @@ def held : String :=
 /-- A FORMAT for the process ID in {name}`startOption`. -/
 def recordedId : String := "#{s/ .*//:#{" ++ startOption ++ "}}"
 
+/-- A condition that holds while the pane holds a process with the recorded ID, whatever became
+of the rest of the record. It can only confirm the program: tmux 3.8 may print no ID. -/
+def same : String := "#{&&:#{pane_pid},#{==:#{pane_pid}," ++ recordedId ++ "}}"
+
 /-- A FORMAT that is {lit}`1` while {name}`held` holds and {lit}`0` otherwise. -/
 def ownership : String := digit held
 
 /-- The counterpart of {name}`ownership` for a start that failed. The pane then holds the
 placeholder, the program or, when tmux could not start a process, none at all. tmux 3.7 prints
-that last case as process {lit}`-1`. -/
+that last case as process {lit}`-1`. The record of the program can be incomplete then. -/
 def leftover : String :=
   let empty := "#{&&:#{!:#{pane_dead}},#{||:#{!:#{pane_pid}},#{==:#{pane_pid},-1}}}"
-  digit ("#{||:" ++ placeholders ++ ",#{||:" ++ held ++ "," ++ empty ++ "}}")
+  digit ("#{||:" ++ placeholders ++ ",#{||:" ++ held ++ ",#{||:" ++ same ++ "," ++ empty ++ "}}}")
 
 /-- One observation of the owned pane. -/
 structure Reading where
@@ -481,7 +485,8 @@ def gather (p : OwnedProgram) (b : Budget) (limits : Limits) : TmuxIO Output := 
 /-- Remove the created pane while it is the handle's. tmux checks that and removes the pane in
 one step, so no respawn can come between, and prints which of the two it was. A pane that holds
 another program stays. That, like a pane that is already gone, leaves nothing to remove and is
-no error. Any failure leaves the handle open for another attempt. A daemon that cannot be
+no error. A start that failed cannot tell another program from its own, so a pane it leaves is
+an error. Any failure leaves the handle open for another attempt. A daemon that cannot be
 reached raises {name}`Error.absent`: it may still hold the pane, as one that only recreated its
 socket does. -/
 def remove (p : OwnedProgram) (b : Budget) : TmuxIO Unit := do
@@ -489,7 +494,8 @@ def remove (p : OwnedProgram) (b : Budget) : TmuxIO Unit := do
   if ← p.released.get then return
   owned p.parent p.pane
   let id := p.pane.id.render
-  let mine := if p.birth == 0 then leftover else ownership
+  let started := p.birth != 0
+  let mine := if started then ownership else leftover
   let mark ← freshMark
   let kill := #["if-shell", "-F", "-t", id, mine,
     s!"kill-pane -t {id} ; display-message -p '{mark}removed'",
@@ -497,8 +503,11 @@ def remove (p : OwnedProgram) (b : Budget) : TmuxIO Unit := do
   match ← (send p.parent b #[kill] true id mark).toBaseIO with
   | .ok reply =>
     let answer := afterMark mark reply
-    unless answer == some "removed\n".toUTF8 || answer == some "0\n".toUTF8 do
-      throw (.protocol s!"tmux did not say whether {id} still holds the program")
+    unless answer == some "removed\n".toUTF8 do
+      unless answer == some "0\n".toUTF8 do
+        throw (.protocol s!"tmux did not say whether {id} still holds the program")
+      unless started do
+        throw (.protocol s!"{id} stays, because it may hold another client's program")
     p.released.set true
   | .error (.stale gone) => if gone == id then p.released.set true else throw (.stale gone)
   | .error e => throw e
@@ -540,8 +549,9 @@ def finish (p : OwnedProgram) (body : Except Error α) (keep : Error → Bool :=
   return ⟨body, p, cleanup⟩
 
 /-- Read the process ID from the line that reports a start: {name}`ownership` and then the value
-of {name}`startOption`. 0 and 1 are refused, because {lit}`kill` takes them for a process group
-and for init. -/
+of {name}`startOption`. A record that tmux cut off gives none, because {name}`ownership` prints
+no {lit}`1` for it. 0 and 1 are refused, because {lit}`kill` takes them for a process group and
+for init. -/
 def recordedPid (line : ByteArray) : Option Nat := do
   guard (Protocol.stripPrefixAt "1".toUTF8 line 0)
   let mut stop := 1
@@ -552,9 +562,9 @@ def recordedPid (line : ByteArray) : Option Nat := do
 so a program that exits at once still leaves its status. The queue that starts the
 program also records it in {name}`startOption`, before tmux can notice an exit or run a
 later respawn, and prints the record. Everything is checked before the first command, and a
-failure after it removes the new pane. A reply to the first command that is lost or cut off
-leaves no pane ID to remove. That window keeps only the placeholder, which ends two seconds
-after the request's deadline. -/
+failure after it removes the new pane or names it in the error. A reply to the first command
+that is lost or cut off leaves no pane ID to remove. That window keeps only the placeholder,
+which ends two seconds after the request's deadline. -/
 def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array String)
     (opts : Options) : TmuxIO OwnedProgram := do
   let v := c.daemon.version
@@ -567,7 +577,7 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
   let retain := OptionKey.remainOnExit
   let mark ← freshMark
   -- Print the record and then, from the daemon's side, where its process comes from.
-  let report := fun (target : String) => #[
+  let report := fun (target mark : String) => #[
     #["display-message", "-p", "-t", target, mark ++ ownership ++ "#{" ++ startOption ++ "}"],
     -- The outer command fills in the process ID, so it reads the script as a FORMAT too.
     #["run-shell", "-C", "-t", target,
@@ -580,7 +590,7 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
       #["set-option", "-p", "-t", target, "--", "remain-on-exit-format", ""],
       ← respawn target,
       #["set-option", "-p", "-F", "-t", target, "--", startOption, startRecord]] ++
-      report target
+      report target mark
   -- The placeholder outlives this request by two seconds, so the queue that replaces
   -- it is sent while it runs.
   let left := (b.untilMs - (← IO.monoMsNow) + 999) / 1000 + 2
@@ -600,11 +610,22 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
   let made := bindWindow c (← TmuxIO.ofExcept (hold.decode line))
   let p : OwnedProgram := ⟨made.pane, made.window, c, 0, none, ← IO.mkRef false⟩
   let id := made.pane.id.render
+  let birthOf := fun (mark : String) (bytes : ByteArray) =>
+    (afterMark mark bytes).bind recordedPid
+  let originOf := fun (mark : String) (bytes : ByteArray) => afterMark (mark ++ "from ") bytes
   let armed ← (do
     let bytes ← send c b (← TmuxIO.ofExcept (arm made.pane.id)) true id mark
-    let some birth := (afterMark mark bytes).bind recordedPid
-      | throw (.protocol "tmux did not report the program it started")
-    let started := (afterMark (mark ++ "from ") bytes).bind (startOfOrigin c.daemon.pid)
+    if let (some birth, some origin) := (birthOf mark bytes, originOf mark bytes) then
+      return { p with birth, started := startOfOrigin c.daemon.pid origin }
+    -- tmux gave up on the record or on a part of the report. Complete the record while the pane
+    -- still holds the process whose ID is in it, and read both once more.
+    let again ← freshMark
+    let complete := #["if-shell", "-F", "-t", id, digit same,
+      s!"set-option -p -F -t {id} -- {startOption} '{startRecord}'"]
+    let bytes ← send c b (#[complete] ++ report id again) true id again
+    let some birth := birthOf again bytes
+      | throw (.protocol s!"tmux did not report the program it started in {id}")
+    let started := (originOf again bytes).bind (startOfOrigin c.daemon.pid)
     return { p with birth, started } : TmuxIO OwnedProgram).toBaseIO
   match armed with
   | .ok p => return p
@@ -729,7 +750,8 @@ session's {lit}`PATH` for a name without a slash. A one-word program runs throug
 Retention is set on the pane before the program starts, so one that exits at once is
 still observed. Call {name}`OwnedProgram.close` when done, or use
 {lit}`Connection.withProgram` to have that happen on every path. A start that fails after
-its pane was made removes the pane. A daemon that is out of reach raises
+its pane was made removes the pane, or names it in {name}`Error.cleanup` when it cannot tell
+whether the pane still holds its program. A daemon that is out of reach raises
 {name}`Error.absent`. Requires tmux 3.7 or newer. An older daemon raises
 {name}`Error.unsupported` and gets no pane.
 

@@ -807,22 +807,45 @@ private def lostStart (reply : String) (c : Connection) : Scenario Unit := do
   verify (result.toOption == some (toString Error.absent))
     s!"a start that lost its daemon got {result.toOption}"
 
-/-- A start can fail once its pane exists: before it starts the program, after it did or
-because the system has no room for a process. It has not read a process ID then, and must
-still remove the pane. -/
+/-- A client script that replaces every word matching the shell {lit}`pattern` and then sends
+the request. -/
+private def replacing (pattern word : String) : String := s!"n=$#
+    while [ $n -gt 0 ]; do
+      word=$1; shift
+      case $word in {pattern}) word={word};; esac
+      set -- \"$@\" \"$word\"; n=$((n-1))
+    done
+    real \"$@\"; exit"
+
+/-- The word that records a program, as a shell pattern. -/
+private def record : String := "'" ++ OwnedProgram.startRecord ++ "'"
+
+/-- A start can fail once its pane exists: before it starts the program, after it did, after
+the program ended or because the system has no room for a process. It has not read a process ID
+then, and must still remove the pane. -/
 private def failedStart (c : Connection) : Scenario Unit := do
   let noRoom := s!"prlimit --pid {c.daemon.pid} --nproc=1: || exit 9; real \"$@\"; exit"
   let root := (← IO.Process.output { cmd := "id", args := #["-u"] }).stdout.trimAscii == "0"
-  let cases := [("before the program started", "exit 1"),
-    ("after the program started", "real \"$@\" >/dev/null; exit 1")] ++
+  -- The first queue leaves the command out of the record, and the second one never arrives.
+  let partly := s!"case \" $* \" in
+      *' respawn-pane '*) {replacing record "'#{pane_pid} '"};;
+      *' if-shell '*) exit 9;;
+    esac"
+  let sleeps := #["sleep", "600"]
+  let cases := [("before the program started", "respawn-pane", "exit 1", sleeps),
+    ("after the program started", "respawn-pane", "real \"$@\" >/dev/null; exit 1", sleeps),
+    ("after the program ended", "respawn-pane", "real \"$@\" >/dev/null; sleep 0.5; exit 1",
+      #["sh", "-c", "exit 3"]),
+    ("with half a record", "run-shell", partly, sleeps)] ++
     -- Only Linux has `prlimit`, and the limit does not bind root.
-    if System.Platform.isOSX || root then [] else [("without room for a process", noRoom)]
-  for (label, script) in cases do
+    if System.Platform.isOSX || root then []
+    else [("without room for a process", "respawn-pane", noRoom, sleeps)]
+  for (label, verb, script, argv) in cases do
     let result ← IO.FS.withTempDir fun dir => do
-      let client ← client dir c.executable "respawn-pane" script
+      let client ← client dir c.executable verb script
       (withConnection { endpoint := c.endpoint, executable := client } fun guest => do
         let s ← guest.oneSessionRef (← guest.snapshot).sessions
-        discard <| guest.startProgram s #["sleep", "600"]).toBaseIO
+        discard <| guest.startProgram s argv).toBaseIO
     verify (result matches .error (.command _) | .error (.uncertain ..))
       s!"a start that failed {label} got {told result}"
     let ids ← paneIds c
@@ -882,6 +905,39 @@ private def reported (c : Connection) : Scenario Unit := do
         for id in ids.filter (· != "%0") do discard <| guest.raw #["kill-pane", "-t", id]
         : Scenario Unit).run 0 : TmuxIO (Unit × Nat))
     modify (· + count)
+
+/-- tmux can also give up while it records or reports a start. The start then completes the
+record and reads it once more. Where that is impossible, nothing tells the program from another
+client's, so the pane stays and the error names it. -/
+private def cutRecord (c : Connection) : Scenario Unit := do
+  for (label, script, whole) in [
+      ("a record without its command", replacing record "'#{pane_pid} '", true),
+      ("an unprinted record", replacing "libtmux-*-program-start}" "gone", true),
+      ("an unprinted start time", replacing "\"run-shell 'p=\"*" "'run-shell true'", true),
+      ("no record", replacing record "''", false)] do
+    IO.FS.withTempDir fun dir => do
+      let client ← client dir c.executable "respawn-pane" script
+      let (_, count) ← (withConnection { endpoint := c.endpoint, executable := client }
+        fun guest => (do
+          let s ← guest.oneSessionRef (← guest.snapshot).sessions
+          let result ← (guest.startProgram s #["sleep", "600"]).toBaseIO
+          let left := (← paneIds guest).filter (· != "%0")
+          match result with
+          | .ok p =>
+            verify whole s!"{label}: a start without a record gave a handle"
+            p.terminate
+            let ended ← p.wait
+            verify (ended == .signaled ⟨some 15, some "TERM"⟩) s!"{label}: got {repr ended}"
+            p.close
+          | .error e =>
+            verify (!whole && e matches .cleanup .. && left.length == 1 &&
+                left.all ((toString e).contains ·))
+              s!"{label}: got {told result} and left {left}"
+            for id in left do discard <| guest.raw #["kill-pane", "-t", id]
+          let ids ← paneIds guest
+          verify (ids == ["%0"]) s!"{label}: left {ids}"
+          : Scenario Unit).run 0 : TmuxIO (Unit × Nat))
+      modify (· + count)
 
 /-- History rows and bytes are both capped, and the caller is told when either cut
 something. An unbounded read could return megabytes from a noisy program. -/
@@ -949,8 +1005,8 @@ public def programs : Suite Unit := do
         identified, namespaced, replaced, replacementEnded, replacedByHook, replacedRun,
         replacedScope, sharedWindow "split", sharedWindow "swap", sharedWindow "link",
         otherAbsent, lostCalls, cutOff, otherSocket, lostReply, failedStart, cutShort, reported,
-        lostStart "printf '%s\\n' \"$out\"", lostStart ":", arguments, cleanup, bounded] ++
-        lostServers do
+        cutRecord, lostStart "printf '%s\\n' \"$out\"", lostStart ":", arguments, cleanup,
+        bounded] ++ lostServers do
       scenario work
 
 end Tests

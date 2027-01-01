@@ -255,14 +255,13 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   handle. The timeout of `runProgram` covers the whole run and defaults to
   five seconds, so pass `{ timeout := 60000 }` for a one-minute build.
 - **`terminate` signals the program the handle started and nothing else.**
-  Children the program leaves behind still delay the exit. The signal goes
-  from the calling process to the process ID tmux reported when the program
-  started, and only while the process with that ID has the start time
+  Children the program leaves behind still delay the exit. The tmux daemon
+  sends it from a `run-shell` job, so it reaches a program in a container when
+  only the daemon's socket is shared. The job first checks that the process
+  tmux named at the start is a child of the daemon and has the start time
   recorded then. A program that closed its terminal gets the signal too.
-  When the start time cannot be compared, `terminate` raises
-  `Error.protocol` and sends nothing. That happens when the calling process
-  and the daemon do not share a PID namespace. After a respawn it raises
-  `Error.stale`.
+  When the system does not show that, `terminate` raises `Error.protocol`
+  and sends nothing. After a respawn it raises `Error.stale`.
 - **A respawned pane has no exit to report.** A respawn puts another
   program in the pane. `poll`, `wait`, `collect`, `terminate` and
   `runProgram` then raise `Error.stale`, also after the replacement has

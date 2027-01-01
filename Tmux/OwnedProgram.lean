@@ -47,9 +47,9 @@ structure OwnedProgram where
   /-- The process ID tmux reported for the program in the command queue that started it.
   {lit}`OwnedProgram.terminate` signals no other. 0 while a start has not read it. -/
   private birth : Nat
-  /-- When that process started, as the system reports it. A process ID is reused and a
-  start time is not. {name}`Option.none` when no process with that ID was a child of the
-  daemon, as when this process cannot see the daemon's processes. -/
+  /-- When that process started, as the daemon's system reports it. A process ID is reused and
+  a start time is not. {name}`Option.none` when the daemon found no child with that ID, as
+  when the program had already ended. -/
   private started : Option String
   /-- Set once the pane is known to be gone or no longer the program's, so a second close
   sends nothing. -/
@@ -271,6 +271,9 @@ def held : String :=
   "#{?pane_pid,#{==:" ++ recorded ++ "," ++ startRecord ++ "},\
     #{==:#{s/^[0-9]* //:" ++ recorded ++ "},#{pane_start_command}}}"
 
+/-- A FORMAT for the process ID in {name}`startOption`. -/
+def recordedId : String := "#{s/ .*//:#{" ++ startOption ++ "}}"
+
 /-- A FORMAT that is {lit}`1` while {name}`held` holds and {lit}`0` otherwise. -/
 def ownership : String := digit held
 
@@ -379,35 +382,32 @@ def bound (grid : ByteArray) (limits : Limits) (dropped : Bool) : Output := Id.r
       start := start + 1
   return ⟨rows.extract start rows.size, true⟩
 
-/-- Read the parent's process ID and the start time in ticks from {lit}`/proc/PID/stat`.
-The program chooses the name in parentheses, so the fields are counted after the last
-closing one. -/
-def originOfStat (stat : ByteArray) : Option (Nat × String) := do
-  let mut start := stat.size
-  while start > 0 && stat[start - 1]! != 41 do start := start - 1
-  guard (start > 0)
-  let words := (← String.fromUTF8? (stat.extract start stat.size)).trimAscii.toString.splitOn " "
-  -- `words` starts at the third field. The parent is the fourth and the start the 22nd.
-  let started ← words[19]?
-  let _ ← decimal? started 18446744073709551615
-  return (← decimal? (← words[1]?), started)
+/-- Shell commands that set {lit}`$o` to the parent and the start time of the process
+{lit}`$p`, or leave no start time in it when there is no such process. Linux answers from
+{lit}`/proc` in clock ticks, other systems through {lit}`ps` in seconds. A program chooses its
+own name, which {lit}`/proc` prints in parentheses, so the fields are counted after the last
+closing one. tmux runs these commands, because a process ID means something only in the
+daemon's own PID namespace. -/
+def originScript : String :=
+  "set -f; s=; if [ -r /proc/self/stat ]; then \
+    { while IFS= read -r l; do s=$l; done </proc/$p/stat; } 2>/dev/null; \
+    set -- ${s##*)}; o=\"$2 ${20}\"; \
+  else set -- $(LC_ALL=C TZ=UTC0 ps -o ppid= -o lstart= -p $p); o=$*; fi; "
 
-/-- Read the parent's process ID and the start time, which has a resolution of one second,
-from {lit}`ps -o ppid= -o lstart=`. -/
-def originOfPs (line : ByteArray) : Option (Nat × String) := do
-  match ((← String.fromUTF8? line).trimAscii.toString.splitOn " ").filter (!·.isEmpty) with
-  | parent :: date => guard (!date.isEmpty); return (← decimal? parent, " ".intercalate date)
-  | [] => none
+/-- A command that lets the daemon run {lit}`script` with the process ID in {lit}`$p` and prints
+the output. tmux reads the script as a FORMAT first. It must contain no single quote. When the
+script fails, tmux prints its text, so a script must not spell out the mark of its reply. -/
+def job (pid script : String) : String := s!"run-shell 'p={pid}; {script.replace "#" "##"}'"
 
-/-- The parent and the start time of a process, or {name}`Option.none` when the system shows
-no such process. Linux answers from {lit}`/proc`, other systems through {lit}`ps`. -/
-def origin (pid : Nat) (b : Budget) : TmuxIO (Option (Nat × String)) := do
-  if ← System.FilePath.pathExists "/proc/self/stat" then
-    return (← (IO.FS.readBinFile s!"/proc/{pid}/stat").toBaseIO).toOption.bind originOfStat
-  match ← (run "ps" #["-o", "ppid=", "-o", "lstart=", "-p", toString pid] "ps" b).toBaseIO with
-  | .ok found => return if found.status == 0 then originOfPs found.stdout else none
-  | .error (.launch ..) => return none
-  | .error e => throw e
+/-- Read the line {name}`originScript` printed. Only a child of the daemon can be the program.
+{name}`Option.none` means that no such process was found. -/
+def startOfOrigin (daemon : Nat) (line : ByteArray) : Option String := do
+  let parent :: date := ((← String.fromUTF8? line).trimAscii.toString.splitOn " ") | none
+  let started := " ".intercalate date
+  guard (decimal? parent == some daemon && !started.isEmpty)
+  -- `terminate` puts this text into a script of its own.
+  guard (started.all fun c => c.isAlphanum || c == ' ' || c == ':')
+  return started
 
 /-- Refuse a daemon older than the first release of {lit}`program-owned`. Every entry
 point of the program run starts here, before it sends a command. -/
@@ -504,9 +504,9 @@ def finish (p : OwnedProgram) (result : Except Error α) (keep : Error → Bool 
       unless keep e do throw .absent
     throw (.cleanup (some e) (unremoved issue))
 
-/-- Read the process ID from the line that ends the starting queue: {name}`ownership` and then
-the value of {name}`startOption`. 0 and 1 are refused, because {lit}`kill` takes them for this
-process group and for init. -/
+/-- Read the process ID from the line that reports a start: {name}`ownership` and then the value
+of {name}`startOption`. 0 and 1 are refused, because {lit}`kill` takes them for a process group
+and for init. -/
 def recordedPid (line : ByteArray) : Option Nat := do
   guard (Protocol.stripPrefixAt "1".toUTF8 line 0)
   let mut stop := 1
@@ -531,6 +531,12 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
     directory := opts.directory, env := opts.env, command := program }
   let retain := OptionKey.remainOnExit
   let mark ← freshMark
+  -- Print the record and then, from the daemon's side, where its process comes from.
+  let report := fun (target : String) => #[
+    #["display-message", "-p", "-t", target, mark ++ ownership ++ "#{" ++ startOption ++ "}"],
+    -- The outer command fills in the process ID, so it reads the script as a FORMAT too.
+    #["run-shell", "-C", "-t", target,
+      job recordedId ((originScript ++ s!"echo {mark}\"from $o\"").replace "#" "##")]]
   let arm := fun (pane : PaneId) => do
     let target := pane.render
     return #[
@@ -538,9 +544,8 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
       -- An empty format keeps tmux's own "Pane is dead" line out of the output.
       #["set-option", "-p", "-t", target, "--", "remain-on-exit-format", ""],
       ← respawn target,
-      #["set-option", "-p", "-F", "-t", target, "--", startOption, startRecord],
-      #["display-message", "-p", "-t", target,
-        mark ++ ownership ++ "#{" ++ startOption ++ "}"]]
+      #["set-option", "-p", "-F", "-t", target, "--", startOption, startRecord]] ++
+      report target
   -- The placeholder outlives this request by two seconds, so the queue that replaces
   -- it is sent while it runs.
   let left := (b.untilMs - (← IO.monoMsNow) + 999) / 1000 + 2
@@ -564,10 +569,8 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
     let bytes ← send c b (← TmuxIO.ofExcept (arm made.pane.id)) true id mark
     let some birth := (afterMark mark bytes).bind recordedPid
       | throw (.protocol "tmux did not report the program it started")
-    -- A process with another parent is not the program: it has ended, or its process ID
-    -- belongs to a PID namespace this process does not share.
-    let found := (← origin birth b).filter (·.1 == c.daemon.pid)
-    return { p with birth, started := found.map (·.2) } : TmuxIO OwnedProgram).toBaseIO
+    let started := (afterMark (mark ++ "from ") bytes).bind (startOfOrigin c.daemon.pid)
+    return { p with birth, started } : TmuxIO OwnedProgram).toBaseIO
   match armed with
   | .ok p => return p
   | .error e => finish p (.error e)
@@ -613,12 +616,13 @@ set, then return without waiting. Call {name}`OwnedProgram.wait` to read the sig
 A program that has already ended is left alone, and a pane that was respawned raises
 {name}`Error.stale`.
 
-The signal goes from this process to the process ID tmux reported when the program
-started. The process with that ID must also have the start time recorded then. When the
-system does not show that, this raises {name}`Error.protocol` and sends no signal. That is
-the case when this process and the daemon do not share a PID namespace. The check and the
-signal are two steps, so a process that gets the ID of a program ending between them would
-get the signal. Without {lit}`/proc`, as on macOS, start times are compared to the second.
+The daemon sends the signal from a {lit}`run-shell` job, so it reaches the program also when
+this process cannot see it, as from outside the daemon's container. The job first requires that
+the process with the recorded ID is a child of the daemon and has the start time recorded when
+the program started. When the system does not show that, this raises {name}`Error.protocol` and
+no signal is sent. The check and the signal are two steps, so a process that gets the ID of a
+program ending between them would get the signal. Without {lit}`/proc`, as on macOS, start times
+are compared to the second.
 
 Children the program leaves behind keep the pane's terminal open, and the exit is not
 reported until they end or the handle is closed. -/
@@ -629,20 +633,32 @@ def terminate (p : OwnedProgram) (force := false) (request : RequestOptions := {
   let ended := fun (reading : Reading) => do
     return reading.dead || (← TmuxIO.ofExcept (Exit.ofFields reading.status reading.signal)).isSome
   if ← ended (← read c b p.pane) then return
-  -- tmux 3.8 prints no process ID for a program that closed its terminal, and an ID can
-  -- belong to another PID namespace. The process itself has to show that it is the program.
-  let found := (← origin p.birth b).map (·.2)
-  if p.started.isNone || found != p.started then
-    if ← ended (← read c b p.pane) then return
-    throw (.protocol
-      s!"process {p.birth} could not be identified as the program, so no signal was sent")
-  let sent ← run "kill" #[if force then "-KILL" else "-TERM", toString p.birth] "kill" b true
-  if sent.status != 0 then
-    -- The program can end between the reading and the signal.
-    if ← ended (← read c b p.pane) then return
-    throw (.command (evidence c (some p.pane.id.render) {
-      command := "kill", stage := .response, exitCode := some sent.status,
-      stderr := sent.stderr }))
+  -- tmux 3.8 prints no process ID for a program that closed its terminal, so the process itself
+  -- has to show that it is the program.
+  let id := p.pane.id.render
+  let mark ← freshMark
+  let says := mark ++ "says "
+  let answer ← p.started.mapM fun started => do
+    let script := originScript ++ s!"a=other; if [ \"$o\" = \"{c.daemon.pid} {started}\" ]; then \
+      if e=$(kill -s {if force then "KILL" else "TERM"} $p 2>&1); then a=sent; \
+      else a=\"kept $e\"; fi; fi; echo {mark}\"says $a\""
+    let bytes ← send c b #[#["if-shell", "-F", "-t", id, ownership,
+      job (toString p.birth) script, s!"display-message -p '{says}other'"]] true id says
+    let some line := afterMark says bytes
+      | throw (uncertain c "run-shell" (some id) "the daemon did not say whether it sent a signal")
+    return line
+  if answer == some "sent\n".toUTF8 then return
+  -- The program can end between the reading and the signal.
+  if ← ended (← read c b p.pane) then return
+  match answer with
+  | some line =>
+    if Protocol.stripPrefixAt "kept ".toUTF8 line 0 then
+      throw (.command (evidence c (some id) {
+        command := "kill", stage := .response, exitCode := some 1,
+        stderr := line.extract 5 line.size }))
+  | none => pure ()
+  throw (.protocol
+    s!"process {p.birth} could not be identified as the program, so no signal was sent")
 
 /-- Remove the program's pane and no other. The window created for it goes with it, unless
 another client put a pane of its own there. The session and everything else on the server

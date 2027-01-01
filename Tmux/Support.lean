@@ -70,8 +70,8 @@ def capability : Capability → Version × Claim
        "Tmux.Connection.runProgram", "Tmux.OwnedProgram.poll", "Tmux.OwnedProgram.wait",
        "Tmux.OwnedProgram.collect", "Tmux.OwnedProgram.terminate", "Tmux.OwnedProgram.close"],
       [("new-window", ["-d"]), ("set-option", ["-p"]), ("respawn-pane", ["-k"]),
-       ("display-message", ["-p"]), ("list-panes", ["-f"]), ("capture-pane", ["-S"]),
-       ("if-shell", ["-F"]), ("kill-pane", [])]⟩)
+       ("display-message", ["-p"]), ("run-shell", ["-C"]), ("list-panes", ["-f"]),
+       ("capture-pane", ["-S"]), ("if-shell", ["-F"]), ("kill-pane", [])]⟩)
 
 /-- Exact affected releases and the action refused there. -/
 def workaround : Defect → List Version × Claim

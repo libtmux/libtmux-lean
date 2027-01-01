@@ -147,6 +147,7 @@
     {"flags": ["-p"], "command": "set-option"},
     {"flags": ["-k"], "command": "respawn-pane"},
     {"flags": ["-p"], "command": "display-message"},
+    {"flags": ["-C"], "command": "run-shell"},
     {"flags": ["-f"], "command": "list-panes"},
     {"flags": ["-S"], "command": "capture-pane"},
     {"flags": ["-F"], "command": "if-shell"},

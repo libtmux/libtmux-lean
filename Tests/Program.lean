@@ -32,14 +32,12 @@ public def programCodec : Suite Unit := do
   check (reading.exit.toOption == some (some (.exited 7))) "dead pane with a status"
   check ({ reading with dead := false }.exit.toOption == some none) "terminal still open"
   check ({ reading with status := "" }.exit.toOption == some none) "dead before collection"
-  -- A program names itself, so its name can hold the text that follows it in the file.
-  let stat := "7 (a) S 1 (b)) S 42 7 7 34816 7 4194304 1 0 0 0 0 0 0 0 20 0 1 0 9001 2 3\n"
-  check (OwnedProgram.originOfStat stat.toUTF8 == some (42, "9001")) "process in /proc"
-  check (OwnedProgram.originOfStat "7 (sh) S 42 7\n".toUTF8 == none) "short /proc entry"
-  check (OwnedProgram.originOfStat .empty == none) "empty /proc entry"
-  check (OwnedProgram.originOfPs "   42 Thu Dec  3 15:57:02 2026    \n".toUTF8 ==
-    some (42, "Thu Dec 3 15:57:02 2026")) "process from ps"
-  check (OwnedProgram.originOfPs "42\n".toUTF8 == none) "ps without a start time"
+  for (shown, start) in [("42 9001\n", "9001"),
+      ("42 Thu Dec 3 15:57:02 2026\n", "Thu Dec 3 15:57:02 2026")] do
+    check (OwnedProgram.startOfOrigin 42 shown.toUTF8 == some start) s!"a start time in {shown}"
+  -- No process, one without a start time, another parent, and text a script must not get.
+  for bad in [" \n", "", "42\n", "42 \n", "43 9001\n", "42 9001; id\n", "42 $(id)\n"] do
+    check (OwnedProgram.startOfOrigin 42 bad.toUTF8 == none) s!"no child in {repr bad}"
   -- tmux gives a single word to a shell, so it must never be sent alone.
   let one ← must ((← must (OwnedProgram.direct #["true"])).words)
   check (one == #["/bin/sh", "-c", "exec \"$@\"", "sh", "true"]) "one-word program"
@@ -230,6 +228,73 @@ private def detached (c : Connection) : Scenario Unit := do
     let ended ← p.wait
     verify (ended == .signaled signal) s!"the signal that ended it, got {repr ended}"
     p.close
+
+/-- The commands {lit}`terminate` lets the daemon run, run by this process on one ID. -/
+private def originHere (pid : UInt32) : TmuxIO String := do
+  let script := s!"p={pid}; {OwnedProgram.originScript}echo \"$o\""
+  let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", script] }
+  return out.stdout.trimAscii.toString
+
+/-- A process ID and a start time can belong to a process the daemon did not start, as when
+the ID was recorded in another PID namespace. Only a child of the daemon may get the signal. A
+program that chose a misleading name is still one. -/
+private def identified (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let other ← IO.Process.spawn { cmd := "sleep", args := #["600"] }
+  let p ← c.startProgram s #["sleep", "600"]
+  let parent :: date := (← originHere other.pid).splitOn " " | verify false "the process is shown"
+  verify (parent == toString (← IO.Process.getPID) && !date.isEmpty) "a child of this process"
+  let forged := { p with birth := other.pid.toNat, started := some (" ".intercalate date) }
+  let result ← (forged.terminate (force := true)).toBaseIO
+  let alive := (← other.tryWait).isNone
+  if alive then other.kill
+  let _ ← other.wait
+  verify (alive && result matches .error (.protocol _))
+    s!"a process of another parent: alive {alive}, {told result}"
+  verify ((← p.poll).isNone) "the program got no signal either"
+  p.close
+  let ended ← IO.FS.withTempDir fun dir => do
+    -- Linux shows a script under its own name, which here holds another parent's ID.
+    let file := dir / "a) S 1 (b"
+    IO.FS.writeFile file "#!/bin/sh\necho ready\nread reply\n"
+    IO.setAccessRights file { user := { read := true, write := true, execution := true } }
+    c.withProgram s #[file.toString] fun p => do
+      let _ ← c.waitForText p.pane "ready"
+      p.terminate
+      p.wait
+  verify (ended == .signaled ⟨some 15, some "TERM"⟩) s!"a misleading name, got {repr ended}"
+
+/-- A daemon can be process 1 of a PID namespace of its own, as in a container. Its process IDs
+then name strangers here, and {lit}`terminate` must still reach the program. Systems that do not
+let a user create a namespace show the same rule in {name}`identified` alone. -/
+private def namespaced (c : Connection) : Scenario Unit := do
+  let flags := #["-Urpf", "--mount-proc"]
+  let allowed ← (IO.Process.output { cmd := "unshare", args := flags.push "true" }).toBaseIO
+  unless allowed.toOption.any (·.exitCode == 0) do
+    return ← verify ((← originHere (← IO.Process.getPID)) != "") "this process is shown"
+  let (got, label) ← IO.FS.withTempDir fun dir => do
+    let socket := (dir / "s").toString
+    let daemon ← IO.Process.spawn {
+      cmd := "unshare", args := flags ++ #[c.executable, "-D", "-S", socket, "-f", "/dev/null"]
+      stdin := .null, stdout := .null, stderr := .null }
+    for _ in [0:300] do
+      if ← (dir / "s").pathExists then break
+      IO.sleep 10
+    let make := #["-S", socket, "new-session", "-d", "-x", "80", "-y", "24", "/bin/cat"]
+    let _ ← IO.Process.output { cmd := c.executable, args := make }
+    let result ← (withConnection { endpoint := ⟨dir / "s"⟩, executable := c.executable }
+      fun guest => do
+        let s ← guest.oneSessionRef (← guest.snapshot).sessions
+        guest.withProgram s #["sleep", "600"] fun p => do
+          p.terminate
+          return (repr (← p.wait { timeout := 3000 }), guest.daemon.pid)).toBaseIO
+    let _ ← IO.Process.output { cmd := c.executable, args := #["-S", socket, "kill-server"] }
+    let _ ← daemon.wait
+    return match result with
+      | .ok (ended, pid) => (some (toString ended), s!"daemon {pid}")
+      | .error e => (none, toString e)
+  let wanted := toString (repr (OwnedProgram.Exit.signaled ⟨some 15, some "TERM"⟩))
+  verify (got == some wanted) s!"a program in another PID namespace, got {got}, {label}"
 
 /-- Wait until the pane's program has ended with the wanted status. -/
 private def endedWith (c : Connection) (p : OwnedProgram) (status label : String) :
@@ -810,11 +875,12 @@ public def programs : Suite Unit := do
     able.set (c.supports .programOwned)
     refusal c
   if ← able.get then
-    for work in [exits, chatty, brokenHooks, splitHook, detached, replaced, replacementEnded,
-        replacedByHook, replacedRun, replacedScope, sharedWindow "split", sharedWindow "swap",
-        sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket, lostReply,
-        failedStart, cutShort, lostStart "printf '%s\\n' \"$out\"", lostStart ":", arguments,
-        cleanup, bounded] ++ lostServers do
+    for work in [exits, chatty, brokenHooks, splitHook, detached, identified, namespaced,
+        replaced, replacementEnded, replacedByHook, replacedRun, replacedScope,
+        sharedWindow "split", sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls,
+        cutOff, otherSocket, lostReply, failedStart, cutShort,
+        lostStart "printf '%s\\n' \"$out\"", lostStart ":", arguments, cleanup, bounded] ++
+        lostServers do
       scenario work
 
 end Tests

@@ -235,9 +235,13 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   A program that cannot be executed still ends with a status: tmux reports
   1 for two words or more, and `/bin/sh` exits with 127 for one word it
   does not find.
-- **The program starts with the session's environment.** Variables set for
-  the session with `set-environment` reach it, and `Options.env` adds
-  variables for this program alone.
+- **The program starts with the session's environment, except for `PATH`.**
+  Variables set for the session with `set-environment` reach it, and
+  `Options.env` adds variables for this program alone. tmux
+  [replaces `PATH`][path] with the one of the process that calls the
+  library, and searches that one for a program name without a slash. To use
+  another, put `PATH` in `Options.env`. Such a program is started by the
+  fixed `/bin/sh` script too, so the rules for one word above hold for it.
 - **The exit is kept even when the program ends at once.** The pane gets
   `remain-on-exit` before the program starts, so tmux keeps the pane and
   its status. [`OwnedProgram.wait`](../Tmux/OwnedProgram.lean) reads
@@ -384,4 +388,5 @@ before dispatch.
 [closes]: https://github.com/tmux/tmux/blob/3.7/server-fn.c#L325-L334
 [every]: https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384
 [notes]: https://github.com/tmux/tmux/blob/3.7/CHANGES?plain=1#L50
+[path]: https://github.com/tmux/tmux/blob/3.8/spawn.c#L413-L424
 [pid]: https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585

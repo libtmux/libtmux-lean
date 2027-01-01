@@ -50,6 +50,11 @@ public def programCodec : Suite Unit := do
   for bad in [#[], #[""], #["-v"], #["a", "b\x00c"]] do
     check (OwnedProgram.direct bad matches .error (.invalid _)) s!"refused argv {bad}"
   check (OwnedProgram.direct #["-v", "x"]).isOk "leading dash with arguments"
+  let found ← must ((← must (OwnedProgram.direct #["tool", "a b"] (some "/opt/x y"))).words)
+  check (found == #["/bin/sh", "-c", "PATH=$1; export PATH; shift; exec \"$@\"", "sh",
+    "/opt/x y", "tool", "a b"]) "a program with its own PATH"
+  check (OwnedProgram.direct #["-v", "x"] (some "/bin") matches .error (.invalid _))
+    "leading dash with a PATH"
   let respawn ← must (Command.respawnWords "respawn-pane" "%1" {
     command := ← must (OwnedProgram.direct #["printf", "x;", ";"]) })
   check ((← must (Internal.groupArgs #[respawn])) ==
@@ -573,6 +578,23 @@ private def arguments (c : Connection) : Scenario Unit := do
   let (_, inherited) ← said c s
     #["/bin/sh", "-c", "printf '%s\\n' \"$LT_SESSION\"; read reply"] "from session"
   verify (inherited == "from session\n") s!"session environment, got {repr inherited}"
+  -- tmux replaces a session's PATH and one it is given with its client's. Only the one in the
+  -- options is searched, and the program gets it.
+  let paths ← IO.FS.withTempDir fun dir => do
+    let file := dir / "libtmux-own-tool"
+    IO.FS.writeFile file "#!/bin/sh\necho \"$# in ${PATH%%:*}\"\nread reply\n"
+    IO.setAccessRights file { user := { read := true, write := true, execution := true } }
+    let path := s!"{dir}:/usr/bin:/bin"
+    let mut seen := []
+    for argv in [#["libtmux-own-tool"], #["libtmux-own-tool", "a b"]] do
+      let (_, text) ← said c s argv s!" in {dir}" { env := #[("PATH", "/"), ("PATH", path)] }
+      seen := seen ++ [text == s!"{argv.size - 1} in {dir}\n"]
+    let _ ← c.raw #["set-environment", "-t", s.id.render, "PATH", path]
+    let (unsearched, _) ← ran c s #["libtmux-own-tool", "a b"]
+    let _ ← c.raw #["set-environment", "-u", "-t", s.id.render, "PATH"]
+    return (seen, unsearched)
+  verify (paths.1 == [true, true]) s!"a PATH in the options, got {paths.1}"
+  verify (paths.2 == .exited 1) s!"a PATH in the session, got {repr paths.2}"
   -- A program that cannot be executed ends with a status on both paths, and not the
   -- same one: tmux's for two words or more, the shell's for one.
   let (missing, _) ← ran c s #["libtmux-no-such-program", "x"]

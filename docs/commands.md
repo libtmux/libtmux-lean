@@ -318,8 +318,10 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   that the last rows may be missing because the program has ended and tmux
   has not closed its terminal yet.
   It says nothing about rows that tmux itself does not keep: the oldest ones
-  beyond the session's `history-limit`, and those that scroll off or are
-  cleared on the alternate screen, which full-screen programs use.
+  beyond the session's `history-limit`, those that the program or another
+  client clears, those below the cursor when the window gets lower, and
+  those that scroll off on the alternate screen, which full-screen programs
+  use.
 - **The end of the output can be missing.** This happens when the program
   exits right after writing. tmux [closes the pane's terminal][closes]
   when it collects the program. From 3.7 it [looks for unread

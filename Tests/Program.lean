@@ -169,8 +169,6 @@ private def disowned (p : OwnedProgram) (label : String) : Scenario Unit := do
     ("poll", (← p.poll.toBaseIO).map fun exit => s!"{repr exit}"),
     ("wait", (← (p.wait { timeout := 3000 }).toBaseIO).map fun exit => s!"{repr exit}"),
     ("collect", (← p.collect.toBaseIO).map shown),
-    ("a capture", (← (OwnedProgram.screen p.parent (← Internal.budget {}) p.pane 10).toBaseIO).map
-      fun bytes => shown (OwnedProgram.bound bytes {} false)),
     ("terminate", (← p.terminate.toBaseIO).map fun _ => "no error"),
     ("terminate with force", (← (p.terminate (force := true)).toBaseIO).map fun _ => "no error")]
   for (call, result) in told do
@@ -421,6 +419,8 @@ private def children (c : Connection) : Scenario Unit := do
       verify ((← p.poll) == some (.exited 5)) "a known exit, polled again"
       let took := (← IO.monoMsNow) - asked
       verify (took ≥ 450) s!"a known exit gave tmux {took} ms to read the last output"
+      let output ← p.collect { lines := 1000000, bytes := 64 * 1024 * 1024 }
+      verify output.truncated "output that tmux has not read is marked"
     p.close
 
 /-- A child that writes without a pause keeps output waiting, so tmux has the exit long before
@@ -430,7 +430,7 @@ private def endless (c : Connection) : Scenario Unit := do
   let s ← c.oneSessionRef (← c.snapshot).sessions
   for _ in [0:2] do IO.FS.withTempDir fun dir => do
     let file := dir / "child"
-    let script := "(trap '' HUP; exec yes bg) & echo $! >\"$1\"; sleep 0.3; exit 7"
+    let script := "(trap '' HUP; ulimit -t 20; exec yes bg) & echo $! >\"$1\"; sleep 0.3; exit 7"
     let p ← c.startProgram s #["/bin/sh", "-c", script, "sh", file.toString]
     let result ← (p.wait { timeout := 5000 }).toBaseIO
     let output ← p.collect.toBaseIO
@@ -1363,6 +1363,28 @@ private def bounded (c : Connection) : Scenario Unit := do
   let tail ← TmuxIO.ofExcept small.output.text
   verify (small.output.truncated && tail == "line298\nline299\n") s!"bytes capped, got {repr tail}"
 
+/-- A program can print between two commands of the library's. The flag belongs to the rows that
+are returned, not to those of a moment before. -/
+private def growing (c : Connection) : Scenario Unit := do
+  let output ← IO.FS.withTempDir fun dir => do
+    let more := s!"real -S \"$2\" send-keys -t %1 Enter; i=0
+      until real -S \"$2\" capture-pane -p -t %1 | grep -q last || [ $i -gt 200 ]; do
+        sleep 0.05; i=$((i+1)); done"
+    let client ← client dir c.executable "capture-pane" more
+    (withConnection { endpoint := c.endpoint, executable := client } fun guest => do
+      let s ← guest.oneSessionRef (← guest.snapshot).sessions
+      let rows := "echo first; read go; i=0; while [ $i -lt 300 ]; do i=$((i+1)); \
+        echo row $i; done; \
+        echo last; read go"
+      guest.withProgram s #["/bin/sh", "-c", rows] fun p => do
+        let _ ← c.waitForText (← c.paneRef (← c.snapshot) p.pane.id) "first"
+        p.collect { lines := 5 }).toBaseIO
+  let got := output.map fun output => (String.fromUTF8? output.bytes, output.truncated)
+  let right := match got with
+    | .ok (some text, truncated) => truncated && text.contains "last" && !text.contains "first"
+    | _ => false
+  verify right s!"rows printed just before a reading, got {told output}, {repr got.toOption}"
+
 /-- Sessions and panes as tmux lists them, to compare the server before and after. -/
 private def listing (c : Connection) : TmuxIO String := do
   let sessions ← c.raw #["list-sessions", "-F", "#{session_id} #{session_windows}"]
@@ -1416,7 +1438,7 @@ public def programs : Suite Unit := do
         sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket,
         lostReply, cancelledStart, copiedStart, takenStart, survives, cancelledRemoval, failedStart,
         cutShort, cutOnce, reported, cutRecord, lostStart "printf '%s\\n' \"$out\"", lostStart ":",
-        emptyReply, arguments, environment, cleanup, bounded] ++ lostServers do
+        emptyReply, arguments, environment, cleanup, bounded, growing] ++ lostServers do
       scenario work
 
 end Tests

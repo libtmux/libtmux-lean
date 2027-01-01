@@ -140,8 +140,8 @@ structure Output where
   /-- Whether {name}`Limits` left out earlier rows or bytes, or the last rows may be missing
   because the program has ended and tmux has not closed its terminal yet. {name}`Bool.false` does
   not say that every row is here. tmux discards the oldest ones beyond the session's
-  {lit}`history-limit`, and keeps none that scroll off or are cleared on the alternate screen,
-  which full-screen programs use. Nothing shows how many. -/
+  {lit}`history-limit`, those that the program or another client clears, and those that scroll off
+  on the alternate screen, which full-screen programs use. Nothing shows how many. -/
   truncated : Bool
 
 /-- Decode the rows as UTF-8. Invalid text raises {name}`Error.decode`. -/
@@ -378,13 +378,9 @@ def fields : Format.Schema .panes (PaneId × (Bool → Reading)) :=
     Format.stringField (.ofString "pane_dead_signal") <*>
     Format.natField (.ofString "history_size")
 
-/-- The command that lists the pane's own row, which starts with {lit}`mark` and the digit
-of {name}`ownership`. Its window never holds another pane unless the caller adds one, and
-the filter drops those. -/
-def row (pane : PaneId) (mark : String) : Array String :=
-  let id := pane.render
-  #["list-panes", "-t", id, "-f", "#{==:#{pane_id}," ++ id ++ "}",
-    "-F", mark ++ ownership ++ fields.render]
+/-- The FORMAT of the pane's own row, which starts with {lit}`mark` and the digit of
+{name}`ownership`. -/
+def row (mark : String) : String := mark ++ ownership ++ fields.render
 
 /-- Decode the reply to {name}`row`. tmux prints the row of an existing pane and an error
 for a missing one, so a reply without the row is no answer about the pane. -/
@@ -407,12 +403,15 @@ def askAgain (ask : TmuxIO α) : TmuxIO α := do
   | answer => TmuxIO.ofExcept answer
 
 /-- Read the pane's own row. A missing pane raises {name}`Error.stale`, and so does a pane
-that no longer holds the handle's program. -/
+that no longer holds the handle's program. Its window never holds another pane unless somebody
+adds one, and the filter drops those. -/
 def read (c : Connection) (b : Budget) (pane : PaneRef) : TmuxIO Reading := do
   TmuxIO.ofExcept (fields.validate c.daemon.version)
+  let id := pane.id.render
   let reading ← askAgain do
     let mark ← freshMark
-    let bytes ← send c b #[row pane.id mark] false pane.id.render mark
+    let list := #["list-panes", "-t", id, "-f", "#{==:#{pane_id}," ++ id ++ "}", "-F", row mark]
+    let bytes ← send c b #[list] false id mark
     TmuxIO.ofExcept (Reading.ofRow pane.id mark bytes b.stdoutLimit)
   unless reading.own do throw (.stale pane.id.render)
   return reading
@@ -421,29 +420,27 @@ def read (c : Connection) (b : Budget) (pane : PaneRef) : TmuxIO Reading := do
 def Reading.exit (reading : Reading) : Except Error (Option Exit) :=
   Exit.ofFields reading.status reading.signal
 
-/-- Print history and screen with a witness on both sides. Unlike
-{name}`Internal.capture` this accepts a dead pane, which is where the output of a
-finished program is. The witness carries {name}`ownership`, because a respawn can come
-between the last reading and this one. -/
-def screen (c : Connection) (b : Budget) (pane : PaneRef) (lines : Nat) : TmuxIO ByteArray :=
-    askAgain do
+/-- Print history and screen and then the pane's own row. tmux runs the three commands without
+reading anything in between, so the row belongs to exactly these rows: how much history was there,
+whether the program had ended and whether it still was the handle's. Unlike
+{name}`Internal.capture` this accepts a dead pane, which is where the output of a finished program
+is. -/
+def screen (c : Connection) (b : Budget) (pane : PaneRef) (lines : Nat) :
+    TmuxIO (ByteArray × Reading) := askAgain do
   let id := pane.id.render
   let names := #["after-capture-pane", "after-display-message"]
-  let last ← freshMark
-  let witness := fun (mark : String) => #["display-message", "-p", "-t", id,
-    mark ++ "pane=#{pane_id}/" ++ ownership]
-  let rows := captureArgs id { joinWrapped := true, history := lines }
-  let items := hookChecks names id ++ #[witness "", rows, witness last]
-  let bytes ← send c b items false id last
-  let mine := "pane=" ++ id ++ "/1\n"
+  let mark ← freshMark
+  let say := fun (text : String) => #["display-message", "-p", "-t", id, text]
+  let items := hookChecks names id ++ #[say "pane=#{pane_id}",
+    captureArgs id { joinWrapped := true, history := lines }, say (row mark)]
+  let bytes ← send c b items false id mark
   let body ← TmuxIO.ofExcept (afterHooks bytes names)
-  let other := ("pane=" ++ id ++ "/0\n").toUTF8
-  if body.extract 0 other.size == other then throw (.stale id)
-  let grid ← TmuxIO.ofExcept (afterHeader body mine)
-  let stop := grid.size - (last ++ mine).utf8ByteSize
-  unless grid.extract stop grid.size == (last ++ mine).toUTF8 do
-    throw (.protocol "lost capture witness")
-  return grid.extract 0 stop
+  let grid ← TmuxIO.ofExcept (afterHeader body ("pane=" ++ id ++ "\n"))
+  let some stop := markAt mark grid | throw (.protocol "no row after the screen")
+  let last := grid.extract stop grid.size
+  let reading ← TmuxIO.ofExcept (Reading.ofRow pane.id mark last b.stdoutLimit)
+  unless reading.own do throw (.stale id)
+  return (grid.extract 0 stop, reading)
 
 /-- Drop the blank rows below the last used one and keep the end of what is left. A cut
 starts at a row when a whole row fits, and never inside a UTF-8 sequence. -/
@@ -555,10 +552,9 @@ def await (p : OwnedProgram) (b : Budget) : TmuxIO Exit := do
 /-- Read the output under a budget shared with the caller's other steps. When tmux knows the
 exit but has not closed the terminal, the last rows may still wait to be read. -/
 def gather (p : OwnedProgram) (b : Budget) (limits : Limits) : TmuxIO Output := do
-  let c ← live p
-  let reading ← read c b p.pane
+  let (grid, reading) ← screen (← live p) b p.pane limits.lines
   let unread := !reading.dead && (← TmuxIO.ofExcept reading.exit).isSome
-  return bound (← screen c b p.pane limits.lines) limits (unread || reading.history > limits.lines)
+  return bound grid limits (unread || reading.history > limits.lines)
 
 /-- Remove the created pane while it is the handle's. tmux checks that and removes the pane in
 one step, so no respawn can come between, and prints which of the two it was. A pane that holds

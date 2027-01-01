@@ -387,11 +387,9 @@ def read (c : Connection) (b : Budget) (pane : PaneRef) : TmuxIO Reading := do
   unless reading.own do throw (.stale pane.id.render)
   return reading
 
-/-- The program has ended once tmux has both closed the terminal and collected the
-program. Either can come first, and output can still arrive between them. -/
-def Reading.exit (reading : Reading) : Except Error (Option Exit) := do
-  let found ← Exit.ofFields reading.status reading.signal
-  return if reading.dead then found else none
+/-- The program has ended once tmux has collected it, whether the pane reads as dead or not. -/
+def Reading.exit (reading : Reading) : Except Error (Option Exit) :=
+  Exit.ofFields reading.status reading.signal
 
 /-- Print history and screen with a witness on both sides. Unlike
 {name}`Internal.capture` this accepts a dead pane, which is where the output of a
@@ -473,10 +471,23 @@ def live (p : OwnedProgram) : TmuxIO Connection := do
   owned p.parent p.pane
   return p.parent
 
-/-- One exit reading under a budget shared with the caller's other steps. -/
+/-- One exit reading under a budget shared with the caller's other steps. tmux can know the exit
+while output still waits to be read. It then reads on and leaves the terminal open until every
+child that holds it has ended. So a known exit waits for the terminal to close, but for no more
+than half a second or half the time that is left. -/
 def observe (p : OwnedProgram) (b : Budget) : TmuxIO (Option Exit) := do
   let c ← live p
-  TmuxIO.ofExcept (← read c b p.pane).exit
+  let mut reading ← read c b p.pane
+  let some exit ← TmuxIO.ofExcept reading.exit | return none
+  let now ← IO.monoMsNow
+  let rest := { b with untilMs := now + min 500 ((b.untilMs - now) / 2) }
+  while !reading.dead && (← IO.monoMsNow) < rest.untilMs do
+    pause rest.untilMs 20 b.cancel
+    match ← (read c rest p.pane).toBaseIO with
+    | .ok next => reading := next
+    | .error (.deadline _) => break
+    | .error e => throw e
+  return some exit
 
 /-- Poll until the program has ended. The first reading is immediate. Later ones back
 off to ten a second, each costing one tmux client. -/
@@ -652,10 +663,10 @@ namespace Tmux
 namespace OwnedProgram
 open Internal
 
-/-- Read once whether the program has ended. {name}`Option.none` means it is still
-running or tmux is still reading its last output. A child the program leaves behind does not
-delay the exit, unless it goes on writing to the pane faster than tmux reads. A pane that was
-respawned raises {name}`Error.stale`. -/
+/-- Read whether the program has ended. {name}`Option.none` means it is still running. A child
+the program leaves behind does not hide the exit. When tmux keeps the pane's terminal open for
+one, this gives tmux up to half a second to read the last output before it returns. A pane that
+was respawned raises {name}`Error.stale`. -/
 def poll (p : OwnedProgram) (request : RequestOptions := {}) : TmuxIO (Option Exit) := do
   observe p (← budget request)
 
@@ -700,7 +711,7 @@ def terminate (p : OwnedProgram) (force := false) (request : RequestOptions := {
   let b ← budget request
   let c ← live p
   let ended := fun (reading : Reading) => do
-    return reading.dead || (← TmuxIO.ofExcept (Exit.ofFields reading.status reading.signal)).isSome
+    return reading.dead || (← TmuxIO.ofExcept reading.exit).isSome
   if ← ended (← read c b p.pane) then return
   -- tmux 3.8 prints no process ID for a program that closed its terminal, so the process itself
   -- has to show that it is the program.

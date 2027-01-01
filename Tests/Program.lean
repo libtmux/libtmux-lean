@@ -30,7 +30,8 @@ public def programCodec : Suite Unit := do
     (OwnedProgram.Exit.signaled term).signal? == some term) "exit accessors"
   let reading : OwnedProgram.Reading := ⟨true, true, "7", "", 0⟩
   check (reading.exit.toOption == some (some (.exited 7))) "dead pane with a status"
-  check ({ reading with dead := false }.exit.toOption == some none) "terminal still open"
+  check ({ reading with dead := false }.exit.toOption == some (some (.exited 7)))
+    "a status while the terminal is still open"
   check ({ reading with status := "" }.exit.toOption == some none) "dead before collection"
   for (shown, start) in [("42 9001\n", "9001"),
       ("42 Thu Dec 3 15:57:02 2026\n", "Thu Dec 3 15:57:02 2026")] do
@@ -366,15 +367,22 @@ private def unmarked (c : Connection) : Scenario Unit := do
   disowned p "a pane without the record"
   leftAlone c p.pane "a pane without the record" p.close
 
-/-- tmux closes the terminal itself once it has collected the program, so a child that holds on
-to it does not delay the exit. -/
+/-- A child that holds on to the terminal does not delay the exit. tmux mostly closes the terminal
+itself when it collects the program. It does not while output waits, and then the pane only reads
+as dead once the child ends too. Output that a {lit}`pipe-pane` command does not take is enough. -/
 private def children (c : Connection) : Scenario Unit := do
   let s ← c.oneSessionRef (← c.snapshot).sessions
-  IO.FS.withTempDir fun dir => do
+  for blocked in [false, true] do IO.FS.withTempDir fun dir => do
     let file := dir / "child"
-    let script := "trap '' HUP; sleep 600 & echo $! >\"$1\"; exit 5"
+    let script := "trap '' HUP; sleep 600 & echo $! >\"$1\"; read go; \
+      i=0; while [ $i -lt 400 ]; do i=$((i+1)); printf 'row %01000d\\n' $i; done; exit 5"
     let p ← c.startProgram s #["/bin/sh", "-c", script, "sh", file.toString]
-    let result ← (p.wait { timeout := 3000 }).toBaseIO
+    let id := p.pane.id.render
+    if blocked then
+      let _ ← c.raw #["pipe-pane", "-t", id, "exec sleep 9"]
+    c.sendKeys p.pane #[.enter]
+    let result ← (p.wait { timeout := 5000 }).toBaseIO
+    let state ← c.raw #["display-message", "-p", "-t", id, "#{pane_dead}|#{pane_dead_status}"]
     let child := (← IO.FS.readFile file).trimAscii.toString
     let sent ← IO.Process.output { cmd := "kill", args := #["-KILL", child] }
     let got := match result with
@@ -382,6 +390,9 @@ private def children (c : Connection) : Scenario Unit := do
       | .error e => toString e
     verify (got == "exit status 5" && sent.exitCode == 0)
       s!"a program whose child {child} holds the terminal got {got}"
+    if blocked then
+      verify (state.stdout == "0|5\n".toUTF8)
+        s!"tmux keeps the terminal open, got {String.fromUTF8? state.stdout}"
     p.close
 
 /-- A user's {lit}`pane-died` hook can respawn the pane at the moment the program ends, before

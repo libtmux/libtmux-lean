@@ -245,11 +245,11 @@ close it on every path. The handle's `pane` is an ordinary reference, so
 - **The exit is kept even when the program ends at once.** The pane gets
   `remain-on-exit` before the program starts, so tmux keeps the pane and
   its status. [`OwnedProgram.wait`](../Tmux/OwnedProgram.lean) reads
-  `pane_dead_status` and `pane_dead_signal` until the pane is dead, at most
-  ten times a second, with one tmux client per reading. A child that keeps
-  the pane's terminal open does not delay the exit, because tmux closes the
-  terminal itself. Only output that waits to be read does, as when a child
-  goes on writing faster than tmux reads.
+  `pane_dead_status` and `pane_dead_signal` until tmux has recorded one, at
+  most ten times a second, with one tmux client per reading. A child that
+  keeps the pane's terminal open does not hide the exit. tmux can then leave
+  the terminal open until the child ends, so `wait` gives it half a second
+  to read the last output and returns the exit.
 - **A signal is reported by number, by name or both.** tmux prints a number
   on Linux and a name on macOS.
   [`OwnedProgram.Signal`](../Tmux/OwnedProgram.lean) has both for signals

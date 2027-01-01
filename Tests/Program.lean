@@ -334,6 +334,25 @@ private def replacementEnded (c : Connection) : Scenario Unit := do
     leftAlone c p.pane label p.close
     verify ((← p.poll.toBaseIO) matches .error (.stale _)) s!"{label}: closed handle is stale"
 
+/-- A slow hook of the user's holds tmux's own queue, so no hook can tell of a respawn in time.
+The replacement has ended too, so no process ID shows it. The pane is still not the handle's. -/
+private def lateRespawn (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  for (hook, act) in [("window-renamed", #["rename-window", "-t"]),
+      ("window-layout-changed", #["split-window", "-d", "-t"]), ("pane-died", #[])] do
+    let p ← c.startProgram s #["/bin/sh", "-c", if act.isEmpty then "exit 5" else "exec sleep 600"]
+    let id := p.pane.id.render
+    if act.isEmpty then discard p.wait
+    let _ ← c.raw #["set-hook", "-g", hook, "run-shell 'sleep 1'"]
+    unless act.isEmpty do discard <| c.raw (act ++ #[id, "sleep 604"])
+    let _ ← c.raw #["respawn-pane", "-k", "-t", id, "/bin/sh", "-c", "echo theirs; exit 42"]
+    endedWith c p "42" hook
+    disowned p hook
+    leftAlone c p.pane hook p.close
+    let _ ← c.raw #["set-hook", "-gu", hook]
+  -- The daemon does not stop before its jobs have ended.
+  IO.sleep 1000
+
 /-- {lit}`respawn-pane -E` takes the program out of its pane and starts nothing. From tmux 3.8a
 the pane never reads as dead again, so a wait would not end. tmux 3.8 itself cannot be told
 apart from a hang-up. The documentation names that. -/
@@ -1125,8 +1144,8 @@ public def programs : Suite Unit := do
     refusal c
   if ← able.get then
     for work in [exits, chatty, brokenHooks, slowRemoval, busy, splitHook, detached,
-        identified, namespaced, children, replaced, replacementEnded, emptied, unmarked,
-        replacedByHook, replacedRun, replacedScope, sharedWindow "split",
+        identified, namespaced, children, replaced, replacementEnded, lateRespawn, emptied,
+        unmarked, replacedByHook, replacedRun, replacedScope, sharedWindow "split",
         sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket,
         lostReply, cancelledStart, failedStart, cutShort, reported, cutRecord,
         lostStart "printf '%s\\n' \"$out\"", lostStart ":", arguments, cleanup, bounded] ++

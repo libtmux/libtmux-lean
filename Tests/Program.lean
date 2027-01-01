@@ -1114,6 +1114,34 @@ private def cutShort (c : Connection) : Scenario Unit := do
         : Scenario Unit).run 0 : TmuxIO (Unit × Nat))
     modify (· + count)
 
+/-- A busy machine can hold tmux up once. Nothing has happened to the pane then, so a start still
+learns when its process started, and a reading, the output and a signal still get through. -/
+private def cutOnce (c : Connection) : Scenario Unit := do
+  let all := "#{.*}"
+  let recorded := (OwnedProgram.recordedId.replace ".*" "[.][*]")
+  let uses : List (String × String × (OwnedProgram → TmuxIO Bool)) := [
+    ("run-shell", recorded, fun p => return p.started.isSome),
+    ("list-panes", all, fun p => return (← p.poll).isNone),
+    ("capture-pane", all, fun p => return (← p.collect).bytes == "ready\n".toUTF8),
+    ("if-shell", all, fun p => do
+      p.terminate
+      return (← p.wait) == .signaled ⟨some 15, some "TERM"⟩)]
+  for (verb, cut, use) in uses do IO.FS.withTempDir fun dir => do
+    let flag := dir / "cut"
+    let client ← client dir c.executable verb s!"[ -e '{flag}' ] && \{ rm '{flag}'; n=$#
+      while [ $n -gt 0 ]; do
+        word=$(printf '%s' \"$1\" | sed 's|{cut}||')
+        shift; set -- \"$@\" \"$word\"; n=$((n-1))
+      done; }"
+    let result ← (withConnection { endpoint := c.endpoint, executable := client } fun guest => do
+      let s ← guest.oneSessionRef (← guest.snapshot).sessions
+      if verb == "run-shell" then IO.FS.writeFile flag ""
+      guest.withProgram s #["/bin/sh", "-c", "echo ready; exec sleep 600"] fun p => do
+        let _ ← c.waitForText (← c.paneRef (← c.snapshot) p.pane.id) "ready"
+        if verb != "run-shell" then IO.FS.writeFile flag ""
+        return (← use p, ← flag.pathExists)).toBaseIO
+    verify (result.toOption == some (true, false)) s!"{verb} cut off once got {told result}"
+
 /-- A pane that cannot be removed must not cost the caller what the program gave. The report
 keeps it beside the handle, which can try the removal again. -/
 private def reported (c : Connection) : Scenario Unit := do
@@ -1244,9 +1272,9 @@ public def programs : Suite Unit := do
         identified, namespaced, children, endless, replaced, replacementEnded, lateRespawn, emptied,
         unmarked, replacedByHook, replacedRun, replacedScope, sharedWindow "split",
         sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket,
-        lostReply, cancelledStart, cancelledRemoval, failedStart, cutShort, reported, cutRecord,
-        lostStart "printf '%s\\n' \"$out\"", lostStart ":", emptyReply, arguments, environment,
-        cleanup, bounded] ++ lostServers do
+        lostReply, cancelledStart, cancelledRemoval, failedStart, cutShort, cutOnce, reported,
+        cutRecord, lostStart "printf '%s\\n' \"$out\"", lostStart ":", emptyReply, arguments,
+        environment, cleanup, bounded] ++ lostServers do
       scenario work
 
 end Tests

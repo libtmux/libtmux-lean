@@ -377,13 +377,21 @@ def Reading.ofRow (pane : PaneId) (mark : String) (bytes : ByteArray) (limit : N
   unless seen == pane do throw (.protocol "another pane answered the exit reading")
   return reading own
 
+/-- Ask once more when a reply is not whole. On a busy machine tmux can give up on a FORMAT, which
+says nothing about the pane. Only for requests that change nothing. -/
+def askAgain (ask : TmuxIO α) : TmuxIO α := do
+  match ← ask.toBaseIO with
+  | .error (.protocol _) | .error (.decode _) => ask
+  | answer => TmuxIO.ofExcept answer
+
 /-- Read the pane's own row. A missing pane raises {name}`Error.stale`, and so does a pane
 that no longer holds the handle's program. -/
 def read (c : Connection) (b : Budget) (pane : PaneRef) : TmuxIO Reading := do
   TmuxIO.ofExcept (fields.validate c.daemon.version)
-  let mark ← freshMark
-  let bytes ← send c b #[row pane.id mark] false pane.id.render mark
-  let reading ← TmuxIO.ofExcept (Reading.ofRow pane.id mark bytes b.stdoutLimit)
+  let reading ← askAgain do
+    let mark ← freshMark
+    let bytes ← send c b #[row pane.id mark] false pane.id.render mark
+    TmuxIO.ofExcept (Reading.ofRow pane.id mark bytes b.stdoutLimit)
   unless reading.own do throw (.stale pane.id.render)
   return reading
 
@@ -395,7 +403,8 @@ def Reading.exit (reading : Reading) : Except Error (Option Exit) :=
 {name}`Internal.capture` this accepts a dead pane, which is where the output of a
 finished program is. The witness carries {name}`ownership`, because a respawn can come
 between the last reading and this one. -/
-def screen (c : Connection) (b : Budget) (pane : PaneRef) (lines : Nat) : TmuxIO ByteArray := do
+def screen (c : Connection) (b : Budget) (pane : PaneRef) (lines : Nat) : TmuxIO ByteArray :=
+    askAgain do
   let id := pane.id.render
   let names := #["after-capture-pane", "after-display-message"]
   let last ← freshMark
@@ -615,7 +624,7 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
     #["display-message", "-p", "-t", target, mark ++ ownership ++ "#{" ++ startOption ++ "}"],
     -- The outer command fills in the process ID, so it reads the script as a FORMAT too.
     #["run-shell", "-C", "-t", target,
-      job recordedId ((originScript ++ s!"echo {mark}\"from $o\"").replace "#" "##")]]
+      job recordedId ((originScript ++ s!"echo {mark}\"from $p $o\"").replace "#" "##")]]
   let arm := fun (pane : PaneId) => do
     let target := pane.render
     return #[
@@ -660,11 +669,13 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
   let id := p.pane.id.render
   let birthOf := fun (mark : String) (bytes : ByteArray) =>
     (afterMark mark bytes).bind recordedPid
-  let originOf := fun (mark : String) (bytes : ByteArray) => afterMark (mark ++ "from ") bytes
+  let originOf := fun (mark : String) (birth : Nat) (bytes : ByteArray) =>
+    afterMark (mark ++ s!"from {birth} ") bytes
   let armed ← (do
     let bytes ← send c b (← TmuxIO.ofExcept (arm p.pane.id)) true id mark
-    if let (some birth, some origin) := (birthOf mark bytes, originOf mark bytes) then
-      return { p with birth, started := startOfOrigin c.daemon.pid origin }
+    if let some birth := birthOf mark bytes then
+      if let some origin := originOf mark birth bytes then
+        return { p with birth, started := startOfOrigin c.daemon.pid origin }
     -- tmux gave up on the record or on a part of the report. Complete the record while the pane
     -- still holds the process whose ID is in it, and read both once more.
     let again ← freshMark
@@ -673,7 +684,7 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
     let bytes ← send c b (#[complete] ++ report id again) true id again
     let some birth := birthOf again bytes
       | throw (.protocol s!"tmux did not report the program it started in {id}")
-    let started := (originOf again bytes).bind (startOfOrigin c.daemon.pid)
+    let started := (originOf again birth bytes).bind (startOfOrigin c.daemon.pid)
     return { p with birth, started } : TmuxIO OwnedProgram).toBaseIO
   match armed with
   | .ok p => return p
@@ -741,18 +752,23 @@ def terminate (p : OwnedProgram) (force := false) (request : RequestOptions := {
   let id := p.pane.id.render
   let mark ← freshMark
   let says := mark ++ "says "
-  let answer ← p.started.mapM fun started => do
+  let ask := fun started => do
     let script := originScript ++ s!"a=other; if [ \"$o\" = \"{c.daemon.pid} {started}\" ]; then \
       if e=$(kill -s {if force then "KILL" else "TERM"} $p 2>&1); then a=sent; \
       else a=\"kept $e\"; fi; fi; echo {mark}\"says $a\""
     let bytes ← send c b #[#["if-shell", "-F", "-t", id, ownership,
-      job (toString p.birth) script, s!"display-message -p '{says}other'"]] true id says
+      job (toString p.birth) script, s!"display-message -p '{says}unsure'"]] true id says
     let some line := afterMark says bytes
       | throw (uncertain c "run-shell" (some id) "the daemon did not say whether it sent a signal")
     return line
-  if answer == some "sent\n".toUTF8 then return
-  -- The program can end between the reading and the signal.
-  if ← ended (← read c b p.pane) then return
+  let mut answer := none
+  for _ in [0:2] do
+    answer ← p.started.mapM ask
+    if answer == some "sent\n".toUTF8 then return
+    -- The program can end or be replaced between the reading and the signal.
+    if ← ended (← read c b p.pane) then return
+    -- It did neither, so tmux gave up on comparing the record.
+    unless answer == some "unsure\n".toUTF8 do break
   match answer with
   | some line =>
     if Protocol.stripPrefixAt "kept ".toUTF8 line 0 then

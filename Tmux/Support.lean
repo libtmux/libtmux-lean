@@ -71,7 +71,7 @@ def capability : Capability → Version × Claim
        "Tmux.OwnedProgram.collect", "Tmux.OwnedProgram.terminate", "Tmux.OwnedProgram.close"],
       [("new-window", ["-d"]), ("set-option", ["-p"]), ("respawn-pane", ["-k"]),
        ("set-hook", ["-p"]), ("list-panes", ["-f"]), ("capture-pane", ["-S"]),
-       ("kill-pane", [])]⟩)
+       ("if-shell", ["-F"]), ("kill-pane", [])]⟩)
 
 /-- Exact affected releases and the action refused there. -/
 def workaround : Defect → List Version × Claim

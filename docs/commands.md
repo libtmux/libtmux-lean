@@ -264,14 +264,17 @@ close it on every path. The handle's `pane` is an ordinary reference, so
 - **A respawned pane has no exit to report.** A respawn puts another
   program in the pane. `poll`, `wait`, `collect`, `terminate` and
   `runProgram` then raise `Error.stale`, also after the replacement has
-  ended. `close` still removes the pane with what runs in it. tmux 3.8
-  [names no process][pid] once the pane's terminal is closed, so on 3.8 the
-  start sets a `pane-created` hook on its pane that records a respawn. For
-  that pane it takes the place of your own `pane-created` hook. One case
-  goes unnoticed on 3.8. tmux [fires no hook][nohooks] for a respawn that a
-  hook such as `pane-died` makes. When that respawn repeats the command or
-  names none, and the replacement has ended or closed the terminal, its
-  exit and output are returned as the program's own.
+  ended. `close` and the end of `withProgram` leave the pane to whoever
+  respawned it and raise nothing. The pane keeps `remain-on-exit` from the
+  start of your program.
+- **tmux 3.8 cannot show one respawn.** It [names no process][pid] once the
+  pane's terminal is closed, so on 3.8 the start sets a `pane-created` hook
+  on its pane that records a respawn. For that pane it takes the place of
+  your own `pane-created` hook. tmux [fires no hook][nohooks] for a respawn
+  that a hook such as
+  `pane-died` makes. When that respawn repeats the command or names none, and
+  the replacement has ended or closed the terminal, it passes for the
+  program. Its exit and output are returned, and `close` removes its pane.
 - **The output is the pane's text, within limits.**
   [`OwnedProgram.collect`](../Tmux/OwnedProgram.lean) reads the pane's
   grid as plain text. Escape sequences have taken effect, colors are left
@@ -288,13 +291,15 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   exit status and signal are exact even then. A program whose last rows
   matter should stay alive until they are on the screen, as the second
   program in the example does.
-- **Closing removes the pane and its window.**
-  [`OwnedProgram.close`](../Tmux/OwnedProgram.lean) does it. A program
-  that is still running loses its terminal and gets the hang-up signal,
-  which ends it unless it ignores that signal. The session and its other
-  windows stay. `withProgram` and `runProgram` close after success, failure
-  and cancellation. If removal fails they raise `Error.cleanup` with the
-  body's error inside.
+- **Closing removes the program's pane and no other.**
+  [`OwnedProgram.close`](../Tmux/OwnedProgram.lean) does it, and the window
+  goes with its last pane. A pane that another client split off or swapped
+  into the window stays, with the window. A program that is still running
+  loses its terminal and gets the hang-up signal. One that ignores that
+  signal outlives `close`, and outlives a respawn too, so call `terminate`
+  first to end it. `withProgram` and `runProgram` close after success,
+  failure and cancellation. If removal fails they raise `Error.cleanup` with
+  the body's error inside.
 - **A lost daemon is `Error.absent`.** The daemon that holds the program
   can end, lose its socket or have the socket taken by another daemon.
   `startProgram`, `runProgram`, `withProgram` and every call on the handle

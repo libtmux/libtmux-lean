@@ -17,11 +17,12 @@ The handle owns that pane and the window made to hold it, and nothing else on th
 tmux keeps the pane after the program exits so its status and screen stay readable until
 {lit}`OwnedProgram.close` removes it.
 
-A respawn of the pane ends the program and puts another in its place. From then on every
-call but {lit}`close` raises {lit}`Error.stale`, also when the replacement has ended. One
-case goes unnoticed. On tmux 3.8, a respawn that a tmux hook such as {lit}`pane-died` runs,
-with the same command or with none, cannot be told apart once the replacement has closed
-the pane's terminal or ended.
+A respawn of the pane puts another program in place of this one, and the pane is no longer
+the handle's. From then on {lit}`close` leaves it alone and every other call raises
+{lit}`Error.stale`, also when the replacement has ended. One case goes unnoticed. On tmux
+3.8, a respawn that a tmux hook such as {lit}`pane-died` runs, with the same command or with
+none, cannot be told apart once the replacement has closed the pane's terminal or ended. The
+handle then takes the replacement for its own program, and {lit}`close` removes the pane.
 
 The daemon that holds the program can go out of reach: it ends, its socket disappears or
 another daemon takes the socket. The call that finds this out raises {lit}`Error.absent`,
@@ -36,18 +37,20 @@ structure OwnedProgram where
   private mk ::
   /-- The pane created for the program. Use it to send input or read the screen. -/
   pane : PaneRef
-  /-- The window created to hold the pane. It disappears with the pane. -/
+  /-- The window created to hold the pane. tmux removes a window with its last pane, so this
+  one goes with the pane unless another client put a pane of its own there. -/
   window : WindowRef
   /-- The connection that created the pane and checks every later request. -/
   private parent : Connection
   /-- The process ID tmux reported for the program in the command queue that started it.
-  {lit}`OwnedProgram.terminate` signals no other. -/
+  {lit}`OwnedProgram.terminate` signals no other. 0 while a start has not read it. -/
   private birth : Nat
   /-- When that process started, as the system reports it. A process ID is reused and a
   start time is not. {name}`Option.none` when no process with that ID was a child of the
   daemon, as when this process cannot see the daemon's processes. -/
   private started : Option String
-  /-- Set once the pane is known to be gone, so a second close sends nothing. -/
+  /-- Set once the pane is known to be gone or no longer the program's, so a second close
+  sends nothing. -/
   private released : IO.Ref Bool
 
 namespace OwnedProgram
@@ -228,17 +231,31 @@ def send (c : Connection) (b : Budget) (items : Array (Array String)) (effect : 
 spelling. {lit}`ownership` compares it with the pane's current one. -/
 def startOption : String := "@libtmux-program-start"
 
-/-- A FORMAT that is {lit}`1` while the pane holds the program the handle started. tmux keeps
-the pane's ID when somebody respawns the pane, so the ID proves nothing. A respawn gives the
-pane another process ID, but tmux 3.8 prints none once the pane's terminal is closed. It
-leaves the pane with the command it was given and, from tmux 3.8, fires
+/-- A FORMAT that prints {lit}`1` or {lit}`0` for a condition. tmux gives up on a FORMAT
+after 100 ms and leaves out the rest. A condition alone can read as either answer then, and
+this one prints nothing. -/
+def digit (condition : String) : String := "#{?" ++ condition ++ ",1,0}"
+
+/-- A condition that holds while the pane keeps the command the start recorded. -/
+def sameCommand : String := "#{==:#{pane_start_command},#{" ++ startOption ++ "}}"
+
+/-- A FORMAT that is {lit}`1` while the pane holds the program the handle started, and
+{lit}`0` otherwise. tmux keeps the pane's ID when somebody respawns the pane, so the ID proves
+nothing. A respawn gives the pane another process ID, but tmux 3.8 prints none once the pane's
+terminal is closed. It leaves the pane with the command it was given and, from tmux 3.8, fires
 {lit}`pane-created`, where the start left a hook that removes {name}`startOption`. -/
 def ownership (birth : Option Nat) : String :=
-  let command := "#{==:#{pane_start_command},#{" ++ startOption ++ "}}"
-  match birth with
-  | none => command
+  digit <| match birth with
+  | none => sameCommand
   | some pid =>
-    "#{&&:" ++ command ++ ",#{?pane_pid,#{==:#{pane_pid}," ++ toString pid ++ "},1}}"
+    "#{&&:" ++ sameCommand ++ ",#{?pane_pid,#{==:#{pane_pid}," ++ toString pid ++ "},1}}"
+
+/-- The counterpart of {name}`ownership` for a start that failed before it read a process ID.
+The pane then holds the placeholder, the program or, when tmux could not start a process, none
+at all. tmux 3.7 prints that last case as process {lit}`-1`. -/
+def leftover : String :=
+  let empty := "#{&&:#{!:#{pane_dead}},#{||:#{!:#{pane_pid}},#{==:#{pane_pid},-1}}}"
+  digit ("#{||:" ++ placeholders ++ ",#{||:" ++ sameCommand ++ "," ++ empty ++ "}}")
 
 /-- One observation of the owned pane. -/
 structure Reading where
@@ -421,18 +438,26 @@ def gather (p : OwnedProgram) (b : Budget) (limits : Limits) : TmuxIO Output := 
   let reading ← read c b p.pane p.birth
   return bound (← screen c b p.pane p.birth limits.lines) limits (reading.history > limits.lines)
 
-/-- Remove the created pane, which takes its window with it. A pane that is already gone
-counts as removed. Any other failure leaves the handle open for another attempt. A daemon
-that cannot be reached raises {name}`Error.absent`: it may still hold the pane, as one that
-only recreated its socket does. -/
+/-- Remove the created pane while it is the handle's. tmux checks that and removes the pane in
+one step, so no respawn can come between. A pane that holds another program stays. That, like
+a pane that is already gone, leaves nothing to remove and is no error. Any failure leaves the
+handle open for another attempt. A daemon that cannot be reached raises {name}`Error.absent`:
+it may still hold the pane, as one that only recreated its socket does. -/
 def remove (p : OwnedProgram) (b : Budget) : TmuxIO Unit := do
   gate p.parent
   if ← p.released.get then return
   owned p.parent p.pane
   let id := p.pane.id.render
-  let kill := (Command.killPane p.pane.id).words
+  let held := if p.birth == 0 then leftover else ownership (some p.birth)
+  let mark ← freshMark
+  let kill := #["if-shell", "-F", "-t", id, held, s!"kill-pane -t {id}",
+    s!"display-message -p -t {id} '{mark}{held}'"]
   match ← (send p.parent b #[kill] true id (prints := false)).toBaseIO with
-  | .ok _ => p.released.set true
+  | .ok reply =>
+    if let some answer := afterMark mark reply then
+      unless answer == "0\n".toUTF8 do
+        throw (.protocol s!"tmux did not say whether {id} still holds the program")
+    p.released.set true
   | .error (.stale gone) => if gone == id then p.released.set true else throw (.stale gone)
   | .error e => throw e
 
@@ -607,14 +632,22 @@ def terminate (p : OwnedProgram) (force := false) (request : RequestOptions := {
       command := "kill", stage := .response, exitCode := some sent.status,
       stderr := sent.stderr }))
 
-/-- Remove the pane and the window created for it. A program that is still running loses
-its terminal and gets the hang-up signal, which ends it unless it ignores that signal.
-The pane is this handle's own, so a program somebody respawned in it goes with it.
-The session and everything else on the server stay. A second call does nothing, and
-other operations on a closed handle raise {name}`Error.stale`. When the daemon is out of
-reach this raises {name}`Error.absent`, and once the connection has ended it raises
-{name}`Error.closed`. Neither says that the pane is gone: a borrowed server, or a daemon
-that lost its socket, may still hold it. -/
+/-- Remove the program's pane and no other. The window created for it goes with it, unless
+another client put a pane of its own there. The session and everything else on the server
+stay.
+
+A pane that somebody respawned holds their program, so this succeeds and leaves it as it is.
+It keeps {lit}`remain-on-exit` from the start of this program. A pane that is already gone is
+no error either.
+
+A program that is still running loses its terminal and gets the hang-up signal, which ends it
+unless it ignores that signal. Such a program outlives this call, as it outlives a respawn.
+{name}`OwnedProgram.terminate` can end it before either.
+
+A second call does nothing, and other operations on a closed handle raise
+{name}`Error.stale`. When the daemon is out of reach this raises {name}`Error.absent`, and
+once the connection has ended it raises {name}`Error.closed`. Neither says that the pane is
+gone: a borrowed server, or a daemon that lost its socket, may still hold it. -/
 def close (p : OwnedProgram) (request : RequestOptions := {}) : TmuxIO Unit := do
   remove p (← budget request)
 
@@ -644,7 +677,9 @@ def startProgram (c : Connection) (session : SessionRef) (argv : Array String)
 /-- Start a program as {name}`Connection.startProgram` does, run {lit}`body` and remove
 the pane afterwards whether {lit}`body` returned, failed or was cancelled. Removal has
 its own short deadline. If it fails, the result is {name}`Error.cleanup` carrying the
-body's error when there was one.
+body's error when there was one. As with {name}`OwnedProgram.close`, a pane that somebody
+respawned stays and the result is the body's, and a program that ignores the hang-up signal
+outlives the scope.
 
 When the daemon is out of reach the result is {name}`Error.absent` itself, also when
 {lit}`body` returned a value. There is one exception. A {lit}`body` that failed for a reason
@@ -662,7 +697,8 @@ call. The request's timeout covers the whole run. If it passes first, the pane i
 removed, which hangs up the program, and the call raises {name}`Error.deadline`.
 The output has the limit {name}`OwnedProgram.collect` describes for a program that
 exits right after writing. A daemon that goes out of reach during the run raises
-{name}`Error.absent`, and a pane that is respawned during it raises {name}`Error.stale`.
+{name}`Error.absent`. A pane that is respawned during it stays and raises
+{name}`Error.stale`.
 
 versionadded: 0.3.0 -/
 def runProgram (c : Connection) (session : SessionRef) (argv : Array String)

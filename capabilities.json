@@ -149,6 +149,7 @@
     {"flags": ["-p"], "command": "set-hook"},
     {"flags": ["-f"], "command": "list-panes"},
     {"flags": ["-S"], "command": "capture-pane"},
+    {"flags": ["-F"], "command": "if-shell"},
     {"command": "kill-pane"}],
    "apis":
    ["Tmux.Connection.startProgram",

@@ -56,6 +56,9 @@ public def programCodec : Suite Unit := do
   let seen := (OwnedProgram.afterMark "row-1-" "hello\nrow-1-2:%1,\nhello\n".toUTF8)
   check (seen == some "2:%1,\n".toUTF8) "row between a hook's lines"
   check (OwnedProgram.afterMark "row-1-" "hello\nrow-2-\n".toUTF8 == none) "reply without the row"
+  -- tmux leaves the digit out when it gives up on a FORMAT. That is no sign of a respawn.
+  check (OwnedProgram.Reading.ofRow ⟨1⟩ "row-1-" "row-1-2:%1,\n".toUTF8 1024 matches
+    .error (.protocol _)) "row without its first digit"
   let rows := "one\ntwo\n\n\n".toUTF8
   let all := OwnedProgram.bound rows {} false
   check (all.bytes == "one\ntwo\n".toUTF8 && !all.truncated) "blank rows dropped"
@@ -136,6 +139,13 @@ private def exits (c : Connection) : Scenario Unit := do
   verify (killed == .signaled ⟨some 9, some "KILL"⟩) s!"SIGKILL, got {repr killed}"
   stubborn.close
 
+/-- Describe a result by its error or by {lit}`no error`. -/
+private def told (result : Except Error α) : String :=
+  match result with
+  | .ok _ => "no error"
+  | .error (.cleanup body issues) => s!"Error.cleanup (body {body.map toString}) {issues}"
+  | .error e => toString e
+
 /-- Require {lit}`Error.stale` from every call that would speak for the program, on a pane
 that holds another one. -/
 private def disowned (p : OwnedProgram) (label : String) : Scenario Unit := do
@@ -153,6 +163,28 @@ private def disowned (p : OwnedProgram) (label : String) : Scenario Unit := do
       | .ok value => value
       | .error e => toString e
     verify (result matches .error (.stale _)) s!"{label}: {call} got {got}"
+
+/-- The IDs of all panes, as tmux lists them. -/
+private def paneIds (c : Connection) : TmuxIO (List String) := do
+  let out ← c.raw #["list-panes", "-a", "-F", "#{pane_id}"]
+  return ((String.fromUTF8! out.stdout).splitOn "\n").filter (!·.isEmpty)
+
+/-- A pane somebody respawned is theirs. {lit}`release` must succeed there and leave the pane
+as it is, with whatever runs or ended in it. The test then removes the pane itself. -/
+private def leftAlone (c : Connection) (pane : PaneRef) (label : String)
+    (release : Scenario Unit) : Scenario Unit := do
+  let state := do
+    let out ← c.raw #["list-panes", "-a", "-f", "#{==:#{pane_id}," ++ pane.id.render ++ "}",
+      "-F", "#{pane_pid} #{pane_dead} #{pane_dead_status} #{pane_start_command}"]
+    return (String.fromUTF8! out.stdout).trimAscii.toString
+  let before ← state
+  verify (!before.isEmpty) s!"{label}: the respawned pane exists"
+  release
+  -- A removed pane's program ends with it, and tmux lists neither from then on.
+  IO.sleep 100
+  let after ← state
+  verify (after == before) s!"{label}: the pane read {repr before} and now {repr after}"
+  c.killPane pane
 
 /-- A program can close its terminal, ignore the hang-up signal and go on. tmux 3.8 then
 prints no process ID for the pane, which is no sign of a respawn. The signal must reach the
@@ -220,8 +252,8 @@ private def replacementEnded (c : Connection) : Scenario Unit := do
     let _ ← c.raw (#[verb, "-k", "-t", p.pane.id.render] ++ words)
     endedWith c p (if words.isEmpty then "5" else "42") label
     disowned p label
-    p.close
-  verify ((← c.snapshot).panes.size == 1) "close removes the created pane after a respawn"
+    leftAlone c p.pane label p.close
+    verify ((← p.poll.toBaseIO) matches .error (.stale _)) s!"{label}: closed handle is stale"
 
 /-- tmux runs no hooks for a respawn that a hook makes, so on tmux 3.8 only the command
 shows this one. -/
@@ -232,9 +264,10 @@ private def replacedByHook (c : Connection) : Scenario Unit := do
   let p ← c.startProgram s #["/bin/sh", "-c", "echo mine; exit 5"]
   endedWith c p "42" "the hook's program"
   disowned p "a respawn by a hook"
-  p.close
+  leftAlone c p.pane "a respawn by a hook" p.close
 
-/-- A run whose pane somebody respawns while it waits has no exit to report. -/
+/-- A run whose pane somebody respawns while it waits has no exit to report, and the pane is
+no longer its own to remove. -/
 private def replacedRun (c : Connection) : Scenario Unit := do
   let s ← c.oneSessionRef (← c.snapshot).sessions
   let task ← IO.asTask (prio := .dedicated) do
@@ -255,7 +288,11 @@ private def replacedRun (c : Connection) : Scenario Unit := do
     | .ok r => s!"{repr r.exit} with {repr (String.fromUTF8? r.output.bytes)}"
     | .error e => toString e
   verify (result matches .error (.stale _)) s!"a run whose pane was respawned got {got}"
-  verify ((← c.snapshot).panes.size == 1) "the run removes its pane after a respawn"
+  let out ← c.raw #["list-panes", "-a", "-f", "#{m:*echo theirs*,#{pane_start_command}}",
+    "-F", "#{pane_id}"]
+  let ids ← paneIds c
+  verify (ids.length == 2 && ids.contains (String.fromUTF8! out.stdout).trimAscii.toString)
+    s!"the run leaves a respawned pane, got {ids}"
 
 /-- {lit}`terminate` signals only the program the handle started. After a respawn the pane
 holds another process, which must outlive both signals. A call that read the pane's
@@ -275,8 +312,61 @@ private def replaced (c : Connection) : Scenario Unit := do
   IO.sleep 300
   let last ← state
   verify (last == second) s!"the respawned program changed from {second} to {last}"
+  leftAlone c p.pane "a running replacement" p.close
+
+/-- A scope whose pane somebody respawned has nothing left to remove. It must not report that
+in place of what its body returned or raised. -/
+private def replacedScope (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  for fails in [false, true] do
+    let held ← IO.mkRef none
+    let result ← (c.withProgram s #["sleep", "600"] fun p => do
+      let _ ← c.raw #["respawn-pane", "-k", "-t", p.pane.id.render, "sleep", "601"]
+      held.set (some p.pane)
+      if fails then throw (Error.invalid "body") else return 7).toBaseIO
+    let got := match result with
+      | .ok value => toString value
+      | .error e => toString e
+    let expected := match result with
+      | .ok value => !fails && value == 7
+      | .error (.invalid "body") => fails
+      | _ => false
+    verify expected s!"a scope whose pane was respawned got {got}"
+    let some pane ← held.get | verify false "the body ran"
+    leftAlone c pane "a scope that ended" (pure ())
+
+/-- Another client can put a pane of its own beside the program's. The handle owns one pane, so
+{lit}`close` must remove that one wherever it is and spare the other. Removing the window the
+start made would take the other pane with it. -/
+private def sharedWindow (how : String) (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let make := fun (verb : String) (args : List String) => do
+    let out ← c.raw (#[verb, "-d", "-P", "-F", "#{pane_id}"] ++ args.toArray ++ #["sleep", "602"])
+    return (String.fromUTF8! out.stdout).trimAscii.toString
+  let places := do
+    let out ← c.raw #["list-panes", "-a", "-F", "#{session_name} #{window_id} #{pane_id}"]
+    return ((String.fromUTF8! out.stdout).splitOn "\n").filter (!·.isEmpty)
+  let p ← c.startProgram s #["sleep", "600"]
+  let id := p.pane.id.render
+  let theirs ← match how with
+    | "swap" => do
+      let theirs ← make "new-window" []
+      let _ ← c.raw #["swap-pane", "-d", "-s", id, "-t", theirs]
+      pure theirs
+    | "link" => do
+      let _ ← c.raw #["new-session", "-d", "-s", "other", "sleep", "603"]
+      let _ ← c.raw #["link-window", "-d", "-s", id, "-t", "other:9"]
+      make "split-window" ["-t", "other:9"]
+    | _ => make "split-window" ["-t", id]
+  let before ← places
+  let beside := before.filter (·.endsWith s!"{p.window.id.render} {theirs}")
+  verify (beside.length == if how == "link" then 2 else 1)
+    s!"{how}: {theirs} is in the program's window, got {before}"
+  verify ((← p.poll).isNone) s!"{how}: the program still runs in its pane"
   p.close
-  verify ((← c.snapshot).panes.size == 1) "close removes the created pane after a respawn"
+  let after ← places
+  verify (after == before.filter (!·.endsWith s!" {id}"))
+    s!"{how}: close of {id} went from {before} to {after}"
 
 /-- Hooks can print to the client of a queue that starts or reads the program. A start that
 took their lines for its reply would remove the pane of a program that already runs. -/
@@ -398,13 +488,6 @@ private def stopDaemon (c : Connection) : Scenario Unit := do
     IO.sleep 10
   verify gone "the daemon has exited"
 
-/-- Describe a result by its error or by {lit}`no error`. -/
-private def told (result : Except Error α) : String :=
-  match result with
-  | .ok _ => "no error"
-  | .error (.cleanup body issues) => s!"Error.cleanup (body {body.map toString}) {issues}"
-  | .error e => toString e
-
 /-- Kill the daemon and require {lit}`Error.absent` from {lit}`withProgram`, whatever the
 body does with the loss. Reporting the removal that could not be sent would hide the lost
 server inside {lit}`Error.cleanup`. The one exception is a body that fails with an error of
@@ -510,22 +593,27 @@ private def otherAbsent (c : Connection) : Scenario Unit := do
   let panes := (← c.snapshot).panes.size
   verify (panes == 1) s!"a body's unrelated Error.absent left {panes - 1} pane behind"
 
-/-- A client that runs {lit}`new-window` and then {lit}`next` with tmux's reply in
-{lit}`$out`. Every other command goes through unchanged. -/
-private def newWindowClient (dir : System.FilePath) (tmux next : String) : IO String := do
+/-- A client that runs {lit}`script` in place of a request with the word {lit}`verb`. The
+script can call {lit}`real`, the real client. Every other request goes through unchanged. -/
+private def client (dir : System.FilePath) (tmux verb script : String) : IO String := do
   let file := dir / "client"
   let real := "'" ++ tmux.replace "'" "'\\''" ++ "'"
   IO.FS.writeFile file s!"#!/bin/sh
+real() \{ {real} \"$@\"; }
 for arg; do
-  if [ \"$arg\" = new-window ]; then
-    out=$({real} \"$@\" 2>/dev/null)
-    {next}
+  if [ \"$arg\" = {verb} ]; then
+    {script}
   fi
 done
 exec {real} \"$@\"
 "
   IO.setAccessRights file { user := { read := true, write := true, execution := true } }
   return file.toString
+
+/-- A client that runs {lit}`new-window` and then {lit}`next` with tmux's reply in
+{lit}`$out`. -/
+private def newWindowClient (dir : System.FilePath) (tmux next : String) : IO String :=
+  client dir tmux "new-window" s!"out=$(real \"$@\" 2>/dev/null); {next}"
 
 /-- A start that loses the reply to {lit}`new-window` returns no handle, so nothing can
 close the window tmux made. Its placeholder carries a name to find it by and ends by
@@ -566,6 +654,51 @@ private def lostStart (reply : String) (c : Connection) : Scenario Unit := do
       return told (← (guest.startProgram s #["sleep", "600"]).toBaseIO)).toBaseIO
   verify (result.toOption == some (toString Error.absent))
     s!"a start that lost its daemon got {result.toOption}"
+
+/-- A start can fail once its pane exists: before it starts the program, after it did or
+because the system has no room for a process. It has not read a process ID then, and must
+still remove the pane. -/
+private def failedStart (c : Connection) : Scenario Unit := do
+  let noRoom := s!"prlimit --pid {c.daemon.pid} --nproc=1: || exit 9; real \"$@\"; exit"
+  let root := (← IO.Process.output { cmd := "id", args := #["-u"] }).stdout.trimAscii == "0"
+  let cases := [("before the program started", "exit 1"),
+    ("after the program started", "real \"$@\" >/dev/null; exit 1")] ++
+    -- Only Linux has `prlimit`, and the limit does not bind root.
+    if System.Platform.isOSX || root then [] else [("without room for a process", noRoom)]
+  for (label, script) in cases do
+    let result ← IO.FS.withTempDir fun dir => do
+      let client ← client dir c.executable "respawn-pane" script
+      (withConnection { endpoint := c.endpoint, executable := client } fun guest => do
+        let s ← guest.oneSessionRef (← guest.snapshot).sessions
+        discard <| guest.startProgram s #["sleep", "600"]).toBaseIO
+    verify (result matches .error (.command _) | .error (.uncertain ..))
+      s!"a start that failed {label} got {told result}"
+    let ids ← paneIds c
+    verify (ids == ["%0"]) s!"a start that failed {label} left {ids}"
+
+/-- tmux gives up on a FORMAT after 100 ms, as when the machine holds it up, and then leaves
+the rest out. A check cut short says nothing about the pane. {lit}`close` must say so and
+stay open for another attempt, instead of leaving a pane that nobody will remove. -/
+private def cutShort (c : Connection) : Scenario Unit := do
+  let script := "n=$#
+    while [ $n -gt 0 ]; do
+      word=$(printf '%s' \"$1\" | sed 's/#{.*}//')
+      shift; set -- \"$@\" \"$word\"; n=$((n-1))
+    done
+    real \"$@\"; exit"
+  IO.FS.withTempDir fun dir => do
+    let client ← client dir c.executable "if-shell" script
+    let (_, count) ← (withConnection { endpoint := c.endpoint, executable := client } fun guest =>
+      (do
+        let s ← guest.oneSessionRef (← guest.snapshot).sessions
+        let p ← guest.startProgram s #["sleep", "600"]
+        for _ in [0:2] do
+          let result ← p.close.toBaseIO
+          verify (result matches .error (.protocol _)) s!"a check cut short got {told result}"
+        verify ((← p.poll).isNone) "the program still runs in its pane"
+        c.killPane (← c.paneRef (← c.snapshot) p.pane.id)
+        : Scenario Unit).run 0 : TmuxIO (Unit × Nat))
+    modify (· + count)
 
 /-- History rows and bytes are both capped, and the caller is told when either cut
 something. An unbounded read could return megabytes from a noisy program. -/
@@ -627,10 +760,11 @@ public def programs : Suite Unit := do
     able.set (c.supports .programOwned)
     refusal c
   if ← able.get then
-    for work in [exits, chatty, detached, replaced, replacementEnded, replacedByHook,
-        replacedRun, otherAbsent, lostCalls, cutOff, otherSocket, lostReply,
-        lostStart "printf '%s\\n' \"$out\"", lostStart ":", arguments, cleanup, bounded] ++
-        lostServers do
+    for work in [exits, chatty, detached, replaced, replacementEnded,
+        replacedByHook, replacedRun, replacedScope, sharedWindow "split", sharedWindow "swap",
+        sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket, lostReply,
+        failedStart, cutShort, lostStart "printf '%s\\n' \"$out\"", lostStart ":", arguments,
+        cleanup, bounded] ++ lostServers do
       scenario work
 
 end Tests

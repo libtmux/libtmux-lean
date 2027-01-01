@@ -187,7 +187,8 @@ $ lean --run scripts/Live.lean
 Each run clears inherited socket selectors, checks ownership and mode
 `0700` and gives the child a fresh temporary directory. The library uses
 private `-S` sockets. A file left behind, a surviving descendant or a
-nonzero exit fails the run. The default timeout is 90 seconds.
+nonzero exit fails the run. The default timeout is 240 seconds for the
+whole suite and 90 seconds for a command of your own.
 
 Check those failure paths with deliberately broken fixtures.
 

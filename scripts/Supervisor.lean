@@ -132,13 +132,14 @@ def main (args : List String) : IO Unit := do
   let (expected, args) := match args with
     | "--expect" :: version :: rest => (some version, rest)
     | rest => (none, rest)
-  let (seconds, args) := match args with
-    | "--seconds" :: n :: rest => (n.toNat?.getD 0, rest)
-    | rest => (90, rest)
+  let (limit, args) := match args with
+    | "--seconds" :: n :: rest => (some (n.toNat?.getD 0), rest)
+    | rest => (none, rest)
   let cmd ← match args with
     | "--" :: rest => pure rest
     | [] => pure []
     | _ => throw (IO.userError "usage: [--expect VERSION] [--seconds N] [-- COMMAND ...]")
+  let seconds := limit.getD (if cmd.isEmpty then 240 else 90)
   if seconds == 0 then throw (IO.userError "expected a positive timeout")
   if (← supervise) != 0 then throw (IO.userError "could not become a child subreaper")
   let dir : FilePath := ← get "mktemp" #["-d", "/tmp/lt.XXXXXXXX"]

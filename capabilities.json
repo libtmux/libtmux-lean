@@ -146,7 +146,7 @@
    [{"flags": ["-d"], "command": "new-window"},
     {"flags": ["-p"], "command": "set-option"},
     {"flags": ["-k"], "command": "respawn-pane"},
-    {"flags": ["-p"], "command": "set-hook"},
+    {"flags": ["-p"], "command": "display-message"},
     {"flags": ["-f"], "command": "list-panes"},
     {"flags": ["-S"], "command": "capture-pane"},
     {"flags": ["-F"], "command": "if-shell"},

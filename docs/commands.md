@@ -267,14 +267,21 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   ended. `close` and the end of `withProgram` leave the pane to whoever
   respawned it and raise nothing. The pane keeps `remain-on-exit` from the
   start of your program.
-- **tmux 3.8 cannot show one respawn.** It [names no process][pid] once the
-  pane's terminal is closed, so on 3.8 the start sets a `pane-created` hook
-  on its pane that records a respawn. For that pane it takes the place of
-  your own `pane-created` hook. tmux [fires no hook][nohooks] for a respawn
-  that a hook such as
-  `pane-died` makes. When that respawn repeats the command or names none, and
-  the replacement has ended or closed the terminal, it passes for the
-  program. Its exit and output are returned, and `close` removes its pane.
+- **From tmux 3.8 one respawn goes unnoticed.** tmux 3.8
+  [names no process][pid] once the pane's terminal is closed, so only the
+  start command tells a respawn then. When somebody respawns the pane with
+  the same command, or with none, and the replacement has ended or closed
+  the terminal, it passes for the program. Its exit and output are returned,
+  and `close` removes its pane. The same holds for a pane emptied with
+  `respawn-pane -E`. A program that had ended before that reads as still
+  running.
+- **Your hooks run, and a failing one does not fail the start.** tmux runs
+  hooks such as `after-new-window` for the commands the library sends. One
+  that prints, waits or fails changes neither a start nor its result. A pane
+  that one splits off is not the program's, so it stays after `close`.
+  `collect` and `runProgram` raise `Error.protocol` while an
+  `after-capture-pane` or `after-display-message` hook is set, because its
+  output cannot be told from the program's.
 - **The output is the pane's text, within limits.**
   [`OwnedProgram.collect`](../Tmux/OwnedProgram.lean) reads the pane's
   grid as plain text. Escape sequences have taken effect, colors are left
@@ -312,7 +319,7 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   inside when the daemon still holds the client's output open.
   `Error.closed` means that the connection has ended.
 - **A failed start can leave a window until its placeholder ends.** A
-  start that fails before tmux's first reply arrives has no pane ID to
+  start whose first reply from tmux is lost or cut off has no pane ID to
   remove, and tmux may have made the window. That window runs only a
   placeholder, which ends two seconds after the request's timeout. tmux
   then closes the window unless `remain-on-exit` keeps it.
@@ -362,4 +369,3 @@ before dispatch.
 [every]: https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384
 [notes]: https://github.com/tmux/tmux/blob/3.7/CHANGES?plain=1#L50
 [pid]: https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585
-[nohooks]: https://github.com/tmux/tmux/blob/3.8/hooks.c#L246-L248

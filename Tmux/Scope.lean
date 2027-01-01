@@ -414,14 +414,16 @@ private def missingTarget (text source : String) (destination : Option String) :
         text.startsWith "no sessions" then some source
     else none
 
-/-- Dispatch already-validated and grouped argv words on this connection. -/
+/-- Dispatch already-validated and grouped argv words on this connection. A hook that fails
+makes the client fail after tmux did the work. {lit}`answered` recognizes output that shows
+the work was done, and the exit status is then ignored. -/
 private def dispatchChecked (c : Connection) (b : Budget) (argv : Array String)
-    (effect : Bool) (target : Option String := none) (destination : Option String := none) :
-    TmuxIO ByteArray := do
+    (effect : Bool) (target : Option String := none) (destination : Option String := none)
+    (answered : ByteArray → Bool := fun _ => false) : TmuxIO ByteArray := do
   let verb := argv[0]?.getD "tmux"
   withClient c b verb fun exe flags => do
     let reply ← try run exe (flags ++ argv) verb b effect catch e => throw (annotate c target e)
-    if reply.status != 0 then
+    if reply.status != 0 && !answered reply.stdout then
       let text := (String.fromUTF8? reply.stderr).getD ""
       if reply.stdout.isEmpty &&
           (text.startsWith "no server running on " || text.startsWith "error connecting to ") then
@@ -439,11 +441,11 @@ private def dispatchChecked (c : Connection) (b : Budget) (argv : Array String)
 
 /-- Run prevalidated native items with a shared status. -/
 def execute (c : Connection) (b : Budget) (items : Array (Array String))
-    (effect : Bool) (target : Option String := none) (destination : Option String := none) :
-    TmuxIO ByteArray := do
+    (effect : Bool) (target : Option String := none) (destination : Option String := none)
+    (answered : ByteArray → Bool := fun _ => false) : TmuxIO ByteArray := do
   let checked ← TmuxIO.ofExcept (items.mapM (fun item => Native.prepare c.daemon.version item))
   let argv ← TmuxIO.ofExcept (groupArgs checked)
-  dispatchChecked c b argv effect target destination
+  dispatchChecked c b argv effect target destination answered
 
 /-- Run unreviewed native items after {name}`Native.prepareUnchecked` and {name}`groupArgs`
 encoding, preserving liveness, pinning, generation checks, bounded output and error semantics. -/

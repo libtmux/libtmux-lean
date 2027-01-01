@@ -28,7 +28,7 @@ public def programCodec : Suite Unit := do
     (OwnedProgram.Exit.exited 7).signal? == none &&
     (OwnedProgram.Exit.signaled term).status? == none &&
     (OwnedProgram.Exit.signaled term).signal? == some term) "exit accessors"
-  let reading : OwnedProgram.Reading := ⟨true, true, "7", "", "", 0⟩
+  let reading : OwnedProgram.Reading := ⟨true, true, "7", "", 0⟩
   check (reading.exit.toOption == some (some (.exited 7))) "dead pane with a status"
   check ({ reading with dead := false }.exit.toOption == some none) "terminal still open"
   check ({ reading with status := "" }.exit.toOption == some none) "dead before collection"
@@ -59,6 +59,9 @@ public def programCodec : Suite Unit := do
   -- tmux leaves the digit out when it gives up on a FORMAT. That is no sign of a respawn.
   check (OwnedProgram.Reading.ofRow ⟨1⟩ "row-1-" "row-1-2:%1,\n".toUTF8 1024 matches
     .error (.protocol _)) "row without its first digit"
+  check (OwnedProgram.recordedPid "142 sleep 600\n".toUTF8 == some 42) "process ID of a start"
+  for bad in ["042 sleep 600\n", "1 sleep 600\n", "11 sleep 600\n", "1\n", "\n", "1-1 x\n"] do
+    check (OwnedProgram.recordedPid bad.toUTF8 == none) s!"start without a process ID: {repr bad}"
   let rows := "one\ntwo\n\n\n".toUTF8
   let all := OwnedProgram.bound rows {} false
   check (all.bytes == "one\ntwo\n".toUTF8 && !all.truncated) "blank rows dropped"
@@ -154,8 +157,8 @@ private def disowned (p : OwnedProgram) (label : String) : Scenario Unit := do
     ("poll", (← p.poll.toBaseIO).map fun exit => s!"{repr exit}"),
     ("wait", (← (p.wait { timeout := 3000 }).toBaseIO).map fun exit => s!"{repr exit}"),
     ("collect", (← p.collect.toBaseIO).map shown),
-    ("a capture", (← (OwnedProgram.screen p.parent (← Internal.budget {}) p.pane p.birth 10
-      ).toBaseIO).map fun bytes => shown (OwnedProgram.bound bytes {} false)),
+    ("a capture", (← (OwnedProgram.screen p.parent (← Internal.budget {}) p.pane 10).toBaseIO).map
+      fun bytes => shown (OwnedProgram.bound bytes {} false)),
     ("terminate", (← p.terminate.toBaseIO).map fun _ => "no error"),
     ("terminate with force", (← (p.terminate (force := true)).toBaseIO).map fun _ => "no error")]
   for (call, result) in told do
@@ -241,13 +244,14 @@ private def endedWith (c : Connection) (p : OwnedProgram) (status label : String
   verify (state == s!"1 {status}") s!"{label} ended with {state}"
 
 /-- A replacement that has ended must not lend the handle its exit or its output. Before
-tmux 3.8 the pane still names the replacement's process then. From 3.8 it names none, and a
-respawn that repeats the command leaves nothing else to compare. -/
+tmux 3.8 the pane still names the replacement's process then. From 3.8 it names none, so only
+another command shows it. The documentation names that limit. -/
 private def replacementEnded (c : Connection) : Scenario Unit := do
   let s ← c.oneSessionRef (← c.snapshot).sessions
   let other := #["/bin/sh", "-c", "echo theirs; exit 42"]
-  for (label, verb, words) in [("another command", "respawn-pane", other),
-      ("the same command", "respawn-pane", #[]), ("respawn-window", "respawn-window", #[])] do
+  let same := if c.daemon.version.atLeast (.stable 8) then [] else
+    [("the same command", "respawn-pane", #[]), ("respawn-window", "respawn-window", #[])]
+  for (label, verb, words) in ("another command", "respawn-pane", other) :: same do
     let p ← c.startProgram s #["/bin/sh", "-c", "echo mine; sleep 1; exit 5"]
     let _ ← c.raw (#[verb, "-k", "-t", p.pane.id.render] ++ words)
     endedWith c p (if words.isEmpty then "5" else "42") label
@@ -255,8 +259,8 @@ private def replacementEnded (c : Connection) : Scenario Unit := do
     leftAlone c p.pane label p.close
     verify ((← p.poll.toBaseIO) matches .error (.stale _)) s!"{label}: closed handle is stale"
 
-/-- tmux runs no hooks for a respawn that a hook makes, so on tmux 3.8 only the command
-shows this one. -/
+/-- A user's {lit}`pane-died` hook can respawn the pane at the moment the program ends, before
+anybody has read the exit. -/
 private def replacedByHook (c : Connection) : Scenario Unit := do
   let s ← c.oneSessionRef (← c.snapshot).sessions
   let _ ← c.raw #["set-hook", "-g", "pane-died",
@@ -299,20 +303,22 @@ holds another process, which must outlive both signals. A call that read the pan
 process ID at that moment would end the newcomer instead. -/
 private def replaced (c : Connection) : Scenario Unit := do
   let s ← c.oneSessionRef (← c.snapshot).sessions
-  let p ← c.startProgram s #["sleep", "600"]
-  let id := p.pane.id.render
-  let state := do
-    let out ← c.raw #["display-message", "-p", "-t", id, "#{pane_pid} #{pane_dead}"]
-    return (String.fromUTF8! out.stdout).trimAscii.toString
-  let first ← state
-  let _ ← c.raw #["respawn-pane", "-k", "-t", id, "sleep", "601"]
-  let second ← state
-  verify (second != first && second.endsWith " 0") s!"respawned from {first} to {second}"
-  disowned p "a running replacement"
-  IO.sleep 300
-  let last ← state
-  verify (last == second) s!"the respawned program changed from {second} to {last}"
-  leftAlone c p.pane "a running replacement" p.close
+  -- A respawn without a command repeats the first one.
+  for words in [#["sleep", "601"], #[]] do
+    let p ← c.startProgram s #["sleep", "600"]
+    let id := p.pane.id.render
+    let state := do
+      let out ← c.raw #["display-message", "-p", "-t", id, "#{pane_pid} #{pane_dead}"]
+      return (String.fromUTF8! out.stdout).trimAscii.toString
+    let first ← state
+    let _ ← c.raw (#["respawn-pane", "-k", "-t", id] ++ words)
+    let second ← state
+    verify (second != first && second.endsWith " 0") s!"respawned from {first} to {second}"
+    disowned p s!"a replacement running {words}"
+    IO.sleep 300
+    let last ← state
+    verify (last == second) s!"the respawned program changed from {second} to {last}"
+    leftAlone c p.pane s!"a replacement running {words}" p.close
 
 /-- A scope whose pane somebody respawned has nothing left to remove. It must not report that
 in place of what its body returned or raised. -/
@@ -389,6 +395,50 @@ private def chatty (c : Connection) : Scenario Unit := do
   for hook in hooks do
     let _ ← c.raw #["set-hook", "-gu", hook]
   verify ((← c.snapshot).panes.size == 1) "close removes the pane among hooks that print"
+
+/-- A hook that fails gives the client a failing exit status after tmux did the work. A hook
+that waits lets the program end before the start has read its process ID, which tmux 3.8 no
+longer prints then. One on an event such as {lit}`window-linked` holds up every later hook. None
+of them may fail a start or a removal, or leave a window behind. -/
+private def brokenHooks (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let fails := "run-shell 'exit 1'"
+  for (hook, command) in [("after-new-window", fails), ("after-set-option", fails),
+      ("after-set-hook", fails), ("after-display-message", fails), ("after-list-panes", fails),
+      ("after-kill-pane", fails), ("after-set-option", "run-shell 'sleep 0.3'"),
+      ("window-linked", "run-shell 'sleep 0.5'"),
+      ("window-layout-changed", "run-shell 'sleep 0.5'")] do
+    let _ ← (c.raw #["set-hook", "-g", hook, command]).toBaseIO
+    let result ← (c.startProgram s #["/bin/sh", "-c", "exit 3"]).toBaseIO
+    verify result.isOk s!"a start with {hook} set to {command} got {told result}"
+    let p ← TmuxIO.ofExcept result
+    let ended ← p.wait
+    verify (ended == .exited 3) s!"its exit with {hook} set to {command}, got {repr ended}"
+    -- This hook can print between the witness and the screen, so no output is certain.
+    let output ← p.collect.toBaseIO
+    verify (if hook == "after-display-message" then output matches .error (.protocol _)
+      else output.isOk) s!"its output with {hook} set to {command} got {told output}"
+    p.close
+    let _ ← (c.raw #["set-hook", "-gu", hook]).toBaseIO
+    let ids ← paneIds c
+    verify (ids == ["%0"]) s!"a run with {hook} set to {command} left {ids}"
+
+/-- A hook that splits every new window makes its own pane the active one. The program is still
+run and read in the pane the start made, and the hook's pane stays. -/
+private def splitHook (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  for split in ["split-window -h 'sleep 602'", "split-window -d 'sleep 602'"] do
+    let _ ← c.raw #["set-hook", "-g", "after-new-window", split]
+    let (exit, text) ← said c s #["/bin/sh", "-c", bars, "sh", "mine"] "mine|"
+    verify (exit == .exited 0 && text == "mine|\n") s!"{split}: got {repr exit} and {repr text}"
+    let _ ← c.raw #["set-hook", "-gu", "after-new-window"]
+    let out ← c.raw #["list-panes", "-a", "-F", "#{pane_id} #{pane_start_command}"]
+    let panes := ((String.fromUTF8! out.stdout).splitOn "\n").filter (!·.isEmpty)
+    let left := panes.filter (!·.startsWith "%0 ")
+    verify (left.length == 1 && left.all (·.contains "sleep 602"))
+      s!"{split}: only the hook's pane stays, got {panes}"
+    for pane in left do
+      let _ ← c.raw #["kill-pane", "-t", (pane.splitOn " ").head!]
 
 /-- Each word reaches the program as written. A shell or tmux's own parser in the path
 would split the space, expand the dollar or the format, drop the empty word, or end the
@@ -760,7 +810,7 @@ public def programs : Suite Unit := do
     able.set (c.supports .programOwned)
     refusal c
   if ← able.get then
-    for work in [exits, chatty, detached, replaced, replacementEnded,
+    for work in [exits, chatty, brokenHooks, splitHook, detached, replaced, replacementEnded,
         replacedByHook, replacedRun, replacedScope, sharedWindow "split", sharedWindow "swap",
         sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket, lostReply,
         failedStart, cutShort, lostStart "printf '%s\\n' \"$out\"", lostStart ":", arguments,

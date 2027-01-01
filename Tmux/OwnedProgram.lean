@@ -130,8 +130,9 @@ structure Output where
   /-- Rows as tmux prints them, each ending with a line feed. A row wider than the pane
   is joined again. -/
   bytes : ByteArray
-  /-- Whether {name}`Limits` left out earlier rows or bytes. {name}`Bool.false` does not say
-  that every row is here. tmux discards the oldest ones beyond the session's
+  /-- Whether {name}`Limits` left out earlier rows or bytes, or the last rows may be missing
+  because the program has ended and tmux has not closed its terminal yet. {name}`Bool.false` does
+  not say that every row is here. tmux discards the oldest ones beyond the session's
   {lit}`history-limit`, and keeps none that scroll off or are cleared on the alternate screen,
   which full-screen programs use. Nothing shows how many. -/
   truncated : Bool
@@ -499,11 +500,13 @@ def await (p : OwnedProgram) (b : Budget) : TmuxIO Exit := do
     delay := min (delay * 2) 100
   throw (.protocol "wait ended without a result")
 
-/-- Read the output under a budget shared with the caller's other steps. -/
+/-- Read the output under a budget shared with the caller's other steps. When tmux knows the
+exit but has not closed the terminal, the last rows may still wait to be read. -/
 def gather (p : OwnedProgram) (b : Budget) (limits : Limits) : TmuxIO Output := do
   let c ← live p
   let reading ← read c b p.pane
-  return bound (← screen c b p.pane limits.lines) limits (reading.history > limits.lines)
+  let unread := !reading.dead && (← TmuxIO.ofExcept reading.exit).isSome
+  return bound (← screen c b p.pane limits.lines) limits (unread || reading.history > limits.lines)
 
 /-- Remove the created pane while it is the handle's. tmux checks that and removes the pane in
 one step, so no respawn can come between, and prints which of the two it was. A pane that holds

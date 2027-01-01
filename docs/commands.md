@@ -302,7 +302,9 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   out and blank rows at the end are dropped.
   [`OwnedProgram.Limits`](../Tmux/OwnedProgram.lean) allows 2000 rows of
   history and one mebibyte by default and keeps the end.
-  `Output.truncated` says whether one of these limits left something out.
+  `Output.truncated` says that one of these limits left something out, or
+  that the last rows may be missing because the program has ended and tmux
+  has not closed its terminal yet.
   It says nothing about rows that tmux itself does not keep: the oldest ones
   beyond the session's `history-limit`, and those that scroll off or are
   cleared on the alternate screen, which full-screen programs use.

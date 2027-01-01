@@ -421,6 +421,30 @@ private def children (c : Connection) : Scenario Unit := do
       verify (took ≥ 450) s!"a known exit gave tmux {took} ms to read the last output"
     p.close
 
+/-- A child that writes without a pause keeps output waiting, so tmux has the exit long before
+the pane reads as dead. The exit comes all the same, and the output says that its end may be
+missing. -/
+private def endless (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  for _ in [0:2] do IO.FS.withTempDir fun dir => do
+    let file := dir / "child"
+    let script := "(trap '' HUP; exec yes bg) & echo $! >\"$1\"; sleep 0.3; exit 7"
+    let p ← c.startProgram s #["/bin/sh", "-c", script, "sh", file.toString]
+    let result ← (p.wait { timeout := 5000 }).toBaseIO
+    let output ← p.collect.toBaseIO
+    let state ← c.raw #["display-message", "-p", "-t", p.pane.id.render,
+      "#{pane_dead}|#{pane_dead_status}"]
+    let child := (← IO.FS.readFile file).trimAscii.toString
+    let _ ← IO.Process.output { cmd := "kill", args := #["-KILL", child] }
+    p.close
+    let got := match result with
+      | .ok exit => toString exit
+      | .error e => toString e
+    verify (got == "exit status 7") s!"a program whose child writes all the time got {got}"
+    let marked := output matches .ok { truncated := true, .. }
+    verify (marked || state.stdout != "0|7\n".toUTF8)
+      "output that tmux has not finished reading is marked"
+
 /-- A user's {lit}`pane-died` hook can respawn the pane at the moment the program ends, before
 anybody has read the exit. -/
 private def replacedByHook (c : Connection) : Scenario Unit := do
@@ -1217,7 +1241,7 @@ public def programs : Suite Unit := do
     refusal c
   if ← able.get then
     for work in [exits, chatty, brokenHooks, slowRemoval, busy, splitHook, detached,
-        identified, namespaced, children, replaced, replacementEnded, lateRespawn, emptied,
+        identified, namespaced, children, endless, replaced, replacementEnded, lateRespawn, emptied,
         unmarked, replacedByHook, replacedRun, replacedScope, sharedWindow "split",
         sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket,
         lostReply, cancelledStart, cancelledRemoval, failedStart, cutShort, reported, cutRecord,

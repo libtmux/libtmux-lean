@@ -291,11 +291,12 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   [names no process][pid] once the pane's terminal is closed, so only the
   start command tells a respawn then. When somebody respawns the pane with
   the same command, or with none, and the replacement has ended or closed
-  the terminal, it passes for the program. Its exit and output are returned,
-  and `close` removes its pane. On tmux 3.8 itself a pane emptied with
-  `respawn-pane -E` passes for the program as well. It reads as ended by the
-  hang-up signal, or as still running when the program had ended before.
-  From 3.8a such a pane counts as respawned.
+  the terminal before a call on the handle saw it, it passes for the
+  program. Its exit and output are returned, and `close` removes its pane.
+  On tmux 3.8 itself a pane emptied with `respawn-pane -E` passes for the
+  program as well. It reads as ended by the hang-up signal, or as still
+  running when the program had ended before. From 3.8a such a pane counts as
+  respawned.
 - **Your hooks run, and a failing one does not fail the start.** tmux runs
   hooks such as `after-new-window` for the commands the library sends. One
   that prints or fails changes neither a start nor its result. One that

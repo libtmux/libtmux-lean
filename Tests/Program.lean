@@ -162,16 +162,19 @@ private def told (result : Except Error α) : String :=
   | .error e => toString e
 
 /-- Require {lit}`Error.stale` from every call that would speak for the program, on a pane
-that holds another one. -/
-private def disowned (p : OwnedProgram) (label : String) : Scenario Unit := do
+that holds another one. The handle remembers the first such answer, so each call gets a handle
+that has seen nothing, unless {lit}`seen` says that {lit}`p` has. -/
+private def disowned (p : OwnedProgram) (label : String) (seen := false) : Scenario Unit := do
   let shown := fun (output : OwnedProgram.Output) => s!"{repr (String.fromUTF8? output.bytes)}"
-  let told : List (String × Except Error String) := [
-    ("poll", (← p.poll.toBaseIO).map fun exit => s!"{repr exit}"),
-    ("wait", (← (p.wait { timeout := 3000 }).toBaseIO).map fun exit => s!"{repr exit}"),
-    ("collect", (← p.collect.toBaseIO).map shown),
-    ("terminate", (← p.terminate.toBaseIO).map fun _ => "no error"),
-    ("terminate with force", (← (p.terminate (force := true)).toBaseIO).map fun _ => "no error")]
-  for (call, result) in told do
+  let calls : List (String × (OwnedProgram → TmuxIO String)) := [
+    ("poll", fun p => return s!"{repr (← p.poll)}"),
+    ("wait", fun p => return s!"{repr (← p.wait { timeout := 3000 })}"),
+    ("collect", fun p => return shown (← p.collect)),
+    ("terminate", fun p => do p.terminate; return "no error"),
+    ("terminate with force", fun p => do p.terminate (force := true); return "no error")]
+  for (call, use) in calls do
+    let fresh := { p with released := ← IO.mkRef false }
+    let result ← (use (if seen then p else fresh)).toBaseIO
     let got := match result with
       | .ok value => value
       | .error e => toString e
@@ -335,6 +338,27 @@ private def replacementEnded (c : Connection) : Scenario Unit := do
     disowned p label
     leftAlone c p.pane label p.close
     verify ((← p.poll.toBaseIO) matches .error (.stale _)) s!"{label}: closed handle is stale"
+
+/-- From tmux 3.8 a replacement with the same command cannot be told from the program once it has
+ended. A handle that has seen it while it ran must not take its exit for the program's then. -/
+private def remembered (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let script := "echo mine; [ -e \"$1\" ] && { read go; exit 42; }; exec sleep 600"
+  let uses : List (String × (OwnedProgram → TmuxIO Unit)) := [
+    ("poll", fun p => discard p.poll), ("collect", fun p => discard p.collect),
+    ("terminate", fun p => p.terminate)]
+  for (label, use) in uses do IO.FS.withTempDir fun dir => do
+    let second := dir / "second"
+    let p ← c.startProgram s #["/bin/sh", "-c", script, "sh", second.toString]
+    let _ ← c.waitForText p.pane "mine"
+    IO.FS.writeFile second ""
+    let _ ← c.raw #["respawn-pane", "-k", "-t", p.pane.id.render]
+    let seen ← (use p).toBaseIO
+    verify (seen matches .error (.stale _)) s!"{label} beside a running replacement got {told seen}"
+    c.sendKeys p.pane #[.enter]
+    endedWith c p "42" label
+    disowned p s!"a replacement {label} has seen" (seen := true)
+    leftAlone c p.pane s!"a replacement {label} has seen" p.close
 
 /-- A slow hook of the user's holds tmux's own queue, so no hook can tell of a respawn in time.
 The replacement has ended too, so no process ID shows it. The pane is still not the handle's. -/
@@ -1455,7 +1479,7 @@ public def programs : Suite Unit := do
   if ← able.get then
     for work in [exits, chatty, brokenHooks, selfRemoved, slowRemoval, busy, splitHook, detached,
         identified, namespaced, children, piped, endless, replaced,
-        replacementEnded, lateRespawn, emptied,
+        replacementEnded, remembered, lateRespawn, emptied,
         unmarked, replacedByHook, replacedRun, replacedScope, sharedWindow "split",
         sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket,
         lostReply, cancelledStart, copiedStart, takenStart, survives, cancelledRemoval, failedStart,

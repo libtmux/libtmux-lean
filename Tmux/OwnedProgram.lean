@@ -21,10 +21,11 @@ A respawn of the pane puts another program in place of this one, and the pane is
 the handle's. From then on {lit}`close` leaves it alone and every other call raises
 {lit}`Error.stale`, also when the replacement has ended. One case goes unnoticed from tmux 3.8.
 A respawn with the same command, or with none, cannot be told apart once the replacement has
-closed the pane's terminal or ended. The handle then takes what the pane holds for its own
-program: it returns that exit and output, and {lit}`close` removes the pane. On tmux 3.8 itself
-this includes a pane that {lit}`respawn-pane -E` left empty. It reads as hung up, or as still
-running when the program had ended before. From 3.8a such a pane counts as respawned.
+closed the pane's terminal or ended. Unless a call on the handle came before that, it then takes
+what the pane holds for its own program: it returns that exit and output, and {lit}`close` removes
+the pane. On tmux 3.8 itself this includes a pane that {lit}`respawn-pane -E` left empty. It reads
+as hung up, or as still running when the program had ended before. From 3.8a such a pane counts as
+respawned.
 
 The start records the program in the pane option {lit}`@libtmux-program-start`. The handle knows
 its program by that option, so a pane on which another client changes or unsets it counts as
@@ -524,6 +525,15 @@ def live (p : OwnedProgram) : TmuxIO Connection := do
   owned p.parent p.pane
   return p.parent
 
+/-- Keep the answer that the pane is gone or holds another program. From tmux 3.8 that can look
+like the handle's own program again once the other one has ended. -/
+def sticky (p : OwnedProgram) (action : TmuxIO α) : TmuxIO α := do
+  match ← action.toBaseIO with
+  | .error (.stale id) =>
+    if id == p.pane.id.render then p.released.set true
+    throw (.stale id)
+  | answer => TmuxIO.ofExcept answer
+
 /-- One exit reading under a budget shared with the caller's other steps. tmux can know the exit
 while output still waits to be read. It then reads on and leaves the terminal open until every
 child that holds it has ended. So a known exit waits for the terminal to close, but for no more
@@ -532,7 +542,7 @@ than half a second or half the time that is left.
 tmux also leaves it open while a user's {lit}`pipe-pane` command has output to read, and removing
 the pane throws that output away. A {lit}`patient` caller, which may remove the pane next, gives
 the command all but the last second of the budget, or half of a budget under two seconds. -/
-def observe (p : OwnedProgram) (b : Budget) (patient := false) : TmuxIO (Option Exit) := do
+def observe (p : OwnedProgram) (b : Budget) (patient := false) : TmuxIO (Option Exit) := sticky p do
   let c ← live p
   let mut reading ← read c b p.pane
   let some exit ← TmuxIO.ofExcept reading.exit | return none
@@ -564,7 +574,7 @@ def await (p : OwnedProgram) (b : Budget) : TmuxIO Exit := do
 
 /-- Read the output under a budget shared with the caller's other steps. When tmux knows the
 exit but has not closed the terminal, the last rows may still wait to be read. -/
-def gather (p : OwnedProgram) (b : Budget) (limits : Limits) : TmuxIO Output := do
+def gather (p : OwnedProgram) (b : Budget) (limits : Limits) : TmuxIO Output := sticky p do
   let (grid, reading) ← screen (← live p) b p.pane limits.lines
   let unread := !reading.dead && (← TmuxIO.ofExcept reading.exit).isSome
   return bound grid limits (unread || reading.history > limits.lines)
@@ -833,7 +843,7 @@ are compared to the second.
 
 Children the program leaves behind get no signal. -/
 def terminate (p : OwnedProgram) (force := false) (request : RequestOptions := {}) :
-    TmuxIO Unit := do
+    TmuxIO Unit := sticky p do
   let b ← budget request
   let c ← live p
   let ended := fun (reading : Reading) => do

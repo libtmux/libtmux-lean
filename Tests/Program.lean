@@ -954,6 +954,19 @@ private def lostStart (reply : String) (c : Connection) : Scenario Unit := do
   verify (result.toOption == some (toString Error.absent))
     s!"a start that lost its daemon got {result.toOption}"
 
+/-- A daemon that is shutting down lets a client succeed with nothing printed. A reading without
+a reply has to report the daemon as lost then. -/
+private def emptyReply (c : Connection) : Scenario Unit := do
+  let die := s!"case \" $* \" in *' -t '*) kill -KILL {c.daemon.pid}; sleep 0.5; exit 0;; esac"
+  let result ← IO.FS.withTempDir fun dir => do
+    let client ← client dir c.executable "list-panes" die
+    (withConnection { endpoint := c.endpoint, executable := client } fun guest => do
+      let s ← guest.oneSessionRef (← guest.snapshot).sessions
+      let p ← guest.startProgram s #["sleep", "600"]
+      return told (← p.poll.toBaseIO)).toBaseIO
+  verify (result.toOption == some (toString Error.absent))
+    s!"a reading without a reply got {result.toOption}"
+
 /-- A client script that replaces every word matching the shell {lit}`pattern` and then sends
 the request. -/
 private def replacing (pattern word : String) : String := s!"n=$#
@@ -1153,8 +1166,8 @@ public def programs : Suite Unit := do
         unmarked, replacedByHook, replacedRun, replacedScope, sharedWindow "split",
         sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket,
         lostReply, cancelledStart, failedStart, cutShort, reported, cutRecord,
-        lostStart "printf '%s\\n' \"$out\"", lostStart ":", arguments, cleanup, bounded] ++
-        lostServers do
+        lostStart "printf '%s\\n' \"$out\"", lostStart ":", emptyReply, arguments, cleanup,
+        bounded] ++ lostServers do
       scenario work
 
 end Tests

@@ -969,6 +969,33 @@ private def cancelledStart (c : Connection) : Scenario Unit := do
   let _ ← c.raw #["wait-for", "-S", "held"]
   verify (after == before) s!"a cancelled start turned the panes {before} into {after}"
 
+/-- A removal goes on when the caller cancels only while it is under way, with the token of the
+request or by cancelling its own task. -/
+private def cancelledRemoval (c : Connection) : Scenario Unit := do
+  let scope := fun (guest : Connection) (s : SessionRef) (request : RequestOptions) =>
+    guest.withProgram s #["sleep", "600"] (fun _ => pure ()) {} request
+  let run := fun (guest : Connection) (s : SessionRef) (request : RequestOptions) =>
+    discard <| guest.runProgram s #["true"] {} {} request
+  for (label, work, byTask) in
+      [("a scope", scope, false), ("a run", run, false), ("a task", scope, true)] do
+    let result ← IO.FS.withTempDir fun dir => do
+      let removing := dir / "removing"
+      let client ← client dir c.executable "if-shell" s!": >'{removing}'; sleep 0.5"
+      let token ← CancelToken.new
+      let task ← IO.asTask (prio := .dedicated) (withConnection
+        { endpoint := c.endpoint, executable := client } fun guest => do
+          work guest (← guest.oneSessionRef (← guest.snapshot).sessions)
+            { cancel := some token }).toBaseIO
+      for _ in [0:1000] do
+        if ← removing.pathExists then break
+        IO.sleep 10
+      verify ((← paneIds c).length == 2) s!"{label}: the removal is under way"
+      if byTask then IO.cancel task else token.cancel
+      TmuxIO.ofIO (IO.ofExcept task.get)
+    let ids ← paneIds c
+    verify (result matches .ok () && ids == ["%0"])
+      s!"{label} cancelled during the removal got {told result} and left {ids}"
+
 /-- A daemon can die between the reply to {lit}`new-window` and the queue that starts the
 program. The start then has a pane to remove and no daemon to ask. A daemon that is
 shutting down can also let the client succeed with nothing printed. -/
@@ -1193,7 +1220,7 @@ public def programs : Suite Unit := do
         identified, namespaced, children, replaced, replacementEnded, lateRespawn, emptied,
         unmarked, replacedByHook, replacedRun, replacedScope, sharedWindow "split",
         sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket,
-        lostReply, cancelledStart, failedStart, cutShort, reported, cutRecord,
+        lostReply, cancelledStart, cancelledRemoval, failedStart, cutShort, reported, cutRecord,
         lostStart "printf '%s\\n' \"$out\"", lostStart ":", emptyReply, arguments, environment,
         cleanup, bounded] ++ lostServers do
       scenario work

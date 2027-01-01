@@ -27,6 +27,12 @@
   [the program guide](docs/commands.md#run-a-program-and-read-its-exit-status)
   and [Examples/Program.lean](Examples/Program.lean). (#78)
 
+### Changed
+
+- Add the constructors `programArgv` and `programOwned` to `Capability`. A
+  `match` that lists every constructor stops compiling until it names them.
+  (#78)
+
 ## 0.2.0 - 2026-12-20
 
 ### Fixed

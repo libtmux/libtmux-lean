@@ -26,6 +26,10 @@ program: it returns that exit and output, and {lit}`close` removes the pane. On 
 this includes a pane that {lit}`respawn-pane -E` left empty. It reads as hung up, or as still
 running when the program had ended before. From 3.8a such a pane counts as respawned.
 
+The start records the program in the pane option {lit}`@libtmux-program-start`. The handle knows
+its program by that option, so a pane on which another client changes or unsets it counts as
+respawned too.
+
 The daemon that holds the program can go out of reach: it ends, its socket disappears or
 another daemon takes the socket. The call that finds this out raises {lit}`Error.absent`,
 and so does every later call on the handle. {lit}`Error.absent` does not say that the pane
@@ -127,8 +131,9 @@ structure Output where
   is joined again. -/
   bytes : ByteArray
   /-- Whether {name}`Limits` left out earlier rows or bytes. {name}`Bool.false` does not say
-  that the first rows are here: tmux discards the oldest ones beyond the session's
-  {lit}`history-limit`, and nothing shows how many. -/
+  that every row is here. tmux discards the oldest ones beyond the session's
+  {lit}`history-limit`, and keeps none that scroll off or are cleared on the alternate screen,
+  which full-screen programs use. Nothing shows how many. -/
   truncated : Bool
 
 /-- Decode the rows as UTF-8. Invalid text raises {name}`Error.decode`. -/
@@ -648,9 +653,9 @@ namespace OwnedProgram
 open Internal
 
 /-- Read once whether the program has ended. {name}`Option.none` means it is still
-running or tmux is still reading its last output. A program whose child keeps the pane's
-terminal open has not ended until that child closes it. A pane that was respawned raises
-{name}`Error.stale`. -/
+running or tmux is still reading its last output. A child the program leaves behind does not
+delay the exit, unless it goes on writing to the pane faster than tmux reads. A pane that was
+respawned raises {name}`Error.stale`. -/
 def poll (p : OwnedProgram) (request : RequestOptions := {}) : TmuxIO (Option Exit) := do
   observe p (← budget request)
 
@@ -689,8 +694,7 @@ no signal is sent. The check and the signal are two steps, so a process that get
 program ending between them would get the signal. Without {lit}`/proc`, as on macOS, start times
 are compared to the second.
 
-Children the program leaves behind keep the pane's terminal open, and the exit is not
-reported until they end or the handle is closed. -/
+Children the program leaves behind get no signal. -/
 def terminate (p : OwnedProgram) (force := false) (request : RequestOptions := {}) :
     TmuxIO Unit := do
   let b ← budget request

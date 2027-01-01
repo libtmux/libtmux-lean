@@ -247,7 +247,9 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   its status. [`OwnedProgram.wait`](../Tmux/OwnedProgram.lean) reads
   `pane_dead_status` and `pane_dead_signal` until the pane is dead, at most
   ten times a second, with one tmux client per reading. A child that keeps
-  the pane's terminal open delays the exit until it closes it.
+  the pane's terminal open does not delay the exit, because tmux closes the
+  terminal itself. Only output that waits to be read does, as when a child
+  goes on writing faster than tmux reads.
 - **A signal is reported by number, by name or both.** tmux prints a number
   on Linux and a name on macOS.
   [`OwnedProgram.Signal`](../Tmux/OwnedProgram.lean) has both for signals
@@ -260,8 +262,8 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   output and defaults to five seconds, so pass `{ timeout := 60000 }` for a
   one-minute build.
 - **`terminate` signals the program the handle started and nothing else.**
-  Children the program leaves behind still delay the exit. The tmux daemon
-  sends it from a `run-shell` job, so it reaches a program in a container when
+  Children the program leaves behind get no signal. The tmux daemon sends
+  it from a `run-shell` job, so it reaches a program in a container when
   only the daemon's socket is shared. The job first checks that the process
   tmux named at the start is a child of the daemon and has the start time
   recorded then. A program that closed its terminal gets the signal too.
@@ -272,7 +274,9 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   `runProgram` then raise `Error.stale`, also after the replacement has
   ended. `close` and the end of `withProgram` leave the pane to whoever
   respawned it and raise nothing. The pane keeps `remain-on-exit` from the
-  start of your program.
+  start of your program. The handle knows its program by the pane option
+  `@libtmux-program-start`, so a pane on which another client changes or
+  unsets that option counts as respawned too.
 - **From tmux 3.8 one respawn goes unnoticed.** tmux 3.8
   [names no process][pid] once the pane's terminal is closed, so only the
   start command tells a respawn then. When somebody respawns the pane with
@@ -284,8 +288,11 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   From 3.8a such a pane counts as respawned.
 - **Your hooks run, and a failing one does not fail the start.** tmux runs
   hooks such as `after-new-window` for the commands the library sends. One
-  that prints, waits or fails changes neither a start nor its result. A pane
-  that one splits off is not the program's, so it stays after `close`.
+  that prints or fails changes neither a start nor its result. One that
+  waits uses up the time of the request it runs in, so a start, a `poll` or
+  a `close` can reach its deadline. A start that does removes its pane. A
+  pane that a hook splits off is not the program's, so it stays after
+  `close`.
   `collect` and `runProgram` raise `Error.protocol` while an
   `after-capture-pane` or `after-display-message` hook is set, because its
   output cannot be told from the program's.
@@ -296,8 +303,9 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   [`OwnedProgram.Limits`](../Tmux/OwnedProgram.lean) allows 2000 rows of
   history and one mebibyte by default and keeps the end.
   `Output.truncated` says whether one of these limits left something out.
-  It says nothing about the oldest rows, which tmux itself discards beyond
-  the session's `history-limit`.
+  It says nothing about rows that tmux itself does not keep: the oldest ones
+  beyond the session's `history-limit`, and those that scroll off or are
+  cleared on the alternate screen, which full-screen programs use.
 - **The end of the output can be missing.** This happens when the program
   exits right after writing. tmux [closes the pane's terminal][closes]
   when it collects the program. From 3.7 it [looks for unread

@@ -358,6 +358,32 @@ private def emptied (c : Connection) : Scenario Unit := do
         s!"{label} after respawn-pane -E ({told result}) reads {repr seen}"
       p.close
 
+/-- The handle knows its program by a pane option, so it lets go of a pane without that. -/
+private def unmarked (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let p ← c.startProgram s #["sleep", "600"]
+  let _ ← c.raw #["set-option", "-p", "-u", "-t", p.pane.id.render, OwnedProgram.startOption]
+  disowned p "a pane without the record"
+  leftAlone c p.pane "a pane without the record" p.close
+
+/-- tmux closes the terminal itself once it has collected the program, so a child that holds on
+to it does not delay the exit. -/
+private def children (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  IO.FS.withTempDir fun dir => do
+    let file := dir / "child"
+    let script := "trap '' HUP; sleep 600 & echo $! >\"$1\"; exit 5"
+    let p ← c.startProgram s #["/bin/sh", "-c", script, "sh", file.toString]
+    let result ← (p.wait { timeout := 3000 }).toBaseIO
+    let child := (← IO.FS.readFile file).trimAscii.toString
+    let sent ← IO.Process.output { cmd := "kill", args := #["-KILL", child] }
+    let got := match result with
+      | .ok exit => toString exit
+      | .error e => toString e
+    verify (got == "exit status 5" && sent.exitCode == 0)
+      s!"a program whose child {child} holds the terminal got {got}"
+    p.close
+
 /-- A user's {lit}`pane-died` hook can respawn the pane at the moment the program ends, before
 anybody has read the exit. -/
 private def replacedByHook (c : Connection) : Scenario Unit := do
@@ -1049,8 +1075,8 @@ public def programs : Suite Unit := do
     refusal c
   if ← able.get then
     for work in [exits, chatty, brokenHooks, slowRemoval, busy, splitHook, detached,
-        identified, namespaced, replaced, replacementEnded, emptied, replacedByHook,
-        replacedRun, replacedScope, sharedWindow "split", sharedWindow "swap",
+        identified, namespaced, children, replaced, replacementEnded, emptied, unmarked,
+        replacedByHook, replacedRun, replacedScope, sharedWindow "split", sharedWindow "swap",
         sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket, lostReply,
         failedStart, cutShort, reported, cutRecord, lostStart "printf '%s\\n' \"$out\"",
         lostStart ":", arguments, cleanup, bounded] ++ lostServers do

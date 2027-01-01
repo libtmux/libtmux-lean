@@ -59,6 +59,22 @@ def capability : Capability → Version × Claim
   | .paneBorder => (.stable 7, ⟨Capability.paneBorder.id, "Per-pane borders",
       "Override a border style on one pane.",
       ["Tmux.Connection.setOption"], [("set-option", ["-p"])]⟩)
+  | .programArgv => (.stable 7, ⟨Capability.programArgv.id, "Literal program arguments",
+      "Start a program in a pane from an argument vector that no shell reads.",
+      ["Tmux.Connection.startProgram", "Tmux.Connection.withProgram",
+       "Tmux.Connection.withProgramReport", "Tmux.Connection.runProgram",
+       "Tmux.Connection.runProgramReport"],
+      [("respawn-pane", ["-k"])]⟩)
+  | .programOwned => (.stable 7, ⟨Capability.programOwned.id, "Owned program",
+      "Run a program in a pane the call creates, report its exit and remove the pane.",
+      ["Tmux.Connection.startProgram", "Tmux.Connection.withProgram",
+       "Tmux.Connection.withProgramReport", "Tmux.Connection.runProgram",
+       "Tmux.Connection.runProgramReport", "Tmux.OwnedProgram.poll", "Tmux.OwnedProgram.wait",
+       "Tmux.OwnedProgram.collect", "Tmux.OwnedProgram.terminate", "Tmux.OwnedProgram.close"],
+      [("new-window", ["-d"]), ("set-option", ["-p"]), ("respawn-pane", ["-k"]),
+       ("display-message", ["-p"]), ("list-panes", ["-f"]),
+       ("show-hooks", ["-g"]), ("capture-pane", ["-S"]), ("if-shell", ["-F"]),
+       ("kill-pane", [])]⟩)
 
 /-- Exact affected releases and the action refused there. -/
 def workaround : Defect → List Version × Claim

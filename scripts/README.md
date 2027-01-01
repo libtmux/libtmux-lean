@@ -187,7 +187,8 @@ $ lean --run scripts/Live.lean
 Each run clears inherited socket selectors, checks ownership and mode
 `0700` and gives the child a fresh temporary directory. The library uses
 private `-S` sockets. A file left behind, a surviving descendant or a
-nonzero exit fails the run. The default timeout is 90 seconds.
+nonzero exit fails the run. The default timeout is 240 seconds for the
+whole suite and 90 seconds for a command of your own.
 
 Check those failure paths with deliberately broken fixtures.
 
@@ -198,7 +199,8 @@ $ lean --run scripts/Live.lean self-test
 Select a particular run with `--expect VERSION`, `--seconds N` and
 `-- COMMAND ...` in that order. All three are optional. Use this form
 for a single live suite, replacing `wire` with `process`, `operations`,
-`lifecycle`, `settings`, `layouts`, `control` or `control-pipe` as needed.
+`lifecycle`, `settings`, `layouts`, `control`, `control-pipe` or `programs`
+as needed.
 
 ```console
 $ lean --run scripts/Live.lean --seconds 60 -- .lake/build/bin/tmuxTests wire
@@ -336,6 +338,10 @@ It creates a temporary Lake project, checks the public URL, resolved
 revision and dependency count, compiles downstream theorems and runs
 every installed example through the supervisor. The linked-pane example
 is the built executable. The other examples run from the Git dependency.
+The program example needs the release that `program-owned` names in the
+installed [manifest](../capabilities.json). On an older tmux the run must
+print nothing and stop at `program-owned unavailable on tmux` with that
+release, and the supervisor must find nothing left behind.
 
 For the [offline example](../docs/offline.md), append `--pure`. This mode
 builds and runs a downstream executable without launching the supervisor

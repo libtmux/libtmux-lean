@@ -108,7 +108,7 @@ private def startClient (c : Connection) (session : SessionRef) (opts : Options)
   if opts.maxRequests == 0 || opts.maxEvents == 0 || opts.eventBytes == 0 then
     throw (.invalid "control queue bounds must be positive")
   let mode := if opts.newLayouts then "ignore-size,new-layouts" else "ignore-size"
-  withClient c b "attach-session" fun exe flags => do
+  withClient c b "attach-session" fun _ exe flags => do
     let args := flags ++ #["-C", "attach-session", "-t", session.id.render, "-f", mode]
     Channel.start exe args opts session.id
 

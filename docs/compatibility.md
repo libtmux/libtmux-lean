@@ -45,6 +45,7 @@ hook programs and owner-defined aliases under the caller's control.
 | Operation | Behavior |
 | --- | --- |
 | Wait for pane text | Poll joined rows with `capture-pane -J`, check the pane is alive and reject ambiguous hook output. |
+| Run a program and read its exit | Require 3.7. Set `remain-on-exit` on a new pane, start the argument vector with `respawn-pane -k` and poll `pane_dead_status` and `pane_dead_signal`. An older daemon is refused before any command. See [program runs](commands.md#run-a-program-and-read-its-exit-status). |
 | Attach a control client | Require 3.3a, including on reconnect. Per-pane output suppression requires 3.7. See [ordered output and shutdown](control.md). |
 | Delete or rename a named buffer | Require 3.4. A missing name can otherwise affect an unrelated top buffer. |
 | Paste text | Require 3.4 for cleanup after a failed paste. Pasting an existing named buffer with deletion works on 3.3a. |
@@ -101,11 +102,11 @@ Passing both CI jobs alone cannot establish behavior between them.
 | Exact tmux releases | Cases at the boundary |
 | --- | --- |
 | 3.3 | Refuse startup and a 3.3 daemon under a 3.8a client. |
-| 3.3a | Check the minimum, control mode, named-buffer refusal, job output and a newer client on a supported daemon. |
+| 3.3a | Check the minimum, control mode, named-buffer refusal, job output, program-run refusal and a newer client on a supported daemon. |
 | 3.4 | Check named buffers, control mode, printer transformations, job output and percentage splits. |
 | 3.5, 3.5a | Check printer transformations and mirrored layouts. |
-| 3.6, 3.6a, 3.6b | Check byte preservation and screen polling. |
-| 3.7 | Check per-pane control suppression, floating panes, naming defects and argument quoting. |
+| 3.6, 3.6a, 3.6b | Check byte preservation, screen polling and program-run refusal. |
+| 3.7 | Check per-pane control suppression, floating panes, naming defects, argument quoting and program exits. |
 | 3.7a, 3.7b, 3.7c | Check restored naming and legacy floating layouts. |
 | 3.8, 3.8a | Check both control encodings, version 2 layouts, modal panes and restoration. |
 

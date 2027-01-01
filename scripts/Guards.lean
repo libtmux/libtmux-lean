@@ -27,6 +27,8 @@ private def cases : List (String × Except Error Unit) := [
   ("list-keys-format", literal (.stable 6) #["lsk", "-F#{key_string}"]),
   ("pane-border-style-per-pane",
     literal (.stable 6) #["set", "-pt%0", "pane-border-style", "fg=red"]),
+  ("program-argv", Version.require (.stable 6) .programArgv),
+  ("program-owned", Version.require (.stable 6) .programOwned),
   ("run-shell-output-in-copy-mode", avoid .minimum .jobOutput),
   ("break-pane-misnames-windows", literal (.stable 7) #["breakp", "-ds%0"]),
   ("split-window-percent-size", literal (.stable 4) #["splitw", "-dhp40"]),

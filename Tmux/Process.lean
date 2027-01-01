@@ -102,6 +102,10 @@ def AsyncLock.new : BaseIO AsyncLock := do
 structure Budget extends RequestOptions where
   /-- End in milliseconds on the runtime's monotonic clock. -/
   untilMs : Nat
+  /-- Milliseconds the request gets from the moment the connection is its own.
+  {lit}`untilMs` then only ends the wait for that. {name}`Option.none` uses one clock for
+  both. -/
+  held : Option Nat := none
 
 /-- Start the clock once, before validation. -/
 def budget (opts : RequestOptions) : BaseIO Budget := do
@@ -203,9 +207,11 @@ private def harvest (child : IO.Process.Child Pipes) (out err : Task (Except IO.
   throw (.protocol "client has no exit status")
 
 /-- Run an argv client. Leave the process leader unreaped until the pipes close so
-its process group remains owned even when a grandchild holds a pipe. -/
+its process group remains owned even when a grandchild holds a pipe. {lit}`partly` gets what the
+client printed before a deadline or a cancellation ended it. -/
 def run (exe : String) (args : Array String) (verb : String) (b : Budget)
-    (effect := false) (stage := Stage.dispatch) : TmuxIO Output := do
+    (effect := false) (stage := Stage.dispatch)
+    (partly : Option (IO.Ref ByteArray) := none) : TmuxIO Output := do
   if exe.isEmpty || exe.contains '\x00' || args.any (·.contains '\x00') then
     throw (.invalid "empty executable or NUL in process arguments")
   b.check verb stage
@@ -244,6 +250,7 @@ def run (exe : String) (args : Array String) (verb : String) (b : Budget)
         let issues := if killed.isOk then #[] else #["failed to signal client group"]
         throw (.cleanup (some cause) (issues.push (toString cleanup)))
       | .ok o =>
+        if let some seen := partly then seen.set o.stdout
         let info := { f with exitCode := some o.status, stderr := o.stderr }
         match cause with
         | .deadline _ => throw (.deadline info)

@@ -11,7 +11,7 @@ open Tmux.Internal
 private def capabilities : List Capability := [
   .control, .controlPaneOff,
   .deleteNamed, .renameBuffer, .rejectMissingChecksum, .mirroredLayout, .jsonLayout,
-  .trimCapture, .lineFlags, .keyFormat, .paneBorder]
+  .trimCapture, .lineFlags, .keyFormat, .paneBorder, .programArgv, .programOwned]
 
 /-- List exceptions separately so a single broken release does not change a version floor. -/
 private def defects : List Defect := [.jobOutput, .breakName, .splitPercent, .separators]

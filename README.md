@@ -217,6 +217,7 @@ a runnable workspace example.
 | Refs and lifecycle | `onePaneRef`, `oneWindowRef`, `oneSessionRef`, `oneLinkRef`, `Selection.oneIO`, `CreatedSession`, `CreatedWindow`, `ensureSession`, `ensureWindow`, `Percent.ofNat` |
 | Shared transport | `TmuxClient` runs `Command` values over `Connection` (`Id`) and `Control` (`Control.Receipt`) |
 | Command coverage | Sessions, windows, panes, layouts, buffers, keys, hooks, options, env, popups (`client`, `closeExisting`), `pipe-pane`, `waitFor`, `rawGroup`, `rawUnchecked` |
+| Program runs | `runProgram`, `startProgram` and `withProgram` start an argument vector in its own pane and return its exit status or signal and a bounded copy of its output (tmux 3.7 or newer) |
 | Typed edges | `OptionKey : Type → Type`, `UnsupportedFeature` on `Error.unsupported`, `Control.Notification`, `Std.Time.Millisecond.Offset` timeouts |
 | Typed queries | Unified `Pred α` over `sessions`, `windows`, `panes` and `clients` with v1 JSON codecs, `O(1)` ID indexes and deduplicated narrow `queryRows` |
 | Amortized cost | Single-launch compound snapshots, local pin revalidation, `ByteArray` protocol decoders and in-process `Control.snapshot` |

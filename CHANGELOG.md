@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Added
+
+- Run a program in its own pane and read its exit status or signal with
+  `Connection.runProgram`, `Connection.startProgram` and
+  `Connection.withProgram`. `Connection.runProgramReport` and
+  `Connection.withProgramReport` keep the result when the pane could not be
+  removed. Arguments reach the program as written, output
+  is bounded and the created pane is removed afterwards. The end of the
+  output can be missing when the program exits right after writing, while
+  its exit is exact. Requires stable tmux 3.7 or newer, the release
+  `program-argv` and `program-owned` name in
+  [capabilities.json](capabilities.json). An older daemon gets
+  `Error.unsupported` naming `program-owned` and no pane.
+  `OwnedProgram.terminate` lets the daemon signal the process the handle
+  started, also across PID namespaces, and raises `Error.protocol` when the
+  daemon cannot identify it. A pane that somebody
+  respawned raises `Error.stale` instead of the replacement's exit and
+  output, and `OwnedProgram.close` leaves it alone. The guide names one
+  respawn that tmux 3.8 does not show. A start that finds another client's
+  program in its new pane leaves it there and raises `Error.cleanup`. A
+  daemon that ended or lost its socket raises `Error.absent` from every
+  start and every call on the handle. Only a `withProgram` body that failed
+  for another reason gives `Error.cleanup`, with its error inside. See
+  [the program guide](docs/commands.md#run-a-program-and-read-its-exit-status)
+  and [Examples/Program.lean](Examples/Program.lean). (#78)
+
+### Changed
+
+- Add the constructors `programArgv` and `programOwned` to `Capability`. A
+  `match` that lists every constructor stops compiling until it names them.
+  (#78)
+
 ## 0.2.0 - 2026-12-20
 
 ### Fixed

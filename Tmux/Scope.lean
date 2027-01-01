@@ -91,6 +91,9 @@ structure Connection where
   private token : IO.Ref Unit
   /-- Latch invalidation on disconnect, known replacement or scope exit. -/
   private closed : IO.Ref Bool
+  /-- Whether {lit}`closed` was latched because the qualified daemon could not be reached,
+  rather than by the end of the scope. -/
+  private lost : IO.Ref Bool
   /-- Keep identity checks and the subsequent client launch together on this connection. -/
   private lock : Internal.AsyncLock
   /-- Serialize plans across their dependent requests while leaving ordinary reads independent. -/
@@ -291,7 +294,7 @@ private def connect (exe : String) (endpoint : Endpoint) (tempDir : System.FileP
   if let some pid := owner then
     unless daemon.pid == pid.toNat do throw (.identity "unexpected foreground daemon")
   return ⟨endpoint, daemon, client, exe, pin?, pinLinks, ← IO.mkRef (), ← IO.mkRef false,
-    ← AsyncLock.new, ← AsyncLock.new, ← IO.mkRef 1⟩
+    ← IO.mkRef false, ← AsyncLock.new, ← AsyncLock.new, ← IO.mkRef 1⟩
 
 /-- Issue a target only for a checked observation or creation result. -/
 private def issued (c : Connection) {k : Kind} (id : Id k) : Ref k := ⟨id, c.token⟩
@@ -321,6 +324,11 @@ private def pinValid (c : Connection) : BaseIO Bool := do
   let some pin := c.pin | return false
   return (← (samePinnedSocket c.endpoint.path pin c.pinLinks).toBaseIO).toOption == some true
 
+/-- Refuse every later request because the qualified daemon cannot be reached. -/
+private def lose (c : Connection) : BaseIO Unit := do
+  c.lost.set true
+  c.closed.set true
+
 /-- Run the external {lit}`probe` subprocess to diagnose endpoint replacement or server drift. -/
 private def probeEndpoint (c : Connection) (b : Budget) : TmuxIO Unit := do
   c.count.modify (· + 1)
@@ -328,11 +336,10 @@ private def probeEndpoint (c : Connection) (b : Budget) : TmuxIO Unit := do
     if c.pin.isNone then requireSocket c.endpoint.path
     probe c.executable c.endpoint.path b
   catch e => do
-    if e matches .identity _ | .unsupportedVersion _ | .absent | .invalid _ then
-      c.closed.set true
+    if e matches .identity _ | .unsupportedVersion _ | .absent | .invalid _ then lose c
     throw e
   if current != c.daemon then
-    c.closed.set true
+    lose c
     throw (.stale "server generation")
 
 /-- Revalidate the public address via local pin metadata, falling back to {lit}`probe` on mismatch.
@@ -342,14 +349,18 @@ def qualify (c : Connection) (b : Budget) : TmuxIO Unit := do
   if ← pinValid c then return
   probeEndpoint c b
 
-/-- Serialize a client operation against one checked generation. -/
+/-- Serialize a client operation against one checked generation. The body gets the budget
+that is left once the connection is its own. -/
 def withClient (c : Connection) (b : Budget) (verb : String)
-    (body : String → Array String → TmuxIO α) : TmuxIO α :=
+    (body : Budget → String → Array String → TmuxIO α) : TmuxIO α :=
   b.locked c.lock verb do
+    let b ← match b.held with
+      | some ms => pure { b with untilMs := (← IO.monoMsNow) + ms, held := none }
+      | none => pure b
     qualify c b
     b.check verb
     c.count.modify (· + 1)
-    body c.executable (baseArgs (c.pin.getD c.endpoint.path))
+    body b c.executable (baseArgs (c.pin.getD c.endpoint.path))
 
 /-- Preserve dependency order across overlapping plans submitted on this connection. -/
 def serialized (c : Connection) (b : Budget) (body : TmuxIO α) : TmuxIO α :=
@@ -407,18 +418,23 @@ private def missingTarget (text source : String) (destination : Option String) :
         text.startsWith "no sessions" then some source
     else none
 
-/-- Dispatch already-validated and grouped argv words on this connection. -/
+/-- Dispatch already-validated and grouped argv words on this connection. A hook that fails
+makes the client fail after tmux did the work. {lit}`answered` recognizes output that shows
+the work was done, and the exit status is then ignored. {lit}`partly` gets what an interrupted
+client had printed. -/
 private def dispatchChecked (c : Connection) (b : Budget) (argv : Array String)
-    (effect : Bool) (target : Option String := none) (destination : Option String := none) :
-    TmuxIO ByteArray := do
+    (effect : Bool) (target : Option String := none) (destination : Option String := none)
+    (answered : ByteArray → Bool := fun _ => false)
+    (partly : Option (IO.Ref ByteArray) := none) : TmuxIO ByteArray := do
   let verb := argv[0]?.getD "tmux"
-  withClient c b verb fun exe flags => do
-    let reply ← try run exe (flags ++ argv) verb b effect catch e => throw (annotate c target e)
-    if reply.status != 0 then
+  withClient c b verb fun b exe flags => do
+    let reply ← try run exe (flags ++ argv) verb b effect (partly := partly)
+      catch e => throw (annotate c target e)
+    if reply.status != 0 && !answered reply.stdout then
       let text := (String.fromUTF8? reply.stderr).getD ""
       if reply.stdout.isEmpty &&
           (text.startsWith "no server running on " || text.startsWith "error connecting to ") then
-        c.closed.set true
+        lose c
         throw .absent
       if let some id := target.bind (missingTarget text · destination) then throw (.stale id)
       let f := evidence c target {
@@ -432,11 +448,12 @@ private def dispatchChecked (c : Connection) (b : Budget) (argv : Array String)
 
 /-- Run prevalidated native items with a shared status. -/
 def execute (c : Connection) (b : Budget) (items : Array (Array String))
-    (effect : Bool) (target : Option String := none) (destination : Option String := none) :
-    TmuxIO ByteArray := do
+    (effect : Bool) (target : Option String := none) (destination : Option String := none)
+    (answered : ByteArray → Bool := fun _ => false)
+    (partly : Option (IO.Ref ByteArray) := none) : TmuxIO ByteArray := do
   let checked ← TmuxIO.ofExcept (items.mapM (fun item => Native.prepare c.daemon.version item))
   let argv ← TmuxIO.ofExcept (groupArgs checked)
-  dispatchChecked c b argv effect target destination
+  dispatchChecked c b argv effect target destination answered partly
 
 /-- Run unreviewed native items after {name}`Native.prepareUnchecked` and {name}`groupArgs`
 encoding, preserving liveness, pinning, generation checks, bounded output and error semantics. -/

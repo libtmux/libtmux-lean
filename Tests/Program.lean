@@ -1431,6 +1431,37 @@ private def growing (c : Connection) : Scenario Unit := do
     | _ => false
   verify right s!"rows printed just before a reading, got {told output}, {repr got.toOption}"
 
+/-- An exit that has been read is the program's, whatever a later reading gives. Here the pane
+keeps its terminal open for a {lit}`pipe-pane` command, and every reading after the exit fails. -/
+private def keptExit (c : Connection) : Scenario Unit := do
+  let _ ← c.raw #["set-hook", "-g", "after-new-window", "pipe-pane 'exec sleep 3'"]
+  let next := "[ -e \"$0.seen\" ] && exit 9; out=$(real \"$@\")
+    case $out in *2:77,*) : >\"$0.seen\";; esac; printf '%s\\n' \"$out\"; exit 0"
+  let result ← IO.FS.withTempDir fun dir => do
+    let client ← client dir c.executable "list-panes" next
+    (withConnection { endpoint := c.endpoint, executable := client } fun guest => do
+      let s ← guest.oneSessionRef (← guest.snapshot).sessions
+      let script := "i=0; while [ $i -lt 600 ]; do i=$((i+1)); \
+        printf 'row %01000d\\n' $i; done; exit 77"
+      let result ← guest.runProgram s #["/bin/sh", "-c", script] {} {} { timeout := 20000 }
+      return (result.exit, ← (dir / "client.seen").pathExists)).toBaseIO
+  let _ ← c.raw #["set-hook", "-gu", "after-new-window"]
+  verify (result.toOption == some (.exited 77, true))
+    s!"an exit read before a failure got {told result}"
+
+/-- A program can end just before the time limit of a run. Its exit has been read then, so a slow
+reading of the output must not cost it. -/
+private def justInTime (c : Connection) : Scenario Unit := do
+  let result ← IO.FS.withTempDir fun dir => do
+    let client ← client dir c.executable "capture-pane" "sleep 1.2"
+    (withConnection { endpoint := c.endpoint, executable := client } fun guest => do
+      let s ← guest.oneSessionRef (← guest.snapshot).sessions
+      guest.withProgram s #["/bin/sh", "-c", "exit 7"] fun p => do
+        let _ ← p.wait
+        OwnedProgram.outcome p (← Internal.budget { timeout := 1000 }) {}).toBaseIO
+  verify (result.toOption.map (·.exit) == some (.exited 7))
+    s!"a run that ended just in time got {told result}"
+
 /-- Sessions and panes as tmux lists them, to compare the server before and after. -/
 private def listing (c : Connection) : TmuxIO String := do
   let sessions ← c.raw #["list-sessions", "-F", "#{session_id} #{session_windows}"]
@@ -1484,7 +1515,8 @@ public def programs : Suite Unit := do
         sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket,
         lostReply, cancelledStart, copiedStart, takenStart, survives, cancelledRemoval, failedStart,
         cutShort, cutOnce, reported, cutRecord, lostStart "printf '%s\\n' \"$out\"", lostStart ":",
-        emptyReply, arguments, environment, cleanup, bounded, growing] ++ lostServers do
+        emptyReply, arguments, environment, cleanup, bounded, growing, keptExit,
+        justInTime] ++ lostServers do
       scenario work
 
 end Tests

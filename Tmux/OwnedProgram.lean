@@ -541,24 +541,25 @@ than half a second or half the time that is left.
 
 tmux also leaves it open while a user's {lit}`pipe-pane` command has output to read, and removing
 the pane throws that output away. A {lit}`patient` caller, which may remove the pane next, gives
-the command all but the last second of the budget, or half of a budget under two seconds. -/
+the command the whole budget.
+
+An exit that was read is the program's, so it is returned whatever becomes of the later readings.
+Only a cancellation and a lost daemon are raised all the same. -/
 def observe (p : OwnedProgram) (b : Budget) (patient := false) : TmuxIO (Option Exit) := sticky p do
   let c ← live p
   let mut reading ← read c b p.pane
   let some exit ← TmuxIO.ofExcept reading.exit | return none
   let now ← IO.monoMsNow
-  let half := (b.untilMs - now) / 2
+  let rest := { b with untilMs := now + min 500 ((b.untilMs - now) / 2) }
   let mut delay := 20
   while !reading.dead do
-    let untilMs := if patient && reading.piped then b.untilMs - min 1000 half
-      else now + min 500 half
-    if (← IO.monoMsNow) ≥ untilMs then break
-    pause untilMs delay b.cancel
+    let b := if patient && reading.piped then b else rest
+    if (← IO.monoMsNow) ≥ b.untilMs then break
+    pause b.untilMs delay b.cancel
     if reading.piped then delay := min (delay * 2) 100
-    match ← (read c { b with untilMs } p.pane).toBaseIO with
+    match ← (read c b p.pane).toBaseIO with
     | .ok next => reading := next
-    | .error (.deadline _) => break
-    | .error e => throw e
+    | .error e => if e matches .cancelled _ | .absent then throw e else break
   return some exit
 
 /-- Poll until the program has ended. The first reading is immediate. Later ones back
@@ -578,6 +579,12 @@ def gather (p : OwnedProgram) (b : Budget) (limits : Limits) : TmuxIO Output := 
   let (grid, reading) ← screen (← live p) b p.pane limits.lines
   let unread := !reading.dead && (← TmuxIO.ofExcept reading.exit).isSome
   return bound grid limits (unread || reading.history > limits.lines)
+
+/-- Wait for the program and read its output. The budget ends the wait. A program can end just
+before that, so reading the output has two seconds of its own. -/
+def outcome (p : OwnedProgram) (b : Budget) (limits : Limits) : TmuxIO Result := do
+  let exit ← await p b
+  return ⟨exit, ← gather p { b with untilMs := max b.untilMs ((← IO.monoMsNow) + 2000) } limits⟩
 
 /-- Remove the created pane while it is the handle's. tmux checks that and removes the pane in
 one step, so no respawn can come between, and prints which of the two it was. A pane that holds
@@ -809,8 +816,7 @@ respawned raises {name}`Error.stale`.
 
 A {lit}`pipe-pane` command that a user set on the pane can still have output to read when the
 program ends. Removing the pane would throw that output away, so this waits for the command until
-a second before the request's deadline, or half the time that is left if that is less. It then
-returns the exit. -/
+the request's deadline. It then returns the exit. -/
 def wait (p : OwnedProgram) (request : RequestOptions := {}) : TmuxIO Exit := do
   await p (← budget request)
 
@@ -970,19 +976,17 @@ def runProgramReport (c : Connection) (session : SessionRef) (argv : Array Strin
     TmuxIO (Report Result) := do
   let b ← budget request
   let p ← launch c b session argv opts
-  finish p (← (do
-    let exit ← await p b
-    return (⟨exit, ← gather p b limits⟩ : Result)).toBaseIO)
+  finish p (← (outcome p b limits).toBaseIO)
 
 /-- Start a program, wait for it to end, read its output and remove its pane in one
-call. The request's timeout covers the run up to the output. If it passes first, the pane is
-removed, which hangs up the program, and the call raises {name}`Error.deadline`. Removal has the
-time {name}`Connection.withProgram` gives it. If it fails, the call raises {name}`Error.cleanup`,
-whose text names the program's exit. {name}`Connection.runProgramReport` returns the whole result.
-The output has the limit {name}`OwnedProgram.collect` describes for a program that
-exits right after writing. A daemon that goes out of reach during the run raises
-{name}`Error.absent`. A pane that is respawned during it stays and raises
-{name}`Error.stale`.
+call. The request's timeout covers the run until the program has ended. If it passes first, the
+pane is removed, which hangs up the program, and the call raises {name}`Error.deadline`. Reading
+the output then has at least two seconds, and removal has the time {name}`Connection.withProgram`
+gives it. If it fails, the call raises {name}`Error.cleanup`, whose text names the program's exit.
+{name}`Connection.runProgramReport` returns the whole result. The output has the limit
+{name}`OwnedProgram.collect` describes for a program that exits right after writing. A daemon that
+goes out of reach during the run raises {name}`Error.absent`. A pane that is respawned during it
+stays and raises {name}`Error.stale`.
 
 versionadded: 0.3.0 -/
 def runProgram (c : Connection) (session : SessionRef) (argv : Array String)

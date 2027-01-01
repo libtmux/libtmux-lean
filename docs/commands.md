@@ -257,9 +257,8 @@ close it on every path. The handle's `pane` is an ordinary reference, so
 - **`wait` lets a log finish.** When `pipe-pane` sends the pane's output to a
   command, that command can still have output to read after the program has
   ended, and removing the pane throws it away. `wait` and `runProgram` wait
-  for the command until a second before the request's deadline and then
-  return the exit, so a long log needs a longer timeout. `poll` and `close`
-  do not wait for it.
+  for the command until the request's deadline and then return the exit, so
+  a long log needs a longer timeout. `poll` and `close` do not wait for it.
 - **A signal is reported by number, by name or both.** tmux prints a number
   on Linux and a name on macOS.
   [`OwnedProgram.Signal`](../Tmux/OwnedProgram.lean) has both for signals
@@ -268,9 +267,9 @@ close it on every path. The handle's `pane` is an ordinary reference, so
 - **A wait that runs out raises `Error.deadline`.** `wait` raises it when
   the request's timeout passes, and the program keeps running. Wait again,
   call [`OwnedProgram.terminate`](../Tmux/OwnedProgram.lean) or close the
-  handle. The timeout of `runProgram` covers the run and the reading of its
-  output and defaults to five seconds, so pass `{ timeout := 60000 }` for a
-  one-minute build.
+  handle. The timeout of `runProgram` covers the run and defaults to five
+  seconds, so pass `{ timeout := 60000 }` for a one-minute build. Reading
+  the output afterwards has at least two seconds.
 - **`terminate` signals the program the handle started and nothing else.**
   Children the program leaves behind get no signal. A shell that the tmux
   daemon starts sends it, so it reaches a program in a container when only

@@ -412,6 +412,11 @@ private def children (c : Connection) : Scenario Unit := do
     if blocked then
       verify (state.stdout == "0|5\n".toUTF8)
         s!"tmux keeps the terminal open, got {String.fromUTF8? state.stdout}"
+      -- The end of the output can still be on its way, so the exit waits for it a little.
+      let asked ← IO.monoMsNow
+      verify ((← p.poll) == some (.exited 5)) "a known exit, polled again"
+      let took := (← IO.monoMsNow) - asked
+      verify (took ≥ 450) s!"a known exit gave tmux {took} ms to read the last output"
     p.close
 
 /-- A user's {lit}`pane-died` hook can respawn the pane at the moment the program ends, before

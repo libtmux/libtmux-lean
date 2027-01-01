@@ -230,6 +230,8 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   or more words directly and hands a single word to a shell, so a one-word
   program runs through a fixed `/bin/sh` script that replaces itself with
   the program. A one-word name that starts with `-` raises `Error.invalid`.
+  Where `/bin/sh` is `bash`, it prints a warning of its own first when
+  `LC_ALL` names a locale that is not installed.
   A program that cannot be executed still ends with a status: tmux reports
   1 for two words or more, and `/bin/sh` exits with 127 for one word it
   does not find.
@@ -288,8 +290,9 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   out and blank rows at the end are dropped.
   [`OwnedProgram.Limits`](../Tmux/OwnedProgram.lean) allows 2000 rows of
   history and one mebibyte by default and keeps the end.
-  `Output.truncated` says whether a limit left something out. tmux itself
-  discards rows beyond the session's `history-limit`.
+  `Output.truncated` says whether one of these limits left something out.
+  It says nothing about the oldest rows, which tmux itself discards beyond
+  the session's `history-limit`.
 - **The end of the output can be missing.** This happens when the program
   exits right after writing. tmux [closes the pane's terminal][closes]
   when it collects the program. From 3.7 it [looks for unread

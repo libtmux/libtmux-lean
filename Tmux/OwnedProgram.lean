@@ -125,7 +125,9 @@ structure Output where
   /-- Rows as tmux prints them, each ending with a line feed. A row wider than the pane
   is joined again. -/
   bytes : ByteArray
-  /-- Whether {name}`Limits` left out earlier rows or bytes that tmux still held. -/
+  /-- Whether {name}`Limits` left out earlier rows or bytes. {name}`Bool.false` does not say
+  that the first rows are here: tmux discards the oldest ones beyond the session's
+  {lit}`history-limit`, and nothing shows how many. -/
   truncated : Bool
 
 /-- Decode the rows as UTF-8. Invalid text raises {name}`Error.decode`. -/
@@ -657,7 +659,8 @@ unless it ignores that signal. Such a program outlives this call, as it outlives
 A second call does nothing, and other operations on a closed handle raise
 {name}`Error.stale`. When the daemon is out of reach this raises {name}`Error.absent`, and
 once the connection has ended it raises {name}`Error.closed`. Neither says that the pane is
-gone: a borrowed server, or a daemon that lost its socket, may still hold it. -/
+gone: a borrowed server, or a daemon that lost its socket, may still hold it. After an error
+the handle stays open, so the call can be repeated. -/
 def close (p : OwnedProgram) (request : RequestOptions := {}) : TmuxIO Unit := do
   remove p (← budget request)
 

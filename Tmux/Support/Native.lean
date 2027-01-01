@@ -72,7 +72,7 @@ private def specs : List Spec := [
   ⟨"list-clients", "lsc", "", "Ft"⟩,
   ⟨"list-sessions", "ls", "", "Ff"⟩,
   ⟨"display-message", "display", "ap", "tF"⟩,
-  ⟨"run-shell", "run", "C", "t"⟩,
+  ⟨"run-shell", "run", "", "t"⟩,
   ⟨"set-buffer", "setb", "a", "bn"⟩,
   ⟨"paste-buffer", "pasteb", "dpr", "bst"⟩,
   ⟨"load-buffer", "loadb", "w", "bt"⟩,
@@ -276,8 +276,6 @@ public def prepare (v : Version) (words : Array String) (literal := false) :
   let p ← parse spec args
   if literal && spec.verb == "set-option" && p.has 'F' then
     throw (.invalid "unreviewed flag -F for set-option")
-  if literal && spec.verb == "run-shell" && p.has 'C' then
-    throw (.invalid "unreviewed flag -C for run-shell")
   requireFlags v spec.verb p literal
   return #[spec.verb] ++ args
 

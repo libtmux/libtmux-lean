@@ -609,6 +609,22 @@ private def brokenHooks (c : Connection) : Scenario Unit := do
     let ids ← paneIds c
     verify (ids == ["%0"]) s!"a run with {hook} set to {command} left {ids}"
 
+/-- A program can remove its own pane, also while the start still asks for its process. That is a
+pane that is gone and no fault of tmux's. -/
+private def selfRemoved (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let script := "exec \"$1\" -S \"$2\" kill-pane -t \"$TMUX_PANE\""
+  for slow in [false, true] do
+    if slow then
+      let _ ← c.raw #["set-hook", "-g", "after-display-message", "run-shell 'sleep 0.5'"]
+    let result ← (c.runProgram s #["/bin/sh", "-c", script, "sh", c.executable,
+      c.endpoint.path.toString]).toBaseIO
+    let _ ← c.raw #["set-hook", "-gu", "after-display-message"]
+    verify (result matches .error (.stale _))
+      s!"a program that removes its pane, with a slow hook {slow}, got {told result}"
+  let ids ← paneIds c
+  verify (ids == ["%0"]) s!"a program that removes its pane left {ids}"
+
 /-- A hook on {lit}`kill-pane` can hold up the reply longer than a removal has. The pane is gone
 by then, and the run must keep the exit it read. -/
 private def slowRemoval (c : Connection) : Scenario Unit := do
@@ -718,6 +734,13 @@ private def arguments (c : Connection) : Scenario Unit := do
     let refused ← (c.startProgram s bad).toBaseIO
     verify (refused matches .error (.invalid _)) s!"refused argv {bad}"
   verify ((← c.snapshot).panes.size == before) "a refused argv created a pane"
+  -- tmux takes 16 KiB in one request, and the start needs some of it.
+  let long := fun n => #["/bin/sh", "-c", "exit $((${#1} / 100))", "sh", "".pushn 'x' n]
+  let (kept, _) ← ran c s (long 14900)
+  verify (kept == .exited 149) s!"an argument of 14,900 bytes, got {repr kept}"
+  let refused ← (c.startProgram s (long 17000)).toBaseIO
+  verify (refused matches .error (.command _)) s!"an argument of 17,000 bytes got {told refused}"
+  verify ((← c.snapshot).panes.size == before) "a start that tmux refused left its pane"
 
 /-- A shell drops variables whose names are not its identifiers and sets others itself, so no
 program may reach its environment through one. Every form of a start passes them like tmux. -/
@@ -922,13 +945,17 @@ exec {real} \"$@\"
   IO.setAccessRights file { user := { read := true, write := true, execution := true } }
   return file.toString
 
+/-- A client that runs {lit}`script` in place of the request that removes a pane. -/
+private def removalClient (dir : System.FilePath) (tmux script : String) : IO String :=
+  client dir tmux "if-shell" s!"case \"$*\" in *kill-pane*) {script};; esac"
+
 /-- A client that runs {lit}`new-window` and then {lit}`next` with tmux's reply in
 {lit}`$out`. -/
 private def newWindowClient (dir : System.FilePath) (tmux next : String) : IO String :=
   client dir tmux "new-window" s!"out=$(real \"$@\" 2>/dev/null); {next}"
 
 /-- The panes that still run a placeholder, and whether each is dead. -/
-private def marked (c : Connection) : TmuxIO (List String) := do
+private def waiting (c : Connection) : TmuxIO (List String) := do
   let out ← c.raw #["list-panes", "-a", "-f", OwnedProgram.placeholders,
     "-F", "#{pane_id} #{pane_dead}"]
   return ((String.fromUTF8! out.stdout).splitOn "\n").filter (!·.isEmpty)
@@ -944,14 +971,14 @@ private def lostReply (c : Connection) : Scenario Unit := do
       discard <| guest.startProgram s #["sleep", "600"] {} { timeout := 1000 }).toBaseIO
   let found ← start "new-window" ":"
   verify (found matches .error (.command _)) s!"a start without its reply got {told found}"
-  let left ← marked c
+  let left ← waiting c
   verify (left.isEmpty && (← c.snapshot).windows.size == 1)
     s!"a start without its reply left {left}"
   -- After the first such request every request of this client loses its reply.
   let result ← start "new-window ] || [ -e \"$0.cut\"" ": >\"$0.cut\""
   verify (result matches .error (.cleanup (some (.command _)) _))
     s!"a start that cannot ask got {told result}"
-  let left ← marked c
+  let left ← waiting c
   verify (left.length == 1 && left.all (·.endsWith " 0"))
     s!"expected one running placeholder to find, got {left}"
   verify ((← c.snapshot).windows.size == 2) "the window without a handle exists"
@@ -960,7 +987,7 @@ private def lostReply (c : Connection) : Scenario Unit := do
     if (← c.snapshot).windows.size == 1 then break
     IO.sleep 100
   let after ← c.snapshot
-  verify (after.windows.size == 1 && (← marked c).isEmpty)
+  verify (after.windows.size == 1 && (← waiting c).isEmpty)
     s!"the placeholder still holds {after.windows.size - 1} window after six seconds"
 
 /-- A caller can cancel while a hook of the user's holds up the reply to {lit}`new-window`. The
@@ -977,7 +1004,7 @@ private def cancelledStart (c : Connection) : Scenario Unit := do
   let token ← CancelToken.new
   let task ← IO.asTask (prio := .dedicated) do
     for _ in [0:300] do
-      if let .ok (_ :: _) := ← (marked c).toBaseIO then
+      if let .ok (_ :: _) := ← (waiting c).toBaseIO then
         token.cancel
         return true
       IO.sleep 10
@@ -993,6 +1020,53 @@ private def cancelledStart (c : Connection) : Scenario Unit := do
   let _ ← c.raw #["wait-for", "-S", "held"]
   verify (after == before) s!"a cancelled start turned the panes {before} into {after}"
 
+/-- Before 3.8 tmux dies, with every session on it, when a {lit}`run-shell` job prints or fails for
+a client that has gone. Nothing the library asks the daemon's shell may do that when the caller
+gives up on the request. -/
+private def survives (c : Connection) : Scenario Unit := do
+  let _ ← c.raw #["new-session", "-d", "-s", "work", "sleep", "701"]
+  let sessions := do
+    return String.fromUTF8! (← c.raw #["list-sessions", "-F", "#{session_name}"]).stdout
+  let before ← sessions
+  IO.FS.withTempDir fun dir => do
+    let busy := dir / "busy"
+    let giveUp := fun (work : RequestOptions → TmuxIO Unit) => do
+      let token ← CancelToken.new
+      let task ← IO.asTask (prio := .dedicated) do
+        for _ in [0:800] do
+          if ← busy.pathExists then break
+          IO.sleep 5
+        token.cancel
+      let result ← (work { timeout := 9000, cancel := some token }).toBaseIO
+      let _ := task.get
+      let seen ← busy.pathExists
+      -- The shell ends half a second after it was seen.
+      IO.sleep 700
+      if seen then IO.FS.removeFile busy
+      return (seen && result matches .error (.cancelled _), told result)
+    let s ← c.oneSessionRef ((← c.snapshot).sessions.filter (·.name == "main"))
+    let p ← c.startProgram s #["sleep", "600"]
+    -- The daemon's shell reports a start as a client of its own, so a hook can hold it up.
+    let held := s!"#\{m:*{OwnedProgram.originOption}*,#\{hook_arguments}}"
+    let _ ← c.raw #["set-hook", "-g", "after-set-option",
+      s!"if-shell -F '{held}' \"run-shell 'echo >{busy}; sleep 0.5'\""]
+    let (ended, got) ← giveUp fun request => do
+      let _ ← c.startProgram s #["sleep", "600"] {} request
+    verify ended s!"a start given up while the daemon's shell runs got {got}"
+    let now ← sessions
+    verify (now == before) s!"a start given up left the sessions {now}"
+    let _ ← c.raw #["set-hook", "-gu", "after-set-option"]
+    let slow := p.started.map (· ++ s!"$(echo >{busy}; sleep 0.5)")
+    let (ended, got) ← giveUp fun request =>
+      { p with started := slow }.terminate (request := request)
+    verify ended s!"terminate given up while the daemon's shell runs got {got}"
+    let now ← sessions
+    verify (now == before) s!"terminate given up left the sessions {now}"
+    verify ((← p.wait) == .signaled ⟨some 15, some "TERM"⟩) "the signal was sent all the same"
+    p.close
+    let ids ← paneIds c
+    verify (ids.length == 2) s!"the calls given up left {ids}"
+
 /-- A removal goes on when the caller cancels only while it is under way, with the token of the
 request or by cancelling its own task. -/
 private def cancelledRemoval (c : Connection) : Scenario Unit := do
@@ -1004,7 +1078,7 @@ private def cancelledRemoval (c : Connection) : Scenario Unit := do
       [("a scope", scope, false), ("a run", run, false), ("a task", scope, true)] do
     let result ← IO.FS.withTempDir fun dir => do
       let removing := dir / "removing"
-      let client ← client dir c.executable "if-shell" s!": >'{removing}'; sleep 0.5"
+      let client ← removalClient dir c.executable s!": >'{removing}'; sleep 0.5"
       let token ← CancelToken.new
       let task ← IO.asTask (prio := .dedicated) (withConnection
         { endpoint := c.endpoint, executable := client } fun guest => do
@@ -1075,7 +1149,7 @@ private def failedStart (c : Connection) : Scenario Unit := do
     ("after the program started", "respawn-pane", "real \"$@\" >/dev/null; exit 1", sleeps),
     ("after the program ended", "respawn-pane", "real \"$@\" >/dev/null; sleep 0.5; exit 1",
       #["sh", "-c", "exit 3"]),
-    ("with half a record", "run-shell", partly, sleeps)] ++
+    ("with half a record", "display-message", partly, sleeps)] ++
     -- Only Linux has `prlimit`, and the limit does not bind root.
     if System.Platform.isOSX || root then []
     else [("without room for a process", "respawn-pane", noRoom, sleeps)]
@@ -1101,7 +1175,7 @@ private def cutShort (c : Connection) : Scenario Unit := do
     done
     real \"$@\"; exit"
   IO.FS.withTempDir fun dir => do
-    let client ← client dir c.executable "if-shell" script
+    let client ← removalClient dir c.executable script
     let (_, count) ← (withConnection { endpoint := c.endpoint, executable := client } fun guest =>
       (do
         let s ← guest.oneSessionRef (← guest.snapshot).sessions
@@ -1120,7 +1194,7 @@ private def cutOnce (c : Connection) : Scenario Unit := do
   let all := "#{.*}"
   let recorded := (OwnedProgram.recordedId.replace ".*" "[.][*]")
   let uses : List (String × String × (OwnedProgram → TmuxIO Bool)) := [
-    ("run-shell", recorded, fun p => return p.started.isSome),
+    ("respawn-pane", recorded, fun p => return p.started.isSome),
     ("list-panes", all, fun p => return (← p.poll).isNone),
     ("capture-pane", all, fun p => return (← p.collect).bytes == "ready\n".toUTF8),
     ("if-shell", all, fun p => do
@@ -1135,10 +1209,10 @@ private def cutOnce (c : Connection) : Scenario Unit := do
       done; }"
     let result ← (withConnection { endpoint := c.endpoint, executable := client } fun guest => do
       let s ← guest.oneSessionRef (← guest.snapshot).sessions
-      if verb == "run-shell" then IO.FS.writeFile flag ""
+      if verb == "respawn-pane" then IO.FS.writeFile flag ""
       guest.withProgram s #["/bin/sh", "-c", "echo ready; exec sleep 600"] fun p => do
         let _ ← c.waitForText (← c.paneRef (← c.snapshot) p.pane.id) "ready"
-        if verb != "run-shell" then IO.FS.writeFile flag ""
+        if verb != "respawn-pane" then IO.FS.writeFile flag ""
         return (← use p, ← flag.pathExists)).toBaseIO
     verify (result.toOption == some (true, false)) s!"{verb} cut off once got {told result}"
 
@@ -1147,7 +1221,7 @@ keeps it beside the handle, which can try the removal again. -/
 private def reported (c : Connection) : Scenario Unit := do
   IO.FS.withTempDir fun dir => do
     let flag := dir / "blocked"
-    let client ← client dir c.executable "if-shell" s!"test -e '{flag}' && exit 9"
+    let client ← removalClient dir c.executable s!"test -e '{flag}' && exit 9"
     let (_, count) ← (withConnection { endpoint := c.endpoint, executable := client } fun guest =>
       (do
         let s ← guest.oneSessionRef (← guest.snapshot).sessions
@@ -1180,7 +1254,7 @@ private def cutRecord (c : Connection) : Scenario Unit := do
   for (label, script, whole) in [
       ("a record without its command", replacing record "'#{pane_pid} '", true),
       ("an unprinted record", replacing "libtmux-*-program-start}" "gone", true),
-      ("an unprinted start time", replacing "\"run-shell 'p=\"*" "'run-shell true'", true),
+      ("an unprinted start time", replacing "'p='*" "true", true),
       ("no record", replacing record "''", false)] do
     IO.FS.withTempDir fun dir => do
       let client ← client dir c.executable "respawn-pane" script
@@ -1268,13 +1342,14 @@ public def programs : Suite Unit := do
     able.set (c.supports .programOwned)
     refusal c
   if ← able.get then
-    for work in [exits, chatty, brokenHooks, slowRemoval, busy, splitHook, detached,
-        identified, namespaced, children, endless, replaced, replacementEnded, lateRespawn, emptied,
+    for work in [exits, chatty, brokenHooks, selfRemoved, slowRemoval, busy, splitHook, detached,
+        identified, namespaced, children, endless, replaced,
+        replacementEnded, lateRespawn, emptied,
         unmarked, replacedByHook, replacedRun, replacedScope, sharedWindow "split",
         sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket,
-        lostReply, cancelledStart, cancelledRemoval, failedStart, cutShort, cutOnce, reported,
-        cutRecord, lostStart "printf '%s\\n' \"$out\"", lostStart ":", emptyReply, arguments,
-        environment, cleanup, bounded] ++ lostServers do
+        lostReply, cancelledStart, survives, cancelledRemoval, failedStart,
+        cutShort, cutOnce, reported, cutRecord, lostStart "printf '%s\\n' \"$out\"", lostStart ":",
+        emptyReply, arguments, environment, cleanup, bounded] ++ lostServers do
       scenario work
 
 end Tests

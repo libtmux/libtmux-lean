@@ -235,6 +235,10 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   A program that cannot be executed still ends with a status: tmux reports
   1 for two words or more, and `env` exits with 127 for one word it does
   not find.
+- **Arguments, variables and directory share one tmux request.** tmux
+  [refuses a request over 16 KiB][long], and the start uses up to 1,500
+  bytes of it. Beyond that it raises `Error.command` and leaves no pane. Put
+  longer text in a file.
 - **The program starts with the session's environment, except for `PATH`.**
   Variables set for the session with `set-environment` reach it, and
   `Options.env` adds variables for this program alone. tmux
@@ -262,9 +266,9 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   output and defaults to five seconds, so pass `{ timeout := 60000 }` for a
   one-minute build.
 - **`terminate` signals the program the handle started and nothing else.**
-  Children the program leaves behind get no signal. The tmux daemon sends
-  it from a `run-shell` job, so it reaches a program in a container when
-  only the daemon's socket is shared. The job first checks that the process
+  Children the program leaves behind get no signal. A shell that the tmux
+  daemon starts sends it, so it reaches a program in a container when only
+  the daemon's socket is shared. The shell first checks that the process
   tmux named at the start is a child of the daemon and has the start time
   recorded then. A program that closed its terminal gets the signal too.
   When the system does not show that, `terminate` raises `Error.protocol`
@@ -296,6 +300,14 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   `collect` and `runProgram` raise `Error.protocol` while an
   `after-capture-pane` or `after-display-message` hook is set, because its
   output cannot be told from the program's.
+- **Before tmux 3.8 a hook of yours can end the server when you cancel.** A
+  hook that runs `run-shell` waits for that job. When the job prints
+  something or fails after the client has gone, tmux 3.7
+  [writes to that client all the same][print] and dies, with every session
+  on it. The client goes when a call is cancelled or runs out of time. What
+  the library itself runs in the daemon does not do this. Let the job of
+  such a hook print nothing and end with status 0. tmux 3.8
+  [checks for the lost client][lost].
 - **The output is the pane's text, within limits.**
   [`OwnedProgram.collect`](../Tmux/OwnedProgram.lean) reads the pane's
   grid as plain text. Escape sequences have taken effect, colors are left
@@ -399,6 +411,9 @@ before dispatch.
 
 [closes]: https://github.com/tmux/tmux/blob/3.7/server-fn.c#L325-L334
 [every]: https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384
+[long]: https://github.com/tmux/tmux/blob/3.8/client.c#L371-L378
+[lost]: https://github.com/tmux/tmux/blob/3.8/file.c#L183-L192
 [notes]: https://github.com/tmux/tmux/blob/3.7/CHANGES?plain=1#L50
 [path]: https://github.com/tmux/tmux/blob/3.8/spawn.c#L413-L424
 [pid]: https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585
+[print]: https://github.com/tmux/tmux/blob/3.7/file.c#L183-L191

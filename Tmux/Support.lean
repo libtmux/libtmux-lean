@@ -72,7 +72,7 @@ def capability : Capability → Version × Claim
        "Tmux.Connection.runProgramReport", "Tmux.OwnedProgram.poll", "Tmux.OwnedProgram.wait",
        "Tmux.OwnedProgram.collect", "Tmux.OwnedProgram.terminate", "Tmux.OwnedProgram.close"],
       [("new-window", ["-d"]), ("set-option", ["-p"]), ("respawn-pane", ["-k"]),
-       ("display-message", ["-p"]), ("run-shell", ["-C"]), ("list-panes", ["-f"]),
+       ("display-message", ["-p"]), ("list-panes", ["-f"]),
        ("show-hooks", ["-g"]), ("capture-pane", ["-S"]), ("if-shell", ["-F"]),
        ("kill-pane", [])]⟩)
 

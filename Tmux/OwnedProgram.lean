@@ -28,7 +28,12 @@ running when the program had ended before. From 3.8a such a pane counts as respa
 
 The start records the program in the pane option {lit}`@libtmux-program-start`. The handle knows
 its program by that option, so a pane on which another client changes or unsets it counts as
-respawned too.
+respawned too. Nothing reads {lit}`@libtmux-program-origin`, a second option on the pane, after
+the start.
+
+Before tmux 3.8 a hook can end the daemon when a call is cancelled or runs out of time. It does so
+when a {lit}`run-shell` job of the hook prints or fails after that call's client has gone. What the
+library itself runs in the daemon does not.
 
 The daemon that holds the program can go out of reach: it ends, its socket disappears or
 another daemon takes the socket. The call that finds this out raises {lit}`Error.absent`,
@@ -442,23 +447,44 @@ def bound (grid : ByteArray) (limits : Limits) (dropped : Bool) : Output := Id.r
 
 /-- Shell commands that set {lit}`$o` to the parent and the start time of the process
 {lit}`$p`, or leave no start time in it when there is no such process. Linux answers from
-{lit}`/proc` in clock ticks, other systems through {lit}`ps` in seconds. A program chooses its
+{lit}`/proc` in clock ticks, macOS through {lit}`ps` in seconds. A program chooses its
 own name, which {lit}`/proc` prints in parentheses, so the fields are counted after the last
 closing one. tmux runs these commands, because a process ID means something only in the
-daemon's own PID namespace. -/
+daemon's own PID namespace. The daemon shares a socket with this process, so both run on the same
+kernel. -/
 def originScript : String :=
-  "set -f; s=; if [ -r /proc/self/stat ]; then \
-    { while IFS= read -r l; do s=$l; done </proc/$p/stat; } 2>/dev/null; \
-    set -- ${s##*)}; o=\"$2 ${20}\"; \
-  else set -- $(LC_ALL=C TZ=UTC0 ps -o ppid= -o lstart= -p $p); o=$*; fi; "
+  if System.Platform.isOSX then
+    "set -- $(LC_ALL=C TZ=UTC0 ps -o ppid= -o lstart= -p $p); o=$*; "
+  else
+    "set -f; s=; { while IFS= read -r l; do s=$l; done </proc/$p/stat; } 2>/dev/null; \
+      set -- ${s##*)}; o=\"$2 ${20}\"; "
 
-/-- A command that lets the daemon run {lit}`script` with the process ID in {lit}`$p` and prints
-the output. tmux reads the script as a FORMAT first. It must contain no single quote. When the
-script fails, tmux prints its text, so a script must not spell out the mark of its reply. -/
-def job (pid script : String) : String := s!"run-shell 'p={pid}; {script.replace "#" "##"}'"
+/-- Pane option in which the daemon's own system reports a start: the process ID, its parent and
+its start time. -/
+def originOption : String := "@libtmux-program-origin"
 
-/-- Read the line {name}`originScript` printed. Only a child of the daemon can be the program.
-{name}`Option.none` means that no such process was found. -/
+/-- Quote a word for {lit}`sh`. -/
+def shellWord (word : String) : String := "'" ++ word.replace "'" "'\\''" ++ "'"
+
+/-- Shell commands that store what {name}`originScript` finds for the recorded process in
+{name}`originOption` of the pane {lit}`target`. Nothing may come back through the client that
+asked. That client can be gone by then, and before 3.8 tmux dies when a {lit}`run-shell` job
+prints or fails for a client that is gone. So {lit}`if-shell` runs these commands, which drops
+their output, and they set the option as a client of their own. On Linux this client is the program
+the daemon runs from and uses the daemon's own path to its socket. On macOS it is the one this
+connection uses. tmux reads the commands as a FORMAT first. They take their part of the 16 KiB that
+tmux accepts in one request, so they are short. -/
+def reportOrigin (c : Connection) (target : String) : String :=
+  let text := Internal.literalFormat
+  let client := if System.Platform.isOSX then
+      text s!"{shellWord c.executable} -S {shellWord c.endpoint.path.toString}"
+    else text "cd /proc/$PPID/cwd; /proc/$PPID/exe -S " ++ "#{q:socket_path}"
+  s!"p={recordedId}; " ++ text originScript ++ client ++
+    text (s!" if-shell -F -t {target} \"#\{==:#\{pid},$PPID}\" " ++
+      s!"\"set-option -p -t {target} {originOption} '$p $o'\"")
+
+/-- Read the parent and the start time {name}`originScript` found. Only a child of the daemon can
+be the program. {name}`Option.none` means that no such process was found. -/
 def startOfOrigin (daemon : Nat) (line : ByteArray) : Option String := do
   let parent :: date := ((← String.fromUTF8? line).trimAscii.toString.splitOn " ") | none
   let started := " ".intercalate date
@@ -622,9 +648,8 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
   -- Print the record and then, from the daemon's side, where its process comes from.
   let report := fun (target mark : String) => #[
     #["display-message", "-p", "-t", target, mark ++ ownership ++ "#{" ++ startOption ++ "}"],
-    -- The outer command fills in the process ID, so it reads the script as a FORMAT too.
-    #["run-shell", "-C", "-t", target,
-      job recordedId ((originScript ++ s!"echo {mark}\"from $p $o\"").replace "#" "##")]]
+    #["if-shell", "-t", target, reportOrigin c target, ""],
+    #["display-message", "-p", "-t", target, mark ++ "from #{" ++ originOption ++ "}"]]
   let arm := fun (pane : PaneId) => do
     let target := pane.render
     return #[
@@ -683,7 +708,10 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
       s!"set-option -p -F -t {id} -- {startOption} '{startRecord}'"]
     let bytes ← send c b (#[complete] ++ report id again) true id again
     let some birth := birthOf again bytes
-      | throw (.protocol s!"tmux did not report the program it started in {id}")
+      | do
+        -- The program can have removed its own pane. tmux prints an empty report then.
+        let _ ← send c b #[#["has-session", "-t", id]] false id
+        throw (.protocol s!"tmux did not report the program it started in {id}")
     let started := (originOf again birth bytes).bind (startOfOrigin c.daemon.pid)
     return { p with birth, started } : TmuxIO OwnedProgram).toBaseIO
   match armed with
@@ -731,9 +759,9 @@ set, then return without waiting. Call {name}`OwnedProgram.wait` to read the sig
 A program that has already ended is left alone, and a pane that was respawned raises
 {name}`Error.stale`.
 
-The daemon sends the signal from a {lit}`run-shell` job, so it reaches the program also when
-this process cannot see it, as from outside the daemon's container. The job first requires that
-the process with the recorded ID is a child of the daemon and has the start time recorded when
+A shell that the daemon starts sends the signal, so it reaches the program also when this
+process cannot see it, as from outside the daemon's container. The shell first requires that the
+process with the recorded ID is a child of the daemon and has the start time recorded when
 the program started. When the system does not show that, this raises {name}`Error.protocol` and
 no signal is sent. The check and the signal are two steps, so a process that gets the ID of a
 program ending between them would get the signal. Without {lit}`/proc`, as on macOS, start times
@@ -752,14 +780,19 @@ def terminate (p : OwnedProgram) (force := false) (request : RequestOptions := {
   let id := p.pane.id.render
   let mark ← freshMark
   let says := mark ++ "says "
+  let say := fun (word : String) => s!"display-message -p '{says}{word}'"
+  let test := fun (script : String) => s!"if-shell '{Internal.literalFormat script}'"
   let ask := fun started => do
-    let script := originScript ++ s!"a=other; if [ \"$o\" = \"{c.daemon.pid} {started}\" ]; then \
-      if e=$(kill -s {if force then "KILL" else "TERM"} $p 2>&1); then a=sent; \
-      else a=\"kept $e\"; fi; fi; echo {mark}\"says $a\""
+    let found := s!"p={p.birth}; {originScript}[ \"$o\" = \"{c.daemon.pid} {started}\" ]"
+    let signal := s!"{found} && kill -s {if force then "KILL" else "TERM"} $p"
+    -- `if-shell` takes the answer from the exit status. It prints nothing for a client that
+    -- has gone, which ends tmux before 3.8 when `run-shell` does it.
     let bytes ← send c b #[#["if-shell", "-F", "-t", id, ownership,
-      job (toString p.birth) script, s!"display-message -p '{says}unsure'"]] true id says
+      test signal ++ " { " ++ say "sent" ++ " } { " ++
+        test found ++ " { " ++ say "kept" ++ " } { " ++ say "other" ++ " } }",
+      say "unsure"]] true id says
     let some line := afterMark says bytes
-      | throw (uncertain c "run-shell" (some id) "the daemon did not say whether it sent a signal")
+      | throw (uncertain c "if-shell" (some id) "the daemon did not say whether it sent a signal")
     return line
   let mut answer := none
   for _ in [0:2] do
@@ -769,13 +802,10 @@ def terminate (p : OwnedProgram) (force := false) (request : RequestOptions := {
     if ← ended (← read c b p.pane) then return
     -- It did neither, so tmux gave up on comparing the record.
     unless answer == some "unsure\n".toUTF8 do break
-  match answer with
-  | some line =>
-    if Protocol.stripPrefixAt "kept ".toUTF8 line 0 then
-      throw (.command (evidence c (some id) {
-        command := "kill", stage := .response, exitCode := some 1,
-        stderr := line.extract 5 line.size }))
-  | none => pure ()
+  if answer == some "kept\n".toUTF8 then
+    throw (.command (evidence c (some id) {
+      command := "kill", stage := .response, exitCode := some 1,
+      stderr := s!"the system refused the signal for process {p.birth}\n".toUTF8 }))
   throw (.protocol
     s!"process {p.birth} could not be identified as the program, so no signal was sent")
 

@@ -1392,6 +1392,21 @@ private def cutRecord (c : Connection) : Scenario Unit := do
           : Scenario Unit).run 0 : TmuxIO (Unit × Nat))
       modify (· + count)
 
+/-- tmux can give up on both reports of a start and then on an identity check. The daemon is
+there all the same, so the start must remove its pane and the connection must stay usable. -/
+private def unreported (c : Connection) : Scenario Unit := do
+  let (result, left) ← IO.FS.withTempDir fun first => IO.FS.withTempDir fun second => do
+    let asked := first / "asked"
+    let cut := s!"[ -e '{asked}' ] && \{ echo 'unknown command: lt-1-3.7_1_' >&2; exit 1; }"
+    let checked ← client first c.executable "run-shell" cut
+    let client ← client second checked "display-message"
+      (s!": >'{asked}'; " ++ replacing "libtmux-*-program-start}" "gone")
+    (withConnection { endpoint := c.endpoint, executable := client } fun guest => do
+      let s ← guest.oneSessionRef (← guest.snapshot).sessions
+      let result := told (← (guest.startProgram s #["sleep", "600"]).toBaseIO)
+      return (result, (← (paneIds guest).toBaseIO).toOption) : TmuxIO (String × Option _))
+  verify (left == some ["%0"]) s!"a start that tmux did not report got {result} and left {left}"
+
 /-- History rows and bytes are both capped, and the caller is told when either cut
 something. An unbounded read could return megabytes from a noisy program. -/
 private def bounded (c : Connection) : Scenario Unit := do
@@ -1514,8 +1529,8 @@ public def programs : Suite Unit := do
         unmarked, replacedByHook, replacedRun, replacedScope, sharedWindow "split",
         sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket,
         lostReply, cancelledStart, copiedStart, takenStart, survives, cancelledRemoval, failedStart,
-        cutShort, cutOnce, reported, cutRecord, lostStart "printf '%s\\n' \"$out\"", lostStart ":",
-        emptyReply, arguments, environment, cleanup, bounded, growing, keptExit,
+        cutShort, cutOnce, reported, cutRecord, unreported, lostStart "printf '%s\\n' \"$out\"",
+        lostStart ":", emptyReply, arguments, environment, cleanup, bounded, growing, keptExit,
         justInTime] ++ lostServers do
       scenario work
 

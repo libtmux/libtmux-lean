@@ -785,8 +785,10 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
     let bytes ← send c b (#[complete] ++ report id again) true id again
     let some birth := birthOf again bytes
       | do
-        -- The program can have removed its own pane. tmux prints an empty report then.
-        let _ ← send c b #[#["has-session", "-t", id]] false id
+        -- The program can have removed its own pane. tmux prints an empty report then, and only
+        -- has-session fails for a pane that is gone. It prints nothing itself.
+        let asked := #[#["has-session", "-t", id], #["display-message", "-p", again]]
+        let _ ← send c b asked false id again
         throw (.protocol s!"tmux did not report the program it started in {id}")
     let started := (originOf again birth bytes).bind (startOfOrigin c.daemon.pid)
     return { p with birth, started } : TmuxIO OwnedProgram).toBaseIO

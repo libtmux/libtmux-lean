@@ -333,6 +333,31 @@ private def replacementEnded (c : Connection) : Scenario Unit := do
     leftAlone c p.pane label p.close
     verify ((← p.poll.toBaseIO) matches .error (.stale _)) s!"{label}: closed handle is stale"
 
+/-- {lit}`respawn-pane -E` takes the program out of its pane and starts nothing. From tmux 3.8a
+the pane never reads as dead again, so a wait would not end. tmux 3.8 itself cannot be told
+apart from a hang-up. The documentation names that. -/
+private def emptied (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let v := c.daemon.version
+  for (label, script) in [("a running program", "echo mine; exec sleep 600"),
+      ("an ended program", "echo mine; exit 5")] do
+    let p ← c.startProgram s #["/bin/sh", "-c", script]
+    let running := label == "a running program"
+    unless running do endedWith c p "5" label
+    let result ← (c.raw #["respawn-pane", "-k", "-E", "-t", p.pane.id.render]).toBaseIO
+    IO.sleep 300
+    if v.atLeast ⟨3, 8, .stable (some 'a')⟩ then
+      disowned p s!"a pane emptied of {label}"
+      leftAlone c p.pane s!"a pane emptied of {label}" p.close
+    else
+      let wanted := if !v.atLeast (.stable 8) then
+          if running then none else some (OwnedProgram.Exit.exited 5)
+        else if running then some (.signaled ⟨some 1, some "HUP"⟩) else none
+      let seen ← p.poll
+      verify (result.isOk == v.atLeast (.stable 8) && seen == wanted)
+        s!"{label} after respawn-pane -E ({told result}) reads {repr seen}"
+      p.close
+
 /-- A user's {lit}`pane-died` hook can respawn the pane at the moment the program ends, before
 anybody has read the exit. -/
 private def replacedByHook (c : Connection) : Scenario Unit := do
@@ -1024,11 +1049,11 @@ public def programs : Suite Unit := do
     refusal c
   if ← able.get then
     for work in [exits, chatty, brokenHooks, slowRemoval, busy, splitHook, detached,
-        identified, namespaced, replaced, replacementEnded, replacedByHook, replacedRun,
-        replacedScope, sharedWindow "split", sharedWindow "swap", sharedWindow "link",
-        otherAbsent, lostCalls, cutOff, otherSocket, lostReply, failedStart, cutShort, reported,
-        cutRecord, lostStart "printf '%s\\n' \"$out\"", lostStart ":", arguments, cleanup,
-        bounded] ++ lostServers do
+        identified, namespaced, replaced, replacementEnded, emptied, replacedByHook,
+        replacedRun, replacedScope, sharedWindow "split", sharedWindow "swap",
+        sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket, lostReply,
+        failedStart, cutShort, reported, cutRecord, lostStart "printf '%s\\n' \"$out\"",
+        lostStart ":", arguments, cleanup, bounded] ++ lostServers do
       scenario work
 
 end Tests

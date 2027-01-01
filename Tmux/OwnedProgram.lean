@@ -21,10 +21,10 @@ A respawn of the pane puts another program in place of this one, and the pane is
 the handle's. From then on {lit}`close` leaves it alone and every other call raises
 {lit}`Error.stale`, also when the replacement has ended. One case goes unnoticed from tmux 3.8.
 A respawn with the same command, or with none, cannot be told apart once the replacement has
-closed the pane's terminal or ended, or when {lit}`respawn-pane -E` started none. The handle
-then takes what the pane holds for its own program: it returns that exit and output, and
-{lit}`close` removes the pane. A program that had ended before its pane was emptied reads as
-still running.
+closed the pane's terminal or ended. The handle then takes what the pane holds for its own
+program: it returns that exit and output, and {lit}`close` removes the pane. On tmux 3.8 itself
+this includes a pane that {lit}`respawn-pane -E` left empty. It reads as hung up, or as still
+running when the program had ended before. From 3.8a such a pane counts as respawned.
 
 The daemon that holds the program can go out of reach: it ends, its socket disappears or
 another daemon takes the socket. The call that finds this out raises {lit}`Error.absent`,
@@ -305,11 +305,13 @@ pane's ID when somebody respawns the pane, so the ID proves nothing. A respawn g
 another process ID, but tmux 3.8 prints none once the pane's terminal is closed. Only the start
 command is left to compare then, and a respawn without a command keeps it. From 3.8 tmux also
 runs {lit}`pane-created` hooks for a respawn. One on this pane could note it, but it would hide
-the user's own hook and wait behind any hook that holds tmux's queue, so the start sets none. -/
+the user's own hook and wait behind any hook that holds tmux's queue, so the start sets none.
+From 3.8a a pane emptied with {lit}`respawn-pane -E` names no terminal, while one whose terminal
+is closed still does. tmux then never reports an end, so that pane does not hold the program. -/
 def held : String :=
   let recorded := "#{" ++ startOption ++ "}"
-  "#{?pane_pid,#{==:" ++ recorded ++ "," ++ startRecord ++ "},\
-    #{==:#{s/^[0-9]* //:" ++ recorded ++ "},#{pane_start_command}}}"
+  "#{&&:#{pane_tty},#{?pane_pid,#{==:" ++ recorded ++ "," ++ startRecord ++ "},\
+    #{==:#{s/^[0-9]* //:" ++ recorded ++ "},#{pane_start_command}}}}"
 
 /-- A FORMAT for the process ID in {name}`startOption`. -/
 def recordedId : String := "#{s/ .*//:#{" ++ startOption ++ "}}"

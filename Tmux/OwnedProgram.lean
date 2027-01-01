@@ -643,11 +643,18 @@ def recordedPid (line : ByteArray) : Option Nat := do
   while stop < line.size && line[stop]! != 32 do stop := stop + 1
   (decimal? (← String.fromUTF8? (line.extract 1 stop))).filter (· > 1)
 
+/-- A word that is no tmux command. tmux refuses it by name and drops the rest of the queue. -/
+def replaced : String := "libtmux-program-replaced"
+
 /-- Create the pane with a placeholder, arm retention and only then start the program,
 so a program that exits at once still leaves its status. The queue that starts the
 program also records it in {name}`startOption`, before tmux can notice an exit or run a
 later respawn, and prints the record. Everything is checked before the first command, and a
 failure after it removes the new pane or names it in the error.
+
+Somebody can put a program of their own into the new pane first. So the queue that replaces the
+placeholder goes on only while the pane holds it. tmux checks that and starts the program in one
+step.
 
 When the caller ends the first request early, the pane is the one tmux had printed by then. It
 prints that before it runs a hook. Without it the pane is the only one with the start command of
@@ -677,10 +684,14 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
     #["display-message", "-p", "-t", target, mark ++ "from #{" ++ originOption ++ "}"]]
   let arm := fun (pane : PaneId) => do
     let target := pane.render
+    let guard := #["if-shell", "-F", "-t", target, holding holder, "", replaced]
     return #[
+      guard,
       #["set-option", "-p", "-t", target, "--", retain.token, retain.encode .on],
       -- An empty format keeps tmux's own "Pane is dead" line out of the output.
       #["set-option", "-p", "-t", target, "--", "remain-on-exit-format", ""],
+      -- A hook of the user's can have held up the two commands above.
+      guard,
       ← respawn target,
       #["set-option", "-p", "-F", "-t", target, "--", startOption, startRecord]] ++
       report target mark
@@ -726,8 +737,17 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
     (afterMark mark bytes).bind recordedPid
   let originOf := fun (mark : String) (birth : Nat) (bytes : ByteArray) =>
     afterMark (mark ++ s!"from {birth} ") bytes
+  let begin : TmuxIO ByteArray := do
+    match ← (send c b (← TmuxIO.ofExcept (arm p.pane.id)) true id mark).toBaseIO with
+    | .error (.command f) =>
+      let text := (String.fromUTF8? f.stderr).getD ""
+      throw (if text.contains replaced then .stale id else .command f)
+    | answer => TmuxIO.ofExcept answer
   let armed ← (do
-    let bytes ← send c b (← TmuxIO.ofExcept (arm p.pane.id)) true id mark
+    let bytes ← match ← begin.toBaseIO with
+      -- tmux can give up on the comparison too. A refused queue has started nothing.
+      | .error (.stale _) => begin
+      | answer => TmuxIO.ofExcept answer
     if let some birth := birthOf mark bytes then
       if let some origin := originOf mark birth bytes then
         return { p with birth, started := startOfOrigin c.daemon.pid origin }
@@ -876,7 +896,8 @@ Retention is set on the pane before the program starts, so one that exits at onc
 still observed. Call {name}`OwnedProgram.close` when done, or use
 {lit}`Connection.withProgram` to have that happen on every path. A start that fails or is
 cancelled removes its pane. {name}`Error.cleanup` says when it could not, and names a pane that
-may hold another client's program by now. A daemon that is out of reach raises
+may hold another client's program by now. Another client can put one there before {lit}`argv`
+runs, and the start then fails and leaves it. A daemon that is out of reach raises
 {name}`Error.absent`. Requires tmux 3.7 or newer. An older daemon raises
 {name}`Error.unsupported` and gets no pane.
 

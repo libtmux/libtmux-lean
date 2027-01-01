@@ -355,12 +355,14 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   not lost. A call then raises `Error.deadline`, or `Error.cleanup` with it
   inside when the daemon still holds the client's output open.
   `Error.closed` means that the connection has ended.
-- **A failed start names the pane it cannot judge.** A start removes its
-  pane when it fails. tmux can also cut off the record it keeps of the
-  program, as when the machine holds it up. The start then completes the
-  record and reads it once more. If that fails too, nothing tells the
-  program from one that another client started there, so the pane stays and
-  `Error.cleanup` names it.
+- **A failed start leaves only a pane that may be another client's.** A
+  start removes its pane when it fails. Another client or a hook can put a
+  program of its own into the new pane before yours is there. The start then
+  fails, leaves that pane and names it in `Error.cleanup`. tmux can also cut
+  off the record it keeps of the program, as when the machine holds it up.
+  The start then completes the record and reads it once more. If that fails
+  too, nothing tells the program from another client's, so that pane stays
+  and is named as well.
 - **A cancelled start can leave a window until its placeholder ends.** A
   start that is cancelled or runs out of time removes the pane tmux has
   named by then. Without a name it looks for the one pane that runs exactly

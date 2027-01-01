@@ -1064,6 +1064,27 @@ private def copiedStart (c : Connection) : Scenario Unit := do
     let _ ← c.raw #["set-hook", "-gu", "after-new-window"]
     for id in (← paneIds c).filter (· != "%0") do discard <| c.raw #["kill-pane", "-t", id]
 
+/-- Another client can put a program of its own into the new pane before the start puts one there,
+at once or while a hook holds up the start. That pane is theirs. The start fails and names it. -/
+private def takenStart (c : Connection) : Scenario Unit := do
+  let take := "respawn-pane -k sh -c 'echo theirs; exec sleep 888'"
+  for (hook, act, retained) in [("after-new-window", take, "off"), ("after-set-option",
+      "if-shell -F '#{m:*remain-on-exit-format*,#{hook_arguments}}' \"" ++ take ++ "\"", "on")] do
+    let _ ← c.raw #["set-hook", "-g", hook, act]
+    let s ← c.oneSessionRef (← c.snapshot).sessions
+    let result ← (c.startProgram s #["sleep", "600"]).toBaseIO
+    let _ ← c.raw #["set-hook", "-gu", hook]
+    let out ← c.raw #["list-panes", "-a", "-f", "#{!=:#{pane_id},%0}", "-F",
+      "#{pane_id} #{pane_dead} #{remain-on-exit} #{pane_start_command}"]
+    let left := (String.fromUTF8! out.stdout).trimAscii.toString
+    let id := (left.takeWhile (· != ' ')).toString
+    let named := match result with
+      | .error (.cleanup (some (.stale gone)) issues) => gone == id && issues.any (·.contains id)
+      | _ => false
+    verify (named && left == s!"{id} 0 {retained} sh -c \"echo theirs; exec sleep 888\"")
+      s!"a start whose pane was taken by {hook} got {told result} and left {left}"
+    let _ ← c.raw #["kill-pane", "-t", id]
+
 /-- Before 3.8 tmux dies, with every session on it, when a {lit}`run-shell` job prints or fails for
 a client that has gone. Nothing the library asks the daemon's shell may do that when the caller
 gives up on the request. -/
@@ -1239,6 +1260,7 @@ private def cutOnce (c : Connection) : Scenario Unit := do
   let recorded := (OwnedProgram.recordedId.replace ".*" "[.][*]")
   let uses : List (String × String × (OwnedProgram → TmuxIO Bool)) := [
     ("respawn-pane", recorded, fun p => return p.started.isSome),
+    ("respawn-pane", "#{==:#{pane_start_command}.*}", fun p => return (← p.poll).isNone),
     ("list-panes", all, fun p => return (← p.poll).isNone),
     ("capture-pane", all, fun p => return (← p.collect).bytes == "ready\n".toUTF8),
     ("if-shell", all, fun p => do
@@ -1392,7 +1414,7 @@ public def programs : Suite Unit := do
         replacementEnded, lateRespawn, emptied,
         unmarked, replacedByHook, replacedRun, replacedScope, sharedWindow "split",
         sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket,
-        lostReply, cancelledStart, copiedStart, survives, cancelledRemoval, failedStart,
+        lostReply, cancelledStart, copiedStart, takenStart, survives, cancelledRemoval, failedStart,
         cutShort, cutOnce, reported, cutRecord, lostStart "printf '%s\\n' \"$out\"", lostStart ":",
         emptyReply, arguments, environment, cleanup, bounded] ++ lostServers do
       scenario work

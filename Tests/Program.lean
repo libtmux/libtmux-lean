@@ -45,15 +45,17 @@ public def programCodec : Suite Unit := do
   for (exit, text) in named do check (toString exit == text) s!"{text}, got {exit}"
   -- tmux gives a single word to a shell, so it must never be sent alone.
   let one ← must ((← must (OwnedProgram.direct #["true"])).words)
-  check (one == #["/bin/sh", "-c", "exec \"$@\"", "sh", "true"]) "one-word program"
+  check (one == #["/usr/bin/env", "true"]) "one-word program"
   let many ← must ((← must (OwnedProgram.direct #["printf", "%s", "a b", "", "x;"])).words)
   check (many == #["printf", "%s", "a b", "", "x;"]) "words pass unchanged"
   for bad in [#[], #[""], #["-v"], #["a", "b\x00c"]] do
     check (OwnedProgram.direct bad matches .error (.invalid _)) s!"refused argv {bad}"
   check (OwnedProgram.direct #["-v", "x"]).isOk "leading dash with arguments"
   let found ← must ((← must (OwnedProgram.direct #["tool", "a b"] (some "/opt/x y"))).words)
-  check (found == #["/bin/sh", "-c", "PATH=$1; export PATH; shift; exec \"$@\"", "sh",
-    "/opt/x y", "tool", "a b"]) "a program with its own PATH"
+  check (found == #["/usr/bin/env", "PATH=/opt/x y", "tool", "a b"]) "a program with its own PATH"
+  -- `env` would set a variable and print its whole environment instead of starting this one.
+  let odd ← must ((← must (OwnedProgram.direct #["a=b"])).words)
+  check (odd == #["/usr/bin/env", "nice", "-n", "0", "a=b"]) "a program name with '='"
   check (OwnedProgram.direct #["-v", "x"] (some "/bin") matches .error (.invalid _))
     "leading dash with a PATH"
   let respawn ← must (Command.respawnWords "respawn-pane" "%1" {
@@ -682,16 +684,42 @@ private def arguments (c : Connection) : Scenario Unit := do
   verify (paths.1 == [true, true]) s!"a PATH in the options, got {paths.1}"
   verify (paths.2 == .exited 1) s!"a PATH in the session, got {repr paths.2}"
   -- A program that cannot be executed ends with a status on both paths, and not the
-  -- same one: tmux's for two words or more, the shell's for one.
+  -- same one: tmux's for two words or more, the one of `env` for one.
   let (missing, _) ← ran c s #["libtmux-no-such-program", "x"]
   verify (missing == .exited 1) s!"program tmux could not execute, got {repr missing}"
   let (unfound, _) ← ran c s #["libtmux-no-such-program"]
-  verify (unfound == .exited 127) s!"one-word program sh could not find, got {repr unfound}"
+  verify (unfound == .exited 127) s!"one-word program env could not find, got {repr unfound}"
   let before := (← c.snapshot).panes.size
   for bad in [#[], #[""], #["-v"]] do
     let refused ← (c.startProgram s bad).toBaseIO
     verify (refused matches .error (.invalid _)) s!"refused argv {bad}"
   verify ((← c.snapshot).panes.size == before) "a refused argv created a pane"
+
+/-- A shell drops variables whose names are not its identifiers and sets others itself, so no
+program may reach its environment through one. Every form of a start passes them like tmux. -/
+private def environment (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let names := #["spring.profiles.active", "1A", "a-b", "IFS", "OPTIND", "PPID"]
+  -- dash does not start at all when OPTIND is no number.
+  let env := names.zip #["3", "4", "5", "6", "7", "8"]
+  let expected := "3 4 5 6 7 8 |\n"
+  IO.FS.withTempDir fun dir => do
+    for name in ["tool", "a=b"] do
+      let file := dir / name
+      IO.FS.writeFile file s!"#!/usr/bin/awk -f
+BEGIN \{
+  n = split(\"{" ".intercalate names.toList}\", name, \" \")
+  for (i = 1; i <= n; i++) printf \"%s \", ENVIRON[name[i]]
+  print \"|\"; fflush(); getline line < \"-\"
+}
+"
+      IO.setAccessRights file { user := { read := true, write := true, execution := true } }
+      for more in [#[], #["x"]] do
+        for path in [#[], #[("PATH", "/usr/bin:/bin")]] do
+          let (exit, text) ← said c s (#[file.toString] ++ more) "|" { env := env ++ path }
+          -- The output is not quoted here: `env` without a program prints every variable.
+          verify (exit == .exited 0 && text == expected)
+            s!"{name} {more} with {path.size} PATH did not get {env}, {exit}"
 
 /-- Closing removes the created pane and its window and leaves the session that was
 there before. A leak here would grow the caller's session by one window per run. -/
@@ -1166,8 +1194,8 @@ public def programs : Suite Unit := do
         unmarked, replacedByHook, replacedRun, replacedScope, sharedWindow "split",
         sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket,
         lostReply, cancelledStart, failedStart, cutShort, reported, cutRecord,
-        lostStart "printf '%s\\n' \"$out\"", lostStart ":", emptyReply, arguments, cleanup,
-        bounded] ++ lostServers do
+        lostStart "printf '%s\\n' \"$out\"", lostStart ":", emptyReply, arguments, environment,
+        cleanup, bounded] ++ lostServers do
       scenario work
 
 end Tests

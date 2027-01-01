@@ -228,20 +228,20 @@ close it on every path. The handle's `pane` is an ordinary reference, so
 
 - **The program receives the words you pass, unchanged.** tmux starts two
   or more words directly and hands a single word to a shell, so a one-word
-  program runs through a fixed `/bin/sh` script that replaces itself with
-  the program. A one-word name that starts with `-` raises `Error.invalid`.
-  Where `/bin/sh` is `bash`, it prints a warning of its own first when
-  `LC_ALL` names a locale that is not installed.
+  program runs through `/usr/bin/env`, which replaces itself with the
+  program. A one-word name that starts with `-` raises `Error.invalid`. One
+  that contains `=` also needs `nice` in the `PATH`, because `env` would take
+  the name for a variable.
   A program that cannot be executed still ends with a status: tmux reports
-  1 for two words or more, and `/bin/sh` exits with 127 for one word it
-  does not find.
+  1 for two words or more, and `env` exits with 127 for one word it does
+  not find.
 - **The program starts with the session's environment, except for `PATH`.**
   Variables set for the session with `set-environment` reach it, and
   `Options.env` adds variables for this program alone. tmux
   [replaces `PATH`][path] with the one of the process that calls the
   library, and searches that one for a program name without a slash. To use
-  another, put `PATH` in `Options.env`. Such a program is started by the
-  fixed `/bin/sh` script too, so the rules for one word above hold for it.
+  another, put `PATH` in `Options.env`. Such a program runs through
+  `/usr/bin/env` too, so the rules for one word above hold for it.
 - **The exit is kept even when the program ends at once.** The pane gets
   `remain-on-exit` before the program starts, so tmux keeps the pane and
   its status. [`OwnedProgram.wait`](../Tmux/OwnedProgram.lean) reads

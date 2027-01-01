@@ -216,23 +216,23 @@ def Exit.ofFields (status signal : String) : Except Error (Option Exit) :=
   else .ok none
 
 /-- Give tmux two words or more, because it hands a single word to a shell as a command
-line. A one-word program runs through a fixed {lit}`sh` script that replaces itself with
-its first argument. The program name is an argument there, never shell source. So does every
+line. A one-word program runs through {lit}`env`, which replaces itself with it. So does every
 program that gets a {lit}`PATH` of its own, because tmux replaces one that is passed to it with
-the calling client's. -/
+the calling client's. A shell would drop or change some of the program's variables. {lit}`env`
+sets a variable for a name with {lit}`=`, so {lit}`nice` starts such a program and leaves its
+priority as it is. -/
 def direct (argv : Array String) (path : Option String := none) : Except Error Program := do
   let some executable := argv[0]? | throw (.invalid "empty program argument vector")
   if executable.isEmpty then throw (.invalid "empty program name")
   if argv.any (·.contains '\x00') then throw (.invalid "NUL in a program argument")
   if argv.size > 1 && path.isNone then
     return ← Program.checked executable (argv.extract 1 argv.size)
-  -- dash has no `exec --` and bash reads a leading dash as an option of `exec`.
+  -- `env` reads a leading dash as an option, and a lone one even after `--`.
   if executable.startsWith "-" then
     throw (.invalid "a program name cannot start with '-' for one word or with a PATH")
-  let script := "exec \"$@\""
-  Program.checked "/bin/sh" (match path with
-    | none => #["-c", script, "sh"] ++ argv
-    | some path => #["-c", "PATH=$1; export PATH; shift; " ++ script, "sh", path] ++ argv)
+  let set := (path.map ("PATH=" ++ ·)).toArray
+  let named := if executable.contains '=' then #["nice", "-n", "0"] ++ argv else argv
+  Program.checked "/usr/bin/env" (set ++ named)
 
 /-- A filter for {lit}`list-panes -a -f` that keeps the panes still running a
 placeholder. -/
@@ -789,7 +789,7 @@ open Internal OwnedProgram
 that owns the new pane. The program receives the arguments exactly as given: no shell
 splits or expands them, and a word ending in {lit}`;` stays one word. A name without a slash
 is searched in the {lit}`PATH` of this process, or in the one {lit}`opts.env` gives. tmux does
-not use the session's. A one-word program runs through {lit}`/bin/sh`, which replaces itself
+not use the session's. A one-word program runs through {lit}`/usr/bin/env`, which replaces itself
 with the program, and may not start with {lit}`-`. The same holds for every program with a
 {lit}`PATH` in {lit}`opts.env`.
 

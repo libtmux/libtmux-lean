@@ -454,7 +454,7 @@ private def piped (c : Connection) : Scenario Unit := do
   IO.FS.withTempDir fun dir => do
     let (log, ended) := (dir / "log", dir / "ended")
     let _ ← c.raw #["set-hook", "-g", "after-new-window",
-      s!"pipe-pane 'until [ -e {ended} ]; do sleep 0.1; done; sleep 2.5; exec cat >{log}'"]
+      s!"pipe-pane 'until [ -e {ended} ]; do sleep 0.1; done; sleep 6; exec cat >{log}'"]
     let script := "i=0; while [ $i -lt 600 ]; do i=$((i+1)); \
       printf 'row %01000d\\n' $i; done; : >\"$1\"; exit 7"
     let result ← c.runProgram s #["/bin/sh", "-c", script, "sh", ended.toString] {} {}

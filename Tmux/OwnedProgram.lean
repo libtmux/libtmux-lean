@@ -53,6 +53,8 @@ structure OwnedProgram where
   window : WindowRef
   /-- The connection that created the pane and checks every later request. -/
   private parent : Connection
+  /-- The start command of the placeholder that held the pane until the program started. -/
+  private holder : String
   /-- The process ID tmux reported for the program in the command queue that started it.
   {lit}`OwnedProgram.terminate` signals no other. 0 while a start has not read it. -/
   private birth : Nat
@@ -240,16 +242,16 @@ def direct (argv : Array String) (path : Option String := none) : Except Error P
   let named := if executable.contains '=' then #["nice", "-n", "0"] ++ argv else argv
   Program.checked "/usr/bin/env" (set ++ named)
 
-/-- A filter for {lit}`list-panes -a -f` that keeps the panes still running a
-placeholder. -/
-def placeholders : String := "#{m:*libtmux-program*,#{pane_start_command}}"
+/-- Holds the new pane open until retention is armed. The respawn replaces it at once. Its
+variable has no other use than to tell it from every other command, for a start that loses tmux's
+reply and has to find its pane. tmux prints these words as they are, because none needs quotes. It
+ends by itself after {lit}`seconds`, in case that start cannot ask. -/
+def placeholder (name seconds : Nat) : Array String :=
+  #["/usr/bin/env", s!"LIBTMUX_PROGRAM={name}", "sleep", toString seconds]
 
-/-- Holds the new pane open until retention is armed. The respawn replaces it at once.
-{lit}`sh` runs it under {lit}`name`, which {name}`placeholders` finds and which tells a start
-that loses tmux's reply which pane is its own. It ends by itself after {lit}`seconds`, in case
-that start cannot ask. -/
-def placeholder (name : String) (seconds : Nat) : Program :=
-  .program "/bin/sh" #["-c", "exec sleep \"$1\"", name, toString seconds] (by simp)
+/-- A condition that holds while the pane runs the placeholder {lit}`holder`. It compares the
+whole start command, because a user's own command can contain that text. -/
+def holding (holder : String) : String := "#{==:#{pane_start_command}," ++ holder ++ "}"
 
 /-- Whether a client's message says that the daemon ended while the request ran. -/
 def serverExited (f : Failure) : Bool :=
@@ -276,23 +278,37 @@ def owned (c : Connection) {k : Kind} (r : Ref k) : TmuxIO Unit := reach c (chec
 reads, because a hook can print lines of its own before and after that line. -/
 def freshMark : BaseIO String := return s!"libtmux-{← IO.rand 0 0x7FFFFFFFFFFFFFFF}-"
 
-/-- The bytes that follow {lit}`mark` on its line, with the line feed. -/
-def afterMark (mark : String) (bytes : ByteArray) : Option ByteArray := Id.run do
+/-- Where {lit}`mark` stands in a reply, at or after {lit}`start`. -/
+def markAt (mark : String) (bytes : ByteArray) (start : Nat := 0) : Option Nat := Id.run do
   let mark := mark.toUTF8
-  for start in [0:bytes.size] do
-    if Protocol.stripPrefixAt mark bytes start then
-      let mut stop := start + mark.size
-      while stop < bytes.size && bytes[stop]! != 10 do stop := stop + 1
-      return some (bytes.extract (start + mark.size) (stop + 1))
+  for place in [start:bytes.size] do
+    if Protocol.stripPrefixAt mark bytes place then return some place
   return none
+
+/-- For each {lit}`mark` in a reply, the bytes that follow it on its line, with the line feed. A
+line without one was cut off and could name another pane, so it does not count. -/
+def marked (mark : String) (bytes : ByteArray) : Array ByteArray := Id.run do
+  let mut lines := #[]
+  let mut stop := 0
+  while true do
+    let some place := markAt mark bytes stop | break
+    let start := place + mark.utf8ByteSize
+    stop := start
+    while stop < bytes.size && bytes[stop]! != 10 do stop := stop + 1
+    if stop < bytes.size then lines := lines.push (bytes.extract start (stop + 1))
+  return lines
+
+/-- The first of the lines {name}`marked` gives. -/
+def afterMark (mark : String) (bytes : ByteArray) : Option ByteArray := (marked mark bytes)[0]?
 
 /-- Send a command queue under the rule of {name}`reach`. A reply with {lit}`mark` counts
 whatever the client's exit status is, because a user's hook that fails sets that status. Every
 queue sent here prints. A daemon that is shutting down lets its clients succeed without running
 their commands, so a reply with nothing in it makes this check the daemon again. -/
 def send (c : Connection) (b : Budget) (items : Array (Array String)) (effect : Bool)
-    (target : String) (mark : Option String := none) : TmuxIO ByteArray := reach c do
-  let bytes ← execute c b items effect (some target)
+    (target : String) (mark : Option String := none)
+    (partly : Option (IO.Ref ByteArray) := none) : TmuxIO ByteArray := reach c do
+  let bytes ← execute c b items effect (some target) (partly := partly)
     (answered := fun bytes => mark.any fun mark => (afterMark mark bytes).isSome)
   if bytes.isEmpty then probeEndpoint c b
   return bytes
@@ -334,11 +350,12 @@ def same : String := "#{&&:#{pane_pid},#{==:#{pane_pid}," ++ recordedId ++ "}}"
 def ownership : String := digit held
 
 /-- The counterpart of {name}`ownership` for a start that failed. The pane then holds the
-placeholder, the program or, when tmux could not start a process, none at all. tmux 3.7 prints
-that last case as process {lit}`-1`. The record of the program can be incomplete then. -/
-def leftover : String :=
+placeholder {lit}`holder`, the program or, when tmux could not start a process, none at all. tmux
+3.7 prints that last case as process {lit}`-1`. The record of the program can be incomplete
+then. -/
+def leftover (holder : String) : String :=
   let empty := "#{&&:#{!:#{pane_dead}},#{||:#{!:#{pane_pid}},#{==:#{pane_pid},-1}}}"
-  digit ("#{||:" ++ placeholders ++ ",#{||:" ++ held ++ ",#{||:" ++ same ++ "," ++ empty ++ "}}}")
+  digit ("#{||:" ++ holding holder ++ ",#{||:" ++ held ++ ",#{||:" ++ same ++ "," ++ empty ++ "}}}")
 
 /-- One observation of the owned pane. -/
 structure Reading where
@@ -556,7 +573,7 @@ def remove (p : OwnedProgram) (b : Budget) : TmuxIO Unit := do
   owned p.parent p.pane
   let id := p.pane.id.render
   let started := p.birth != 0
-  let mine := if started then ownership else leftover
+  let mine := if started then ownership else leftover p.holder
   let mark ← freshMark
   let kill := #["if-shell", "-F", "-t", id, mine,
     s!"kill-pane -t {id} ; display-message -p '{mark}removed'",
@@ -630,9 +647,12 @@ def recordedPid (line : ByteArray) : Option Nat := do
 so a program that exits at once still leaves its status. The queue that starts the
 program also records it in {name}`startOption`, before tmux can notice an exit or run a
 later respawn, and prints the record. Everything is checked before the first command, and a
-failure after it removes the new pane or names it in the error. When the reply to the first
-command is lost, as when the caller cancels, the pane is found by the name of its placeholder.
-If that fails too, the placeholder ends two seconds after the request's deadline. -/
+failure after it removes the new pane or names it in the error.
+
+When the caller ends the first request early, the pane is the one tmux had printed by then. It
+prints that before it runs a hook. Without it the pane is the only one with the start command of
+this placeholder. If nothing tells which it is, the placeholder ends two seconds after the
+request's deadline. -/
 def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array String)
     (opts : Options) : TmuxIO OwnedProgram := do
   let v := c.daemon.version
@@ -643,6 +663,11 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
   let program ← TmuxIO.ofExcept (direct argv path)
   let respawn := fun (target : String) => Command.respawnWords "respawn-pane" target {
     directory := opts.directory, env := opts.env, command := program }
+  -- The placeholder outlives this request by two seconds, so the queue that replaces
+  -- it is sent while it runs.
+  let left := (b.untilMs - (← IO.monoMsNow) + 999) / 1000 + 2
+  let stand := placeholder (← IO.rand 0 0x7FFFFFFFFFFFFFFF) (min left 2147483647)
+  let holder := " ".intercalate stand.toList
   let retain := OptionKey.remainOnExit
   let mark ← freshMark
   -- Print the record and then, from the daemon's side, where its process comes from.
@@ -659,36 +684,41 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
       ← respawn target,
       #["set-option", "-p", "-F", "-t", target, "--", startOption, startRecord]] ++
       report target mark
-  -- The placeholder outlives this request by two seconds, so the queue that replaces
-  -- it is sent while it runs.
-  let left := (b.untilMs - (← IO.monoMsNow) + 999) / 1000 + 2
-  let holder := s!"libtmux-program-{← IO.rand 0 0x7FFFFFFFFFFFFFFF}"
-  let hold ← TmuxIO.ofExcept (Command.newWindow session.id {
-    name := opts.name, command := placeholder holder (min left 2147483647) })
+  let hold ← TmuxIO.ofExcept (do Command.newWindow session.id {
+    name := opts.name, command := ← Program.checked stand[0]! (stand.extract 1 stand.size) })
   for item in #[hold.words] ++ (← TmuxIO.ofExcept (arm ⟨0⟩)) do
     let _ ← TmuxIO.ofExcept (Native.prepare v item)
   TmuxIO.ofExcept (fields.validate v)
   -- The first such word is the FORMAT of `-F`. A caller's window name comes after it.
   let ids := "#{window_id}:#{pane_id}"
-  let marked := match hold.words.idxOf? ids with
+  let named := match hold.words.idxOf? ids with
     | some i => hold.words.modify i (mark ++ ·)
     | none => hold.words
-  let created := fun (bytes : ByteArray) => (afterMark mark bytes).mapM fun line => do
+  let created := fun (line : ByteArray) => do
     let made := bindWindow c (← TmuxIO.ofExcept (hold.decode line))
-    return (⟨made.pane, made.window, c, 0, none, ← IO.mkRef false⟩ : OwnedProgram)
+    return (⟨made.pane, made.window, c, holder, 0, none, ← IO.mkRef false⟩ : OwnedProgram)
+  let early ← IO.mkRef ByteArray.empty
   let reply ← (do
-    let some p ← created (← send c b #[marked] true session.id.render mark)
+    let bytes ← send c b #[named] true session.id.render mark (partly := early)
+    let some line := afterMark mark bytes
       | throw (uncertain c "new-window" (some session.id.render) "no window ID in the reply")
-    return p : TmuxIO OwnedProgram).toBaseIO
+    created line : TmuxIO OwnedProgram).toBaseIO
   let p ← match reply with
     | .ok p => pure p
     | .error e =>
       if unsent e then throw e
-      let mine := #["list-panes", "-a", "-f", "#{m:*" ++ holder ++ "*,#{pane_start_command}}",
-        "-F", mark ++ ids]
-      match ← apart fun b => do created (← send c b #[mine] false "server" mark) with
-      | .ok none => throw e
-      | .ok (some p) => return ← TmuxIO.ofExcept (← finish p (.error e)).result
+      let undo := fun (line : ByteArray) => do
+        TmuxIO.ofExcept (← finish (← created line) (.error e)).result
+      if let some line := afterMark mark (← early.get) then return ← undo line
+      let mine := #["list-panes", "-a", "-f", holding holder, "-F", mark ++ ids]
+      match ← apart fun b => send c b #[mine] false "server" mark with
+      | .ok bytes =>
+        -- tmux lists a window once for each session that shows it.
+        match (marked mark bytes).toList.eraseDups with
+        | [] => throw e
+        | [line] => return ← undo line
+        | lines => throw (.cleanup (some e)
+            #[s!"{lines.length} panes run the placeholder of the start, so all of them stay"])
       | .error .absent => throw .absent
       | .error issue => throw (.cleanup (some e) #[s!"look for the pane of the start: {issue}"])
   let id := p.pane.id.render

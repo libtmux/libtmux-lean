@@ -66,6 +66,8 @@ public def programCodec : Suite Unit := do
   let seen := (OwnedProgram.afterMark "row-1-" "hello\nrow-1-2:%1,\nhello\n".toUTF8)
   check (seen == some "2:%1,\n".toUTF8) "row between a hook's lines"
   check (OwnedProgram.afterMark "row-1-" "hello\nrow-2-\n".toUTF8 == none) "reply without the row"
+  check (OwnedProgram.marked "m-" "m-%1\nm-%2\nhello m-%3\nm-%4".toUTF8 ==
+    #["%1\n", "%2\n", "%3\n"].map (·.toUTF8)) "every whole line with the mark"
   -- tmux leaves the digit out when it gives up on a FORMAT. That is no sign of a respawn.
   check (OwnedProgram.Reading.ofRow ⟨1⟩ "row-1-" "row-1-2:%1,\n".toUTF8 1024 matches
     .error (.protocol _)) "row without its first digit"
@@ -956,7 +958,7 @@ private def newWindowClient (dir : System.FilePath) (tmux next : String) : IO St
 
 /-- The panes that still run a placeholder, and whether each is dead. -/
 private def waiting (c : Connection) : TmuxIO (List String) := do
-  let out ← c.raw #["list-panes", "-a", "-f", OwnedProgram.placeholders,
+  let out ← c.raw #["list-panes", "-a", "-f", "#{m:*LIBTMUX_PROGRAM=*,#{pane_start_command}}",
     "-F", "#{pane_id} #{pane_dead}"]
   return ((String.fromUTF8! out.stdout).splitOn "\n").filter (!·.isEmpty)
 
@@ -1019,6 +1021,48 @@ private def cancelledStart (c : Connection) : Scenario Unit := do
   let after ← panes
   let _ ← c.raw #["wait-for", "-S", "held"]
   verify (after == before) s!"a cancelled start turned the panes {before} into {after}"
+
+/-- A hook of the user's can open a pane whose command quotes the command of the new window, or
+repeats it. A start that loses tmux's reply removes its own pane only, and no pane when it cannot
+tell which one is its own. The line tmux prints first tells it, also when a cancellation ends the
+client before the hook does. -/
+private def copiedStart (c : Connection) : Scenario Unit := do
+  let quoting := "sh -c 'exec sleep 777' 'log of #{pane_start_command}'"
+  let cases := [("quotes", quoting, false, 1), ("repeats", "#{pane_start_command}", false, 2),
+    ("repeats", "#{pane_start_command}", true, 1)]
+  for (label, words, cancels, wanted) in cases do
+    let hook := "run-shell -C \"split-window -b -d -t '#{pane_id}' " ++ words ++ "\""
+    let _ ← c.raw #["set-hook", "-g", "after-new-window",
+      if cancels then hook ++ " ; wait-for held" else hook]
+    let token ← CancelToken.new
+    let task ← IO.asTask (prio := .dedicated) do
+      for _ in [0:if cancels then 300 else 0] do
+        if let .ok ids := ← (paneIds c).toBaseIO then if ids.length == 3 then break
+        IO.sleep 10
+      -- tmux has written the line by now. Its client still has to print it.
+      if cancels then IO.sleep 1000
+      token.cancel
+    let result ← IO.FS.withTempDir fun dir => do
+      let lossy ← client dir c.executable "new-window" "real \"$@\" >/dev/null 2>&1; exit 1"
+      let executable := if cancels then c.executable else lossy
+      (withConnection { endpoint := c.endpoint, executable } fun guest => do
+        let s ← guest.oneSessionRef (← guest.snapshot).sessions
+        discard <| guest.startProgram s #["sleep", "600"] {}
+          { timeout := 9000, cancel := if cancels then some token else none }).toBaseIO
+    let _ := task.get
+    let out ← c.raw #["list-panes", "-a", "-F", "#{pane_id} #{pane_start_command}"]
+    if cancels then let _ ← c.raw #["wait-for", "-S", "held"]
+    let left := ((String.fromUTF8! out.stdout).splitOn "\n").filter fun row =>
+      !row.isEmpty && !row.startsWith "%0 "
+    let named := match result with
+      | .error (.command _) => wanted == 1 && !cancels
+      | .error (.cancelled _) => cancels
+      | .error (.cleanup (some (.command _)) _) => wanted == 2
+      | _ => false
+    verify (named && left.length == wanted && (words != quoting || left.all (·.contains "log of")))
+      s!"a start beside a hook that {label} its command got {told result} and left {left}"
+    let _ ← c.raw #["set-hook", "-gu", "after-new-window"]
+    for id in (← paneIds c).filter (· != "%0") do discard <| c.raw #["kill-pane", "-t", id]
 
 /-- Before 3.8 tmux dies, with every session on it, when a {lit}`run-shell` job prints or fails for
 a client that has gone. Nothing the library asks the daemon's shell may do that when the caller
@@ -1323,7 +1367,8 @@ private def refusal (c : Connection) : Scenario Unit := do
   refused c (old.runProgramReport s #["true"]) feature
   refused c (old.withProgramReport s #["true"] fun _ => pure ()) feature
   let held : OwnedProgram :=
-    ⟨← c.onePaneRef before.panes, ← c.oneWindowRef before.windows, old, 0, none, ← IO.mkRef false⟩
+    ⟨← c.onePaneRef before.panes, ← c.oneWindowRef before.windows, old, "", 0, none,
+      ← IO.mkRef false⟩
   refused c held.poll feature
   refused c held.wait feature
   refused c held.collect feature
@@ -1347,7 +1392,7 @@ public def programs : Suite Unit := do
         replacementEnded, lateRespawn, emptied,
         unmarked, replacedByHook, replacedRun, replacedScope, sharedWindow "split",
         sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket,
-        lostReply, cancelledStart, survives, cancelledRemoval, failedStart,
+        lostReply, cancelledStart, copiedStart, survives, cancelledRemoval, failedStart,
         cutShort, cutOnce, reported, cutRecord, lostStart "printf '%s\\n' \"$out\"", lostStart ":",
         emptyReply, arguments, environment, cleanup, bounded] ++ lostServers do
       scenario work

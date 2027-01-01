@@ -362,12 +362,13 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   program from one that another client started there, so the pane stays and
   `Error.cleanup` names it.
 - **A cancelled start can leave a window until its placeholder ends.** A
-  start that is cancelled, runs out of time or loses the first reply from
-  tmux asks for its pane and removes it. When that fails too, the error
-  says so, and tmux may have kept the window. It runs only a placeholder,
-  which ends two seconds after the request's timeout. tmux then closes the
-  window unless `remain-on-exit` keeps it.
-  `tmux list-panes -a -f '#{m:*libtmux-program*,#{pane_start_command}}'`
+  start that is cancelled or runs out of time removes the pane tmux has
+  named by then. Without a name it looks for the one pane that runs exactly
+  its placeholder. When it cannot ask, or a hook has opened a second pane
+  with the same command, the error says so and the window stays. It runs
+  only the placeholder, which ends two seconds after the request's timeout.
+  tmux then closes the window unless `remain-on-exit` keeps it.
+  `tmux list-panes -a -f '#{m:*LIBTMUX_PROGRAM=*,#{pane_start_command}}'`
   lists such panes.
 
 ## Interpret the output

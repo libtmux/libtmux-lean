@@ -851,22 +851,31 @@ exec {real} \"$@\"
 private def newWindowClient (dir : System.FilePath) (tmux next : String) : IO String :=
   client dir tmux "new-window" s!"out=$(real \"$@\" 2>/dev/null); {next}"
 
-/-- A start that loses the reply to {lit}`new-window` returns no handle, so nothing can
-close the window tmux made. Its placeholder carries a name to find it by and ends by
-itself. A placeholder that slept for good would keep one more window per lost reply. -/
+/-- The panes that still run a placeholder, and whether each is dead. -/
+private def marked (c : Connection) : TmuxIO (List String) := do
+  let out ← c.raw #["list-panes", "-a", "-f", OwnedProgram.placeholders,
+    "-F", "#{pane_id} #{pane_dead}"]
+  return ((String.fromUTF8! out.stdout).splitOn "\n").filter (!·.isEmpty)
+
+/-- A start that loses the reply to {lit}`new-window` finds its pane by the name of the
+placeholder. When it cannot ask for that either, the placeholder ends by itself. One that slept
+for good would keep one more window per lost reply. -/
 private def lostReply (c : Connection) : Scenario Unit := do
-  let marked := do
-    let out ← c.raw #["list-panes", "-a", "-f", OwnedProgram.placeholders,
-      "-F", "#{pane_id} #{pane_dead}"]
-    return ((String.fromUTF8! out.stdout).splitOn "\n").filter (!·.isEmpty)
-  verify ((← marked).isEmpty) "no placeholder before the start"
-  let result ← IO.FS.withTempDir fun dir => do
-    let client ← newWindowClient dir c.executable "exit 1"
+  let start := fun (verb next : String) => IO.FS.withTempDir fun dir => do
+    let client ← client dir c.executable verb s!"real \"$@\" >/dev/null 2>&1; {next}; exit 1"
     (withConnection { endpoint := c.endpoint, executable := client } fun guest => do
       let s ← guest.oneSessionRef (← guest.snapshot).sessions
       discard <| guest.startProgram s #["sleep", "600"] {} { timeout := 1000 }).toBaseIO
-  verify (result matches .error _) "a start without its reply succeeded"
-  let left ← marked
+  let found ← start "new-window" ":"
+  verify (found matches .error (.command _)) s!"a start without its reply got {told found}"
+  let left ← marked c
+  verify (left.isEmpty && (← c.snapshot).windows.size == 1)
+    s!"a start without its reply left {left}"
+  -- After the first such request every request of this client loses its reply.
+  let result ← start "new-window ] || [ -e \"$0.cut\"" ": >\"$0.cut\""
+  verify (result matches .error (.cleanup (some (.command _)) _))
+    s!"a start that cannot ask got {told result}"
+  let left ← marked c
   verify (left.length == 1 && left.all (·.endsWith " 0"))
     s!"expected one running placeholder to find, got {left}"
   verify ((← c.snapshot).windows.size == 2) "the window without a handle exists"
@@ -875,8 +884,38 @@ private def lostReply (c : Connection) : Scenario Unit := do
     if (← c.snapshot).windows.size == 1 then break
     IO.sleep 100
   let after ← c.snapshot
-  verify (after.windows.size == 1 && (← marked).isEmpty)
+  verify (after.windows.size == 1 && (← marked c).isEmpty)
     s!"the placeholder still holds {after.windows.size - 1} window after six seconds"
+
+/-- A caller can cancel while a hook of the user's holds up the reply to {lit}`new-window`. The
+hook has moved a pane of the user's into the new window. Only the start's own pane goes. -/
+private def cancelledStart (c : Connection) : Scenario Unit := do
+  let _ ← c.raw #["new-session", "-d", "-s", "logs", "sleep", "701"]
+  let _ ← c.raw #["split-window", "-d", "-t", "logs:", "sleep", "702"]
+  let panes := do
+    let out ← c.raw #["list-panes", "-a", "-F", "#{pane_id} #{pane_pid}"]
+    return ((String.fromUTF8! out.stdout).splitOn "\n").mergeSort
+  let before ← panes
+  let _ ← c.raw #["set-hook", "-g", "after-new-window",
+    "join-pane -d -s logs:.1 ; wait-for held"]
+  let token ← CancelToken.new
+  let task ← IO.asTask (prio := .dedicated) do
+    for _ in [0:300] do
+      if let .ok (_ :: _) := ← (marked c).toBaseIO then
+        token.cancel
+        return true
+      IO.sleep 10
+    return false
+  let cancelling := { endpoint := c.endpoint, executable := c.executable }
+  let result ← (withConnection cancelling fun guest => do
+    let sessions := (← guest.snapshot).sessions.filter (·.name == "main")
+    discard <| guest.startProgram (← guest.oneSessionRef sessions) #["sleep", "600"] {}
+      { cancel := some token }).toBaseIO
+  verify (task.get.toOption == some true) "the placeholder ran before the cancellation"
+  verify (result matches .error (.cancelled _)) s!"a cancelled start got {told result}"
+  let after ← panes
+  let _ ← c.raw #["wait-for", "-S", "held"]
+  verify (after == before) s!"a cancelled start turned the panes {before} into {after}"
 
 /-- A daemon can die between the reply to {lit}`new-window` and the queue that starts the
 program. The start then has a pane to remove and no daemon to ask. A daemon that is
@@ -1087,10 +1126,11 @@ public def programs : Suite Unit := do
   if ← able.get then
     for work in [exits, chatty, brokenHooks, slowRemoval, busy, splitHook, detached,
         identified, namespaced, children, replaced, replacementEnded, emptied, unmarked,
-        replacedByHook, replacedRun, replacedScope, sharedWindow "split", sharedWindow "swap",
-        sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket, lostReply,
-        failedStart, cutShort, reported, cutRecord, lostStart "printf '%s\\n' \"$out\"",
-        lostStart ":", arguments, cleanup, bounded] ++ lostServers do
+        replacedByHook, replacedRun, replacedScope, sharedWindow "split",
+        sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls, cutOff, otherSocket,
+        lostReply, cancelledStart, failedStart, cutShort, reported, cutRecord,
+        lostStart "printf '%s\\n' \"$out\"", lostStart ":", arguments, cleanup, bounded] ++
+        lostServers do
       scenario work
 
 end Tests

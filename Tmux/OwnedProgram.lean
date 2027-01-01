@@ -239,12 +239,11 @@ placeholder. -/
 def placeholders : String := "#{m:*libtmux-program*,#{pane_start_command}}"
 
 /-- Holds the new pane open until retention is armed. The respawn replaces it at once.
-A start that loses tmux's reply has no handle to close the window with, so the
-placeholder ends by itself after {lit}`seconds` and {lit}`sh` runs it under a name that
-{name}`placeholders` finds. -/
-def placeholder (seconds : Nat) : Program :=
-  .program "/bin/sh" #["-c", "exec sleep \"$1\"", "libtmux-program", toString seconds]
-    (by simp)
+{lit}`sh` runs it under {lit}`name`, which {name}`placeholders` finds and which tells a start
+that loses tmux's reply which pane is its own. It ends by itself after {lit}`seconds`, in case
+that start cannot ask. -/
+def placeholder (name : String) (seconds : Nat) : Program :=
+  .program "/bin/sh" #["-c", "exec sleep \"$1\"", name, toString seconds] (by simp)
 
 /-- Whether a client's message says that the daemon ended while the request ran. -/
 def serverExited (f : Failure) : Bool :=
@@ -536,22 +535,29 @@ def remove (p : OwnedProgram) (b : Budget) : TmuxIO Unit := do
   | .error (.stale gone) => if gone == id then p.released.set true else throw (.stale gone)
   | .error e => throw e
 
-/-- Remove the pane on a task that the caller's cancellation does not reach. Other calls on the
-connection can hold it up for 30 seconds, and the removal itself then has 1.5 seconds. It is
-sent twice when the first try ends without an answer. That tells a pane that is gone from one
-that stays when a user's hook held up the reply, or when tmux gave up on the check. -/
+/-- Run a step that cleans up on a task that the caller's cancellation does not reach. Other
+calls on the connection can hold it up for 30 seconds, and each of its requests then has 1.5
+seconds. -/
+def apart (step : Budget → TmuxIO α) : BaseIO (Except Error α) := do
+  let b := { ← budget { timeout := 30000 } with held := some 1500 }
+  IO.wait (← BaseIO.asTask (step b).toBaseIO .dedicated)
+
+/-- Whether a request ended before its client started, so the daemon never saw it. -/
+def unsent : Error → Bool
+  | .closed | .deadline { stage := .prepare, .. } | .cancelled { stage := .prepare, .. } => true
+  | _ => false
+
+/-- Remove the pane by {name}`apart`. The removal is sent twice when the first try ends without
+an answer. That tells a pane that is gone from one that stays when a user's hook held up the
+reply, or when tmux gave up on the check. -/
 def release (p : OwnedProgram) : BaseIO (Option Error) := do
-  let task ← BaseIO.asTask (do
-    let b := { ← budget { timeout := 30000 } with held := some 1500 }
+  let result ← apart fun b => do
     match ← (remove p b).toBaseIO with
-    | .ok () => return none
-    | .error .absent => return some .absent
-    | .error e =>
-      if e matches .deadline { stage := .prepare, .. } then return some e
-      match ← (remove p b).toBaseIO with
-      | .ok () => return none
-      | .error e => return some e) .dedicated
-  IO.wait task
+    | .ok () => return ()
+    | .error e => if e matches .absent || unsent e then throw e else remove p b
+  return match result with
+    | .ok () => none
+    | .error e => some e
 
 /-- Whether an error is what a request on a lost connection raises, when it does not pass
 through {name}`reach`. -/
@@ -586,9 +592,9 @@ def recordedPid (line : ByteArray) : Option Nat := do
 so a program that exits at once still leaves its status. The queue that starts the
 program also records it in {name}`startOption`, before tmux can notice an exit or run a
 later respawn, and prints the record. Everything is checked before the first command, and a
-failure after it removes the new pane or names it in the error. A reply to the first command
-that is lost or cut off leaves no pane ID to remove. That window keeps only the placeholder,
-which ends two seconds after the request's deadline. -/
+failure after it removes the new pane or names it in the error. When the reply to the first
+command is lost, as when the caller cancels, the pane is found by the name of its placeholder.
+If that fails too, the placeholder ends two seconds after the request's deadline. -/
 def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array String)
     (opts : Options) : TmuxIO OwnedProgram := do
   let v := c.daemon.version
@@ -619,8 +625,9 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
   -- The placeholder outlives this request by two seconds, so the queue that replaces
   -- it is sent while it runs.
   let left := (b.untilMs - (← IO.monoMsNow) + 999) / 1000 + 2
+  let holder := s!"libtmux-program-{← IO.rand 0 0x7FFFFFFFFFFFFFFF}"
   let hold ← TmuxIO.ofExcept (Command.newWindow session.id {
-    name := opts.name, command := placeholder (min left 2147483647) })
+    name := opts.name, command := placeholder holder (min left 2147483647) })
   for item in #[hold.words] ++ (← TmuxIO.ofExcept (arm ⟨0⟩)) do
     let _ ← TmuxIO.ofExcept (Native.prepare v item)
   TmuxIO.ofExcept (fields.validate v)
@@ -629,17 +636,30 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
   let marked := match hold.words.idxOf? ids with
     | some i => hold.words.modify i (mark ++ ·)
     | none => hold.words
-  let reply ← send c b #[marked] true session.id.render mark
-  let some line := afterMark mark reply
-    | throw (uncertain c "new-window" (some session.id.render) "no window ID in the reply")
-  let made := bindWindow c (← TmuxIO.ofExcept (hold.decode line))
-  let p : OwnedProgram := ⟨made.pane, made.window, c, 0, none, ← IO.mkRef false⟩
-  let id := made.pane.id.render
+  let created := fun (bytes : ByteArray) => (afterMark mark bytes).mapM fun line => do
+    let made := bindWindow c (← TmuxIO.ofExcept (hold.decode line))
+    return (⟨made.pane, made.window, c, 0, none, ← IO.mkRef false⟩ : OwnedProgram)
+  let reply ← (do
+    let some p ← created (← send c b #[marked] true session.id.render mark)
+      | throw (uncertain c "new-window" (some session.id.render) "no window ID in the reply")
+    return p : TmuxIO OwnedProgram).toBaseIO
+  let p ← match reply with
+    | .ok p => pure p
+    | .error e =>
+      if unsent e then throw e
+      let mine := #["list-panes", "-a", "-f", "#{m:*" ++ holder ++ "*,#{pane_start_command}}",
+        "-F", mark ++ ids]
+      match ← apart fun b => do created (← send c b #[mine] false "server" mark) with
+      | .ok none => throw e
+      | .ok (some p) => return ← TmuxIO.ofExcept (← finish p (.error e)).result
+      | .error .absent => throw .absent
+      | .error issue => throw (.cleanup (some e) #[s!"look for the pane of the start: {issue}"])
+  let id := p.pane.id.render
   let birthOf := fun (mark : String) (bytes : ByteArray) =>
     (afterMark mark bytes).bind recordedPid
   let originOf := fun (mark : String) (bytes : ByteArray) => afterMark (mark ++ "from ") bytes
   let armed ← (do
-    let bytes ← send c b (← TmuxIO.ofExcept (arm made.pane.id)) true id mark
+    let bytes ← send c b (← TmuxIO.ofExcept (arm p.pane.id)) true id mark
     if let (some birth, some origin) := (birthOf mark bytes, originOf mark bytes) then
       return { p with birth, started := startOfOrigin c.daemon.pid origin }
     -- tmux gave up on the record or on a part of the report. Complete the record while the pane
@@ -775,9 +795,9 @@ with the program, and may not start with {lit}`-`. The same holds for every prog
 
 Retention is set on the pane before the program starts, so one that exits at once is
 still observed. Call {name}`OwnedProgram.close` when done, or use
-{lit}`Connection.withProgram` to have that happen on every path. A start that fails after
-its pane was made removes the pane, or names it in {name}`Error.cleanup` when it cannot tell
-whether the pane still holds its program. A daemon that is out of reach raises
+{lit}`Connection.withProgram` to have that happen on every path. A start that fails or is
+cancelled removes its pane. {name}`Error.cleanup` says when it could not, and names a pane that
+may hold another client's program by now. A daemon that is out of reach raises
 {name}`Error.absent`. Requires tmux 3.7 or newer. An older daemon raises
 {name}`Error.unsupported` and gets no pane.
 

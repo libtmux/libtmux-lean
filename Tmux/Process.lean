@@ -102,6 +102,10 @@ def AsyncLock.new : BaseIO AsyncLock := do
 structure Budget extends RequestOptions where
   /-- End in milliseconds on the runtime's monotonic clock. -/
   untilMs : Nat
+  /-- Milliseconds the request gets from the moment the connection is its own.
+  {lit}`untilMs` then only ends the wait for that. {name}`Option.none` uses one clock for
+  both. -/
+  held : Option Nat := none
 
 /-- Start the clock once, before validation. -/
 def budget (opts : RequestOptions) : BaseIO Budget := do

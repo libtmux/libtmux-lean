@@ -135,7 +135,11 @@
    "error": "Tmux.Error.unsupported",
    "commands": [{"flags": ["-k"], "command": "respawn-pane"}],
    "apis":
-   ["Tmux.Connection.startProgram", "Tmux.Connection.withProgram", "Tmux.Connection.runProgram"]},
+   ["Tmux.Connection.startProgram",
+    "Tmux.Connection.withProgram",
+    "Tmux.Connection.withProgramReport",
+    "Tmux.Connection.runProgram",
+    "Tmux.Connection.runProgramReport"]},
   {"summary": "Run a program in a pane the call creates, report its exit and remove the pane.",
    "since": "3.7",
    "name": "Owned program",
@@ -155,7 +159,9 @@
    "apis":
    ["Tmux.Connection.startProgram",
     "Tmux.Connection.withProgram",
+    "Tmux.Connection.withProgramReport",
     "Tmux.Connection.runProgram",
+    "Tmux.Connection.runProgramReport",
     "Tmux.OwnedProgram.poll",
     "Tmux.OwnedProgram.wait",
     "Tmux.OwnedProgram.collect",

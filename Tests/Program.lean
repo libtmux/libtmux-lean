@@ -38,6 +38,10 @@ public def programCodec : Suite Unit := do
   -- No process, one without a start time, another parent, and text a script must not get.
   for bad in [" \n", "", "42\n", "42 \n", "43 9001\n", "42 9001; id\n", "42 $(id)\n"] do
     check (OwnedProgram.startOfOrigin 42 bad.toUTF8 == none) s!"no child in {repr bad}"
+  let named : List (OwnedProgram.Exit × String) := [(.exited 7, "exit status 7"),
+    (.signaled term, "signal 15 (TERM)"), (.signaled ⟨some 10, none⟩, "signal 10"),
+    (.signaled ⟨none, some "USR1"⟩, "signal USR1")]
+  for (exit, text) in named do check (toString exit == text) s!"{text}, got {exit}"
   -- tmux gives a single word to a shell, so it must never be sent alone.
   let one ← must ((← must (OwnedProgram.direct #["true"])).words)
   check (one == #["/bin/sh", "-c", "exec \"$@\"", "sh", "true"]) "one-word program"
@@ -488,6 +492,39 @@ private def brokenHooks (c : Connection) : Scenario Unit := do
     let ids ← paneIds c
     verify (ids == ["%0"]) s!"a run with {hook} set to {command} left {ids}"
 
+/-- A hook on {lit}`kill-pane` can hold up the reply longer than a removal has. The pane is gone
+by then, and the run must keep the exit it read. -/
+private def slowRemoval (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let _ ← c.raw #["set-hook", "-g", "after-kill-pane", "run-shell 'sleep 2'"]
+  let result ← (c.runProgram s #["/bin/sh", "-c", "exit 3"]).toBaseIO
+  let got := match result with
+    | .ok run => toString run.exit
+    | .error _ => told result
+  let _ ← c.raw #["set-hook", "-gu", "after-kill-pane"]
+  let ids ← paneIds c
+  verify (got == "exit status 3" && ids == ["%0"]) s!"a slow removal got {got} and left {ids}"
+
+/-- Another call can hold the connection while a program's scope ends. The removal waits for
+it, and its own time starts afterwards. -/
+private def busy (c : Connection) : Scenario Unit := do
+  let s ← c.oneSessionRef (← c.snapshot).sessions
+  let held ← IO.mkRef none
+  let result ← (c.withProgram s #["sleep", "600"] fun _ => do
+    let before ← c.clientCount
+    held.set (some (← IO.asTask (prio := .dedicated)
+      (c.raw #["run-shell", "sleep 2.5"] { timeout := 8000 }).toBaseIO))
+    for _ in [0:500] do
+      if (← c.clientCount) > before then break
+      IO.sleep 10
+    return 42).toBaseIO
+  if let some task ← held.get then discard (IO.wait task)
+  let got := match result with
+    | .ok value => toString value
+    | .error _ => told result
+  let ids ← paneIds c
+  verify (got == "42" && ids == ["%0"]) s!"a scope on a busy connection got {got} and left {ids}"
+
 /-- A hook that splits every new window makes its own pane the active one. The program is still
 run and read in the pane the start made, and the hook's pane stays. -/
 private def splitHook (c : Connection) : Scenario Unit := do
@@ -815,6 +852,37 @@ private def cutShort (c : Connection) : Scenario Unit := do
         : Scenario Unit).run 0 : TmuxIO (Unit × Nat))
     modify (· + count)
 
+/-- A pane that cannot be removed must not cost the caller what the program gave. The report
+keeps it beside the handle, which can try the removal again. -/
+private def reported (c : Connection) : Scenario Unit := do
+  IO.FS.withTempDir fun dir => do
+    let flag := dir / "blocked"
+    let client ← client dir c.executable "if-shell" s!"test -e '{flag}' && exit 9"
+    let (_, count) ← (withConnection { endpoint := c.endpoint, executable := client } fun guest =>
+      (do
+        let s ← guest.oneSessionRef (← guest.snapshot).sessions
+        IO.FS.writeFile flag ""
+        let run ← guest.runProgramReport s #["/bin/sh", "-c", "exit 7"]
+        verify (run.body.toOption.map (·.exit) == some (.exited 7) && run.cleanup.isSome)
+          s!"a run whose pane stays got {told run.body} and {run.cleanup.map toString}"
+        let scope ← guest.withProgramReport s #["sleep", "600"] fun _ => return 42
+        verify (scope.body.toOption == some 42 && scope.cleanup.isSome)
+          s!"a scope whose pane stays got {told scope.body} and {scope.cleanup.map toString}"
+        let plain ← (guest.runProgram s #["/bin/sh", "-c", "exit 7"]).toBaseIO
+        let named := match plain with
+          | .error (.cleanup none issues) => issues.any (·.contains "exit status 7") &&
+            issues.any (·.startsWith "remove %")
+          | _ => false
+        verify named s!"a run without a report got {told plain}"
+        IO.FS.removeFile flag
+        run.program.close
+        scope.program.close
+        let ids ← paneIds guest
+        verify (ids.length == 2) s!"two handles removed their panes, left {ids}"
+        for id in ids.filter (· != "%0") do discard <| guest.raw #["kill-pane", "-t", id]
+        : Scenario Unit).run 0 : TmuxIO (Unit × Nat))
+    modify (· + count)
+
 /-- History rows and bytes are both capped, and the caller is told when either cut
 something. An unbounded read could return megabytes from a noisy program. -/
 private def bounded (c : Connection) : Scenario Unit := do
@@ -855,6 +923,8 @@ private def refusal (c : Connection) : Scenario Unit := do
   refused c (old.startProgram s #["true"]) feature
   refused c (old.runProgram s #["true"]) feature
   refused c (old.withProgram s #["true"] fun _ => pure ()) feature
+  refused c (old.runProgramReport s #["true"]) feature
+  refused c (old.withProgramReport s #["true"] fun _ => pure ()) feature
   let held : OwnedProgram :=
     ⟨← c.onePaneRef before.panes, ← c.oneWindowRef before.windows, old, 0, none, ← IO.mkRef false⟩
   refused c held.poll feature
@@ -875,10 +945,10 @@ public def programs : Suite Unit := do
     able.set (c.supports .programOwned)
     refusal c
   if ← able.get then
-    for work in [exits, chatty, brokenHooks, splitHook, detached, identified, namespaced,
-        replaced, replacementEnded, replacedByHook, replacedRun, replacedScope,
-        sharedWindow "split", sharedWindow "swap", sharedWindow "link", otherAbsent, lostCalls,
-        cutOff, otherSocket, lostReply, failedStart, cutShort,
+    for work in [exits, chatty, brokenHooks, slowRemoval, busy, splitHook, detached,
+        identified, namespaced, replaced, replacementEnded, replacedByHook, replacedRun,
+        replacedScope, sharedWindow "split", sharedWindow "swap", sharedWindow "link",
+        otherAbsent, lostCalls, cutOff, otherSocket, lostReply, failedStart, cutShort, reported,
         lostStart "printf '%s\\n' \"$out\"", lostStart ":", arguments, cleanup, bounded] ++
         lostServers do
       scenario work

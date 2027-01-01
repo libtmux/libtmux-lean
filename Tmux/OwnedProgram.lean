@@ -134,7 +134,7 @@ structure Output where
 def Output.text (output : Output) : Except Error String :=
   Internal.text "capture-pane" output.bytes
 
-/-- What {lit}`Connection.runProgram` returns after the pane is gone.
+/-- What {lit}`Connection.runProgram` learns about a program that ended.
 
 versionadded: 0.3.0 -/
 structure Result where
@@ -142,6 +142,40 @@ structure Result where
   exit : Exit
   /-- What it printed, within the requested limits. -/
   output : Output
+
+/-- What a scope around a program gave and what became of its pane. The outcome survives a
+removal that failed.
+
+versionadded: 0.3.0 -/
+structure Report (α : Type) where
+  /-- What the body returned or raised. {lit}`Error.absent` takes the place of an error that
+  only reports the lost daemon. -/
+  body : Except Error α
+  /-- The handle of the program. While {lit}`cleanup` names an error,
+  {lit}`OwnedProgram.close` tries the removal again. -/
+  program : OwnedProgram
+  /-- Why the pane could not be removed, or {name}`Option.none` when the handle has nothing
+  left to remove. -/
+  cleanup : Option Error
+
+/-- The body's value, or one error for both failures. A pane that could not be removed gives
+{name}`Error.cleanup` with the body's error inside, or {name}`Error.absent` when the daemon is
+out of reach and the body has no error of its own. -/
+def Report.result (report : Report α) : Except Error α :=
+  match report.cleanup, report.body with
+  | none, body => body
+  | some .absent, .ok _ | some .absent, .error .absent => .error .absent
+  | some issue, body =>
+    .error (.cleanup (match body with | .error e => some e | .ok _ => none)
+      #[s!"remove {report.program.pane.id.render}: {issue}"])
+
+/-- Name an exit in words, such as {lit}`exit status 7` or {lit}`signal 15 (TERM)`. -/
+instance : ToString Exit where
+  toString
+    | .exited status => s!"exit status {status}"
+    | .signaled ⟨some number, some name⟩ => s!"signal {number} ({name})"
+    | .signaled ⟨some number, none⟩ => s!"signal {number}"
+    | .signaled ⟨none, name⟩ => s!"signal {name.getD "unknown"}"
 
 end OwnedProgram
 end Tmux
@@ -469,14 +503,21 @@ def remove (p : OwnedProgram) (b : Budget) : TmuxIO Unit := do
   | .error (.stale gone) => if gone == id then p.released.set true else throw (.stale gone)
   | .error e => throw e
 
-/-- Remove the pane with its own short deadline, on a task that the caller's cancellation
-does not reach. -/
+/-- Remove the pane on a task that the caller's cancellation does not reach. Other calls on the
+connection can hold it up for 30 seconds, and the removal itself then has 1.5 seconds. It is
+sent twice when the first try ends without an answer. That tells a pane that is gone from one
+that stays when a user's hook held up the reply, or when tmux gave up on the check. -/
 def release (p : OwnedProgram) : BaseIO (Option Error) := do
   let task ← BaseIO.asTask (do
-    let finish ← budget { timeout := 1500 }
-    match ← (remove p finish).toBaseIO with
+    let b := { ← budget { timeout := 30000 } with held := some 1500 }
+    match ← (remove p b).toBaseIO with
     | .ok () => return none
-    | .error e => return some e) .dedicated
+    | .error .absent => return some .absent
+    | .error e =>
+      if e matches .deadline { stage := .prepare, .. } then return some e
+      match ← (remove p b).toBaseIO with
+      | .ok () => return none
+      | .error e => return some e) .dedicated
   IO.wait task
 
 /-- Whether an error is what a request on a lost connection raises, when it does not pass
@@ -486,23 +527,17 @@ def symptom : Error → Bool
   | .command f | .uncertain f _ => serverExited f
   | _ => false
 
-/-- Remove the pane after {lit}`result` and report both outcomes. When the daemon cannot be
-reached the result is {name}`Error.absent`, unless {lit}`keep` holds of the error that came
-before it. That error is then reported in {name}`Error.cleanup`. {name}`Error.absent` from
-another connection does not count, because the removal succeeds then. -/
-def finish (p : OwnedProgram) (result : Except Error α) (keep : Error → Bool := fun _ => false) :
-    TmuxIO α := do
-  let removal ← release p
-  let unremoved := fun (issue : Error) => #[s!"remove {p.pane.id.render}: {issue}"]
-  match result, removal with
-  | .ok value, none => return value
-  | .error e, none => throw e
-  | .ok _, some .absent => throw .absent
-  | .ok _, some issue => throw (.cleanup none (unremoved issue))
-  | .error e, some issue =>
-    if issue matches .absent then
-      unless keep e do throw .absent
-    throw (.cleanup (some e) (unremoved issue))
+/-- Remove the pane after {lit}`body` and report both outcomes. When the daemon cannot be
+reached, {name}`Error.absent` takes the place of the body's error, unless {lit}`keep` holds of
+that error. {name}`Error.absent` from another connection does not count, because the removal
+succeeds then. -/
+def finish (p : OwnedProgram) (body : Except Error α) (keep : Error → Bool := fun _ => false) :
+    BaseIO (Report α) := do
+  let cleanup ← release p
+  let body := match body, cleanup with
+    | .error e, some .absent => .error (if keep e then e else .absent)
+    | _, _ => body
+  return ⟨body, p, cleanup⟩
 
 /-- Read the process ID from the line that reports a start: {name}`ownership` and then the value
 of {name}`startOption`. 0 and 1 are refused, because {lit}`kill` takes them for a process group
@@ -573,7 +608,7 @@ def launch (c : Connection) (b : Budget) (session : SessionRef) (argv : Array St
     return { p with birth, started } : TmuxIO OwnedProgram).toBaseIO
   match armed with
   | .ok p => return p
-  | .error e => finish p (.error e)
+  | .error e => TmuxIO.ofExcept (← finish p (.error e)).result
 
 end Tmux.OwnedProgram
 
@@ -703,12 +738,24 @@ def startProgram (c : Connection) (session : SessionRef) (argv : Array String)
     (opts : Options := {}) (request : RequestOptions := {}) : TmuxIO OwnedProgram := do
   launch c (← budget request) session argv opts
 
+/-- Do what {lit}`Connection.withProgram` does and report the body's outcome and the removal
+apart. This keeps the body's value when the pane could not be removed, and the handle to try
+again with. Only a start that fails raises an error.
+
+versionadded: 0.3.0 -/
+def withProgramReport (c : Connection) (session : SessionRef) (argv : Array String)
+    (body : OwnedProgram → TmuxIO α) (opts : Options := {})
+    (request : RequestOptions := {}) : TmuxIO (Report α) := do
+  let p ← launch c (← budget request) session argv opts
+  finish p (← (body p).toBaseIO) (keep := (!symptom ·))
+
 /-- Start a program as {name}`Connection.startProgram` does, run {lit}`body` and remove
-the pane afterwards whether {lit}`body` returned, failed or was cancelled. Removal has
-its own short deadline. If it fails, the result is {name}`Error.cleanup` carrying the
-body's error when there was one. As with {name}`OwnedProgram.close`, a pane that somebody
-respawned stays and the result is the body's, and a program that ignores the hang-up signal
-outlives the scope.
+the pane afterwards whether {lit}`body` returned, failed or was cancelled. Removal waits up to
+30 seconds for other calls on the connection and then has a short deadline of its own. If it
+fails, the result is {name}`Error.cleanup` carrying the body's error when there was one.
+{name}`Connection.withProgramReport` keeps the body's value too. As with
+{name}`OwnedProgram.close`, a pane that somebody respawned stays and the result is the body's,
+and a program that ignores the hang-up signal outlives the scope.
 
 When the daemon is out of reach the result is {name}`Error.absent` itself, also when
 {lit}`body` returned a value. There is one exception. A {lit}`body` that failed for a reason
@@ -718,12 +765,27 @@ versionadded: 0.3.0 -/
 def withProgram (c : Connection) (session : SessionRef) (argv : Array String)
     (body : OwnedProgram → TmuxIO α) (opts : Options := {})
     (request : RequestOptions := {}) : TmuxIO α := do
-  let p ← launch c (← budget request) session argv opts
-  finish p (← (body p).toBaseIO) (keep := (!symptom ·))
+  TmuxIO.ofExcept (← c.withProgramReport session argv body opts request).result
+
+/-- Do what {lit}`Connection.runProgram` does and report the program's result and the removal
+apart. This keeps the exit and the output when the pane could not be removed, and the handle to
+try again with. Only a start that fails raises an error.
+
+versionadded: 0.3.0 -/
+def runProgramReport (c : Connection) (session : SessionRef) (argv : Array String)
+    (opts : Options := {}) (limits : Limits := {}) (request : RequestOptions := {}) :
+    TmuxIO (Report Result) := do
+  let b ← budget request
+  let p ← launch c b session argv opts
+  finish p (← (do
+    let exit ← await p b
+    return (⟨exit, ← gather p b limits⟩ : Result)).toBaseIO)
 
 /-- Start a program, wait for it to end, read its output and remove its pane in one
-call. The request's timeout covers the whole run. If it passes first, the pane is
-removed, which hangs up the program, and the call raises {name}`Error.deadline`.
+call. The request's timeout covers the run up to the output. If it passes first, the pane is
+removed, which hangs up the program, and the call raises {name}`Error.deadline`. Removal has the
+time {name}`Connection.withProgram` gives it. If it fails, the call raises {name}`Error.cleanup`,
+whose text names the program's exit. {name}`Connection.runProgramReport` returns the whole result.
 The output has the limit {name}`OwnedProgram.collect` describes for a program that
 exits right after writing. A daemon that goes out of reach during the run raises
 {name}`Error.absent`. A pane that is respawned during it stays and raises
@@ -733,11 +795,11 @@ versionadded: 0.3.0 -/
 def runProgram (c : Connection) (session : SessionRef) (argv : Array String)
     (opts : Options := {}) (limits : Limits := {}) (request : RequestOptions := {}) :
     TmuxIO Result := do
-  let b ← budget request
-  let p ← launch c b session argv opts
-  finish p (← (do
-    let exit ← await p b
-    return (⟨exit, ← gather p b limits⟩ : Result)).toBaseIO)
+  let report ← c.runProgramReport session argv opts limits request
+  match report.body, report.result with
+  | .ok run, .error (.cleanup none issues) =>
+    throw (.cleanup none (issues.push s!"the program ended with {run.exit}"))
+  | _, result => TmuxIO.ofExcept result
 
 end Connection
 end Tmux

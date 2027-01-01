@@ -349,14 +349,18 @@ def qualify (c : Connection) (b : Budget) : TmuxIO Unit := do
   if ← pinValid c then return
   probeEndpoint c b
 
-/-- Serialize a client operation against one checked generation. -/
+/-- Serialize a client operation against one checked generation. The body gets the budget
+that is left once the connection is its own. -/
 def withClient (c : Connection) (b : Budget) (verb : String)
-    (body : String → Array String → TmuxIO α) : TmuxIO α :=
+    (body : Budget → String → Array String → TmuxIO α) : TmuxIO α :=
   b.locked c.lock verb do
+    let b ← match b.held with
+      | some ms => pure { b with untilMs := (← IO.monoMsNow) + ms, held := none }
+      | none => pure b
     qualify c b
     b.check verb
     c.count.modify (· + 1)
-    body c.executable (baseArgs (c.pin.getD c.endpoint.path))
+    body b c.executable (baseArgs (c.pin.getD c.endpoint.path))
 
 /-- Preserve dependency order across overlapping plans submitted on this connection. -/
 def serialized (c : Connection) (b : Budget) (body : TmuxIO α) : TmuxIO α :=
@@ -421,7 +425,7 @@ private def dispatchChecked (c : Connection) (b : Budget) (argv : Array String)
     (effect : Bool) (target : Option String := none) (destination : Option String := none)
     (answered : ByteArray → Bool := fun _ => false) : TmuxIO ByteArray := do
   let verb := argv[0]?.getD "tmux"
-  withClient c b verb fun exe flags => do
+  withClient c b verb fun b exe flags => do
     let reply ← try run exe (flags ++ argv) verb b effect catch e => throw (annotate c target e)
     if reply.status != 0 && !answered reply.stdout then
       let text := (String.fromUTF8? reply.stderr).getD ""

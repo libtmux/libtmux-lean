@@ -252,8 +252,9 @@ close it on every path. The handle's `pane` is an ordinary reference, so
 - **A wait that runs out raises `Error.deadline`.** `wait` raises it when
   the request's timeout passes, and the program keeps running. Wait again,
   call [`OwnedProgram.terminate`](../Tmux/OwnedProgram.lean) or close the
-  handle. The timeout of `runProgram` covers the whole run and defaults to
-  five seconds, so pass `{ timeout := 60000 }` for a one-minute build.
+  handle. The timeout of `runProgram` covers the run and the reading of its
+  output and defaults to five seconds, so pass `{ timeout := 60000 }` for a
+  one-minute build.
 - **`terminate` signals the program the handle started and nothing else.**
   Children the program leaves behind still delay the exit. The tmux daemon
   sends it from a `run-shell` job, so it reaches a program in a container when
@@ -306,9 +307,16 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   into the window stays, with the window. A program that is still running
   loses its terminal and gets the hang-up signal. One that ignores that
   signal outlives `close`, and outlives a respawn too, so call `terminate`
-  first to end it. `withProgram` and `runProgram` close after success,
-  failure and cancellation. If removal fails they raise `Error.cleanup` with
-  the body's error inside.
+  first to end it.
+- **A scope removes the pane on every path.** `withProgram` and `runProgram`
+  close after success, failure and cancellation. They wait up to 30 seconds
+  for other calls on the connection, and the removal then has a deadline of
+  its own. If it fails they raise `Error.cleanup` with the body's error
+  inside. [`Connection.withProgramReport`](../Tmux/OwnedProgram.lean) and
+  [`Connection.runProgramReport`](../Tmux/OwnedProgram.lean) return an
+  [`OwnedProgram.Report`](../Tmux/OwnedProgram.lean) instead. It keeps the
+  body's value or the run's exit and output beside that failure, and the
+  handle whose `close` tries the removal again.
 - **A lost daemon is `Error.absent`.** The daemon that holds the program
   can end, lose its socket or have the socket taken by another daemon.
   `startProgram`, `runProgram`, `withProgram` and every call on the handle

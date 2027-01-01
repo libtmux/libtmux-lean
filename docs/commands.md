@@ -235,7 +235,7 @@ close it on every path. The handle's `pane` is an ordinary reference, so
   A program that cannot be executed still ends with a status: tmux reports
   1 for two words or more, and `env` exits with 127 for one word it does
   not find.
-- **Arguments, variables and directory share one tmux request.** tmux
+- **Arguments and variables share one tmux request.** tmux
   [refuses a request over 16 KiB][long], and the start uses up to 1,500
   bytes of it. Beyond that it raises `Error.command` and leaves no pane. Put
   longer text in a file.
